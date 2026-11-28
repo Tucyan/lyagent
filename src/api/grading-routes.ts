@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { PiAssignmentGrader } from "../agents/assignment-grader/agent.js";
 import { sseFrame } from "./streaming/sse.js";
 import type { GradingDraft, ReviewReason } from "../schemas/grading.js";
-import { GradingResultService } from "../services/grading-result-service.js";
+import { GradingDraftConflictError, GradingResultService, GradingReviewRequiredError } from "../services/grading-result-service.js";
 import { GradingCsvExportService } from "../services/grading-csv-export-service.js";
 import {
   GradingRunService,
@@ -28,7 +28,7 @@ import {
   type StudentIdentityClient,
 } from "../services/student-identity-service.js";
 import type { RubricService } from "../services/rubric-service.js";
-import { GradingBatchService } from "../services/grading-batch-service.js";
+import { GradingBatchConflictError, GradingBatchJobNotFoundError, GradingBatchService } from "../services/grading-batch-service.js";
 import { GradingBatchUploadService } from "../services/grading-batch-upload-service.js";
 
 const sessionParams = z.object({ id: z.string().uuid() });
@@ -66,6 +66,13 @@ const sessionTitleSchema = z.object({
 });
 const batchParams = z.object({ batchId: z.string().uuid() });
 const batchJobParams = z.object({ batchId: z.string().uuid(), jobId: z.string().uuid() });
+const batchConfirmSchema = z.object({
+  items: z.array(z.object({
+    jobId: z.string().uuid(),
+    expectedVersion: z.number().int().positive(),
+  })).min(1).max(120).refine((items) => new Set(items.map(({ jobId }) => jobId)).size === items.length, "每份作业只能确认一次"),
+  reviewNote: z.string().trim().max(4_000).default(""),
+});
 const batchListSchema = z.object({
   courseId: z.string().uuid().optional(),
   assignmentId: z.string().uuid().optional(),
@@ -94,6 +101,7 @@ const createBatchUploadSchema = z.object({
 const batchUploadIdentitySchema = z.object({
   studentName: z.string().trim().min(1).max(120),
   studentNumber: z.string().trim().min(1).max(80),
+  submissionTitle: z.string().trim().min(1).max(200).optional(),
 });
 const csvExportSchema = z.object({
   scope: z.discriminatedUnion("kind", [
@@ -261,6 +269,7 @@ export function registerGradingApi(
     }),
     createSession: (input) => sessions.createSession(input),
     getSession: (id) => sessions.getSession(id),
+    updatePreGradingIdentity: (id, identity, item) => sessions.updatePreGradingIdentity(id, identity, item),
     deleteSession: (id) => sessions.deleteSession(id),
     async processConversion(id) {
       if (!conversions) throw new GradingConflictError("报告转换服务尚未配置");
@@ -361,7 +370,13 @@ export function registerGradingApi(
     });
     scoped.patch("/api/grading/batch-uploads/:id/items/:itemId/identity", async (request, reply) => {
       const { id, itemId } = batchUploadItemParams.parse(request.params);
-      const item = await uploads.patchIdentity(id, itemId, batchUploadIdentitySchema.parse(request.body));
+      const identity = batchUploadIdentitySchema.parse(request.body);
+      const item = await uploads.patchIdentity(id, itemId, {
+        studentName: identity.studentName,
+        studentNumber: identity.studentNumber,
+        ...(identity.submissionTitle === undefined ? {} : { submissionTitle: identity.submissionTitle }),
+      });
+      if (item.status === "ready") return reply.code(200).send(item);
       uploads.startProcessing(id, itemId);
       return reply.code(202).send(item);
     });
@@ -418,6 +433,33 @@ export function registerGradingApi(
       const job = await batches.getJob(jobId);
       if (job.batchId !== batchId) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
       return reply.code(202).send(await batches.retryJob(jobId));
+    });
+    scoped.post("/api/grading/batches/:batchId/jobs/batch-confirm", async (request) => {
+      const { batchId } = batchParams.parse(request.params);
+      const { items, reviewNote } = batchConfirmSchema.parse(request.body);
+      await batches.getBatchSummary(batchId);
+      const confirmedIds: string[] = [];
+      const skipped: Array<{ jobId: string; code: string }> = [];
+      for (const { jobId, expectedVersion } of items) {
+        try {
+          await batches.confirmJobFromList(batchId, jobId, (job) => results.confirm(job.sessionId, {
+            expectedVersion,
+            reviewNote: reviewNote || "教师在批次列表正式确认成绩",
+            acknowledgedReasons: [],
+            confirmationMode: "manual",
+            requireNoReview: true,
+          }));
+          confirmedIds.push(jobId);
+        } catch (error) {
+          if (error instanceof GradingBatchJobNotFoundError) skipped.push({ jobId, code: "BATCH_JOB_NOT_FOUND" });
+          else if (error instanceof GradingReviewRequiredError) skipped.push({ jobId, code: "GRADING_REVIEW_REQUIRED" });
+          else if (error instanceof GradingDraftConflictError || error instanceof GradingBatchConflictError)
+            skipped.push({ jobId, code: "GRADING_CONFLICT" });
+          else throw error;
+        }
+      }
+      await batches.refreshResultsAndRebuildSummary(batchId);
+      return { confirmedIds, skipped };
     });
     scoped.post("/api/grading/batches/:batchId/jobs/:jobId/confirm", async (request, reply) => {
       const { batchId, jobId } = batchJobParams.parse(request.params);
@@ -992,6 +1034,7 @@ export function registerGradingApi(
       for (const session of pending) await finishReadySession(session.id);
     })().catch(() => undefined);
   }
+  void sessions.recoverIdentityMetadata().catch(() => undefined);
   void batches.recover().catch(() => undefined);
   void uploads.recover().catch(() => undefined);
 

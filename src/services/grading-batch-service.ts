@@ -103,6 +103,13 @@ export class GradingBatchError extends Error {
   }
 }
 
+export class GradingBatchJobNotFoundError extends GradingBatchError {
+  constructor() {
+    super("Grading batch job was not found");
+    this.name = "GradingBatchJobNotFoundError";
+  }
+}
+
 export class GradingBatchConflictError extends GradingBatchError {
   constructor(message: string) {
     super(message);
@@ -161,6 +168,7 @@ export class GradingBatchService {
   private readonly leaseMs: number;
   private readonly queues = new Map<string, PQueue>();
   private readonly scheduledJobs = new Set<string>();
+  private readonly jobMutationTails = new Map<string, Promise<void>>();
   private readonly summaries: GradingSummaryService;
 
   constructor(
@@ -229,9 +237,18 @@ export class GradingBatchService {
       const hasRuns = Boolean(this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'").get());
       for (const member of members) {
         if (sessionColumns.has("grading_status")) {
-          const current = this.database.prepare("SELECT grading_status, deletion_pending FROM grading_sessions WHERE id = ?").get(member.id) as { grading_status: string; deletion_pending?: number } | undefined;
+          const current = this.database.prepare("SELECT * FROM grading_sessions WHERE id = ?").get(member.id) as {
+            grading_status: string;
+            deletion_pending?: number;
+            student_name?: string;
+            student_number?: string;
+            submission_title?: string | null;
+          } | undefined;
           if (!current || current.deletion_pending === 1 || !["not_started", "failed", "cancelled"].includes(current.grading_status))
             throw new GradingBatchConflictError("A report is already being graded or has a result");
+          if (current.student_name !== undefined
+            && (current.student_name !== member.studentName || current.student_number !== member.studentNumber || current.submission_title !== member.submissionTitle))
+            throw new GradingBatchConflictError("A report identity changed while the batch was being created");
         }
         if (hasRuns && this.database.prepare("SELECT 1 FROM agent_runs WHERE session_id = ? AND status IN ('queued', 'running') LIMIT 1").get(member.id))
           throw new GradingBatchConflictError("A report already has an active grading run");
@@ -408,7 +425,26 @@ export class GradingBatchService {
     return this.getJob(jobId);
   }
 
+  async confirmJobFromList<T>(batchId: string, jobId: string, confirm: (job: GradingBatchJob) => Promise<T>): Promise<T> {
+    return this.withJobMutation(jobId, async () => {
+      const row = this.database.prepare("SELECT * FROM grading_batch_jobs WHERE id = ? AND batch_id = ?").get(jobId, batchId) as JobRow | undefined;
+      if (!row) throw new GradingBatchJobNotFoundError();
+      const job = jobFromRow(row);
+      if (!["needs_review", "completed"].includes(job.status))
+        throw new GradingBatchConflictError("Only a completed attempt can be confirmed");
+      const result = await confirm(job);
+      this.database.prepare(
+        "UPDATE grading_batch_jobs SET status = 'completed', updated_at = ? WHERE id = ? AND status = 'needs_review'",
+      ).run(this.now(), job.id);
+      return result;
+    });
+  }
+
   async retryJob(jobId: string, options: { schedule?: boolean } = {}): Promise<GradingBatchJob> {
+    return this.withJobMutation(jobId, () => this.retryJobUnlocked(jobId, options));
+  }
+
+  private async retryJobUnlocked(jobId: string, options: { schedule?: boolean }): Promise<GradingBatchJob> {
     const job = await this.getJob(jobId);
     if (!["failed", "needs_review"].includes(job.status)) throw new GradingBatchConflictError("Only a failed or needs-review job can retry");
     if (job.attemptCount >= job.maxAttempts) throw new GradingBatchConflictError("The grading job retry limit has been reached");
@@ -457,17 +493,7 @@ export class GradingBatchService {
 
   async refreshResultsAndRebuildSummary(batchId: string): Promise<string> {
     for (const job of this.listJobs(batchId)) {
-      if (!["needs_review", "completed"].includes(job.status)) continue;
-      const source = await this.dependencies.readResult(job.sessionId);
-      if (!source) continue;
-      const existing = await this.summaries.readSnapshot(batchId, job.id, job.attemptCount);
-      if (!existing || existing.attemptCount !== job.attemptCount || existing.version !== source.version || existing.reviewStatus !== source.reviewStatus || existing.updatedAt !== source.updatedAt) {
-        await this.writeJobSnapshot(job, source);
-      } else await this.summaries.ensureSnapshotArtifacts(batchId, job.id, job.attemptCount);
-      const nextStatus = source.reviewStatus === "confirmed" ? "completed" : "needs_review";
-      if (job.status !== nextStatus) this.database.prepare(
-        "UPDATE grading_batch_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('needs_review', 'completed')",
-      ).run(nextStatus, this.now(), job.id);
+      if (["needs_review", "completed"].includes(job.status)) await this.syncJobSnapshot(job.id);
     }
     return this.rebuildSummary(batchId);
   }
@@ -483,21 +509,27 @@ export class GradingBatchService {
   }
 
   async syncSessionResult(sessionId: string): Promise<void> {
-    const batchId = this.owningBatchId(sessionId);
-    if (!batchId) return;
-    const row = this.database.prepare("SELECT * FROM grading_batch_jobs WHERE session_id = ? LIMIT 1").get(sessionId) as JobRow | undefined;
-    if (!row || !["needs_review", "completed"].includes(row.status)) return;
-    const source = await this.dependencies.readResult(sessionId);
-    if (!source) return;
-    const job = jobFromRow(row);
-    await this.writeJobSnapshot(job, source);
-    const nextStatus = source.reviewStatus === "confirmed" ? "completed" : "needs_review";
-    if (job.status !== nextStatus) {
-      this.database.prepare(
+    const row = this.database.prepare("SELECT id, batch_id FROM grading_batch_jobs WHERE session_id = ?").get(sessionId) as Pick<JobRow, "id" | "batch_id"> | undefined;
+    if (row && await this.syncJobSnapshot(row.id)) await this.rebuildSummary(row.batch_id);
+  }
+
+  private async syncJobSnapshot(jobId: string): Promise<boolean> {
+    return this.withJobMutation(jobId, async () => {
+      const row = this.database.prepare("SELECT * FROM grading_batch_jobs WHERE id = ?").get(jobId) as JobRow | undefined;
+      if (!row || !["needs_review", "completed"].includes(row.status)) return false;
+      const job = jobFromRow(row);
+      const source = await this.dependencies.readResult(job.sessionId);
+      if (!source) return false;
+      const existing = await this.summaries.readSnapshot(job.batchId, job.id, job.attemptCount);
+      if (!existing || existing.attemptCount !== job.attemptCount || existing.version !== source.version || existing.reviewStatus !== source.reviewStatus || existing.updatedAt !== source.updatedAt) {
+        await this.writeJobSnapshot(job, source);
+      } else await this.summaries.ensureSnapshotArtifacts(job.batchId, job.id, job.attemptCount);
+      const nextStatus = source.reviewStatus === "confirmed" ? "completed" : "needs_review";
+      if (job.status !== nextStatus) this.database.prepare(
         "UPDATE grading_batch_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('needs_review', 'completed')",
       ).run(nextStatus, this.now(), job.id);
-    }
-    await this.rebuildSummary(batchId);
+      return true;
+    });
   }
 
   countBatchesByCourse(): Record<string, number> {
@@ -692,13 +724,25 @@ export class GradingBatchService {
     });
   }
 
+  private async withJobMutation<T>(jobId: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.jobMutationTails.get(jobId) ?? Promise.resolve();
+    const result = previous.then(action);
+    const tail = result.then(() => undefined, () => undefined);
+    this.jobMutationTails.set(jobId, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.jobMutationTails.get(jobId) === tail) this.jobMutationTails.delete(jobId);
+    }
+  }
+
   private listJobs(batchId: string): GradingBatchJob[] {
     return (this.database.prepare(
       "SELECT * FROM grading_batch_jobs WHERE batch_id = ? ORDER BY created_at, rowid",
     ).all(batchId) as JobRow[]).map(jobFromRow);
   }
 
-  private async getBatchSummary(batchId: string): Promise<GradingBatch> {
+  async getBatchSummary(batchId: string): Promise<GradingBatch> {
     const row = this.database.prepare("SELECT * FROM grading_batches WHERE id = ?").get(batchId) as BatchRow | undefined;
     if (!row) throw new GradingBatchError("Grading batch was not found");
     return this.batchFromRow(row);

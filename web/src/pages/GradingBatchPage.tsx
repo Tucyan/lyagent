@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import { apiErrorFromResponse, withJsonHeaders, apiFetch, userErrorMessage } from "../lib/api";
@@ -22,6 +22,7 @@ import {
   filterBatchDetailJobs,
   formatBatchConfidence,
   formatBatchScore,
+  selectedBatchConfirmItems,
   shouldPollBatch,
   shouldPollBatchUpload,
   UploadDraftRequestTracker,
@@ -53,14 +54,27 @@ type Batch = {
 };
 type BatchUploadItem = {
   id: string; filename: string; status: string; studentName?: string; studentNumber?: string;
-  sessionId?: string; errorCode?: string; errorMessage?: string;
+  sessionId?: string; submissionTitle?: string; errorCode?: string; errorMessage?: string;
 };
 type BatchUpload = {
   id: string; title: string; assignmentId: string; rubricVersion: number; concurrency: number;
   autoConfirmHighConfidence?: boolean; status: string; committedBatchId?: string; items: BatchUploadItem[];
 };
 
+type DraftIdentity = { studentName: string; studentNumber: string; submissionTitle: string };
+type BatchConfirmItem = { jobId: string; expectedVersion: number };
+type BatchConfirmResult = { confirmedIds: string[]; skipped: Array<{ jobId: string; code: string }> };
+
 const DRAFT_STORAGE_KEY = "batch-grading-upload-draft";
+const defaultBatchReviewNote = "教师在批次列表正式确认成绩";
+
+function draftIdentity(item: BatchUploadItem): DraftIdentity {
+  return {
+    studentName: item.studentName ?? "",
+    studentNumber: item.studentNumber ?? "",
+    submissionTitle: item.submissionTitle ?? "",
+  };
+}
 const reportAccept = ".md,.txt,.docx,.pdf,.pptx,.png,.jpg,.jpeg";
 
 function batchRubricStorageKey(courseId: string): string {
@@ -109,19 +123,22 @@ export function GradingBatchPage() {
   const [retryingJobId, setRetryingJobId] = useState<string>();
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [identities, setIdentities] = useState<Record<string, { studentName: string; studentNumber: string }>>({});
+  const [identities, setIdentities] = useState<Record<string, DraftIdentity>>({});
+  const [selectedVersions, setSelectedVersions] = useState<Record<string, number>>({});
+  const batchReviewNoteRef = useRef<HTMLTextAreaElement>(null);
   const [jobFilter, setJobFilter] = useState<BatchDetailJobFilter>("all");
   const [jobSearch, setJobSearch] = useState("");
   const [historyScope, setHistoryScope] = useState<"all" | "rubric">("all");
   const [historySearch, setHistorySearch] = useState("");
   const [confirmState, setConfirmState] = useState<{
     title: string;
-    description: string;
+    description: ReactNode;
     details?: string[];
     confirmLabel?: string;
     tone?: "default" | "danger";
     onConfirm: () => Promise<void> | void;
   }>();
+  const closeConfirmDialog = useCallback(() => setConfirmState(undefined), []);
   const listGate = useRef(new LatestRequestGate());
   const detailGate = useRef(new LatestRequestGate());
   const draftGate = useRef(new LatestRequestGate());
@@ -138,6 +155,9 @@ export function GradingBatchPage() {
       setTitle(next.length <= 120 ? next : `${next.slice(0, 119)}…`);
     }
   }, [selectedRubric?.assignmentId, selectedRubric?.version, titleManuallyEdited]);
+
+  useEffect(() => { setSelectedVersions({}); }, [selectedId]);
+  useEffect(() => { setIdentities({}); }, [uploadDraft?.id]);
 
   const setItemBusy = (id: string, active: boolean) => {
     setBusyItemIds((current) => active ? (current.includes(id) ? current : [...current, id]) : current.filter((item) => item !== id));
@@ -434,14 +454,28 @@ export function GradingBatchPage() {
     }
     finally { setBusy(false); }
   };
+  const clearIdentity = (id: string) => setIdentities((current) => {
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
+
   const patchIdentity = async (item: BatchUploadItem) => {
     if (!uploadDraft) return;
-    const identity = identities[item.id] ?? { studentName: item.studentName ?? "", studentNumber: item.studentNumber ?? "" };
+    const { studentName, studentNumber, submissionTitle } = identities[item.id] ?? draftIdentity(item);
+    const ready = item.status === "ready";
+    const identity = { studentName, studentNumber, ...(ready ? { submissionTitle } : {}) };
     setItemBusy(item.id, true);
     try {
-      await api(`/api/grading/batch-uploads/${uploadDraft.id}/items/${item.id}/identity`, { method: "PATCH", body: JSON.stringify(identity) });
+      const updated = await api<BatchUploadItem>(`/api/grading/batch-uploads/${uploadDraft.id}/items/${item.id}/identity`, { method: "PATCH", body: JSON.stringify(identity) });
+      if (!uploadDraftIdRef.current.matches(uploadDraft.id)) return;
+      draftGate.current.invalidate();
+      setUploadDraft((current) => current?.id === uploadDraft.id
+        ? { ...current, items: current.items.map((entry) => entry.id === updated.id ? updated : entry) }
+        : current);
+      clearIdentity(item.id);
+      toast.success(ready ? `已更新 ${item.filename} 的身份与作业名称。` : `已保存 ${item.filename} 的学生身份。`);
       await refreshDraft(uploadDraft.id);
-      toast.success(`已保存 ${item.filename} 的学生身份。`);
     } catch (error) {
       setNotice((error as Error).message);
       toast.fromError(error);
@@ -455,7 +489,10 @@ export function GradingBatchPage() {
     try {
       await api(`/api/grading/batch-uploads/${uploadDraft.id}/items/${item.id}${action === "retry" ? "/retry" : ""}`, { method: action === "retry" ? "POST" : "DELETE", ...(action === "retry" ? { body: "{}" } : {}) });
       await refreshDraft(uploadDraft.id);
-      if (action === "remove") toast.info(`已从上传草稿中移除 ${item.filename}。`);
+      if (action === "remove") {
+        clearIdentity(item.id);
+        toast.info(`已从上传草稿中移除 ${item.filename}。`);
+      }
     } catch (error) {
       setNotice((error as Error).message);
       toast.fromError(error);
@@ -479,26 +516,43 @@ export function GradingBatchPage() {
     }
     void performDraftItemCommand(item, action);
   };
-  const commitDraft = async () => {
+  const commitDraft = async (startImmediately: boolean) => {
     if (!uploadDraft) return;
     setBusy(true);
+    let batchId: string | undefined;
     try {
       const batch = await api<Batch>(`/api/grading/batch-uploads/${uploadDraft.id}/commit`, { method: "POST", body: "{}" });
+      batchId = batch.id;
       localStorage.removeItem(batchDraftStorageKey(activeCourseId));
-      uploadDraftIdRef.current.set(undefined);
-      setUploadDraft(undefined);
-      setUploadErrors([]);
-      selectedIdRef.current = batch.id;
-      setSelectedId(batch.id);
-      setCreatingBatch(false);
-      await refreshList();
-      setNotice("正式批次已创建，点击“启动批改”开始并发评分。");
-      toast.success("正式批次已创建，点击“启动批改”即可开始。");
+      if (uploadDraftIdRef.current.matches(uploadDraft.id)) {
+        uploadDraftIdRef.current.set(undefined);
+        draftGate.current.invalidate();
+        setUploadDraft(undefined);
+        setUploadErrors([]);
+        chooseBatch(batch.id);
+        setDetail(batch);
+      }
+      if (startImmediately) {
+        await api(`/api/grading/batches/${batch.id}/start`, { method: "POST", body: "{}" });
+      }
+      const message = startImmediately ? "批次已创建并启动批改。" : "正式批次已创建，点击“启动批改”即可开始。";
+      setNotice(message);
+      toast.success(message);
     } catch (error) {
-      setNotice((error as Error).message);
+      setNotice(batchId && startImmediately
+        ? "正式批次已创建。请检查批次状态，尚未启动时可点击“启动批改”重试。"
+        : (error as Error).message);
       toast.fromError(error);
+    } finally {
+      try {
+        if (batchId && selectedIdRef.current === batchId)
+          await Promise.all([refreshDetail(batchId), refreshList()]);
+      } catch (error) {
+        toast.fromError(error);
+      } finally {
+        setBusy(false);
+      }
     }
-    finally { setBusy(false); }
   };
   const performCancelDraft = async () => {
     if (!uploadDraft) return;
@@ -570,39 +624,60 @@ export function GradingBatchPage() {
       setJobBusy(job.id, false);
     }
   };
-  const performConfirmJob = async (job: BatchJob) => {
-    if (!detail || !canConfirmFromBatchList(job)) return;
-    const batchId = detail.id;
-    setJobBusy(job.id, true);
+  const performConfirmJobs = async (batchId: string, items: BatchConfirmItem[], reviewNote: string) => {
+    if (selectedIdRef.current !== batchId) return;
+    setBusy(true);
     try {
-      await api(`/api/grading/batches/${batchId}/jobs/${job.id}/confirm`, {
+      const response = await api<BatchConfirmResult>(`/api/grading/batches/${batchId}/jobs/batch-confirm`, {
         method: "POST",
-        body: JSON.stringify({
-          expectedVersion: job.resultVersion,
-          reviewNote: "教师在批次列表正式确认成绩",
-          acknowledgedReasons: job.reviewReasons ?? [],
-        }),
+        body: JSON.stringify({ items, reviewNote }),
       });
-      if (selectedIdRef.current === batchId) {
-        await Promise.all([refreshDetail(batchId), refreshList()]);
-        setNotice(`${job.studentName} 的成绩已正式确认。`);
-        toast.success(`${job.studentName} 的成绩已正式确认。`);
-      }
+      if (selectedIdRef.current !== batchId) return;
+      setSelectedVersions((current) => {
+        const next = { ...current };
+        for (const { jobId } of items) delete next[jobId];
+        return next;
+      });
+      const confirmation = `已正式确认 ${response.confirmedIds.length} 份成绩。`;
+      const notice = response.skipped.length
+        ? `${confirmation} 跳过 ${response.skipped.length} 份：${[...new Set(response.skipped.map(({ code }) => userErrorMessage(code)))].join(" ")}`
+        : confirmation;
+      setNotice(notice);
+      if (response.skipped.length) toast.info(notice);
+      else toast.success(notice);
+      await Promise.all([refreshDetail(batchId), refreshList()]);
     } catch (error) {
       if (selectedIdRef.current === batchId) {
         setNotice((error as Error).message);
         toast.fromError(error);
       }
+    } finally {
+      setBusy(false);
     }
-    finally { setJobBusy(job.id, false); }
   };
+
   const confirmJob = (job: BatchJob) => {
     if (!detail || !canConfirmFromBatchList(job)) return;
+    const batchId = detail.id;
     setConfirmState({
       title: "正式确认该学生成绩？",
       description: `确认将 ${job.studentName}（${job.studentNumber}）的当前得分（${formatBatchScore(job)}）正式入库并纳入班级成绩表？`,
       confirmLabel: "正式确认",
-      onConfirm: () => performConfirmJob(job),
+      onConfirm: () => performConfirmJobs(batchId, [{ jobId: job.id, expectedVersion: job.resultVersion }], defaultBatchReviewNote),
+    });
+  };
+
+  const confirmSelected = (batchId: string, items: BatchConfirmItem[]) => {
+    setConfirmState({
+      title: `正式确认已选的 ${items.length} 份成绩？`,
+      description: <>
+        <p>仅确认当前版本与所选版本一致、且无需人工复核的成绩。</p>
+        <label className="batch-confirm-note">复核备注
+          <textarea ref={batchReviewNoteRef} defaultValue={defaultBatchReviewNote} maxLength={4_000} rows={3} />
+        </label>
+      </>,
+      confirmLabel: "批量确认",
+      onConfirm: () => performConfirmJobs(batchId, items, batchReviewNoteRef.current?.value ?? defaultBatchReviewNote),
     });
   };
   const progress = detail ? batchProgress(detail) : undefined;
@@ -612,7 +687,10 @@ export function GradingBatchPage() {
     ?? detail?.jobs?.[0];
   const draftReadyCount = uploadDraft ? uploadDraft.items.filter(({ status }) => status === "ready").length : 0;
   const draftPendingCount = uploadDraft ? uploadDraft.items.length - draftReadyCount : 0;
-  const showGuidedCreate = !uploadDraft && (creatingBatch || !detail);
+  const showGuidedCreate = !uploadDraft && (creatingBatch || (!detail && !selectedId));
+  const hasDraftIdentityEdits = uploadDraft?.items.some((item) => item.status === "ready" && identities[item.id]);
+  const draftCanCommit = Boolean(uploadDraft && canCommitBatchUpload(uploadDraft)
+    && !hasDraftIdentityEdits && busyItemIds.length === 0);
   const step1Done = Boolean(selectedRubric);
   const step2Done = files.length >= 1 && files.length <= 120;
 
@@ -631,7 +709,7 @@ export function GradingBatchPage() {
           ＋ 新建批改批次
         </button>
         {!showGuidedCreate && <label>评分标准<select aria-label="批量评分标准" value={rubricKey} onChange={(event) => void chooseRubric(event.target.value)}>
-          <option value="">选择冻结评分标准</option>{rubrics.map((rubric) => <option key={`${rubric.assignmentId}:${rubric.version}`} value={`${rubric.assignmentId}:${rubric.version}`}>{rubric.title} · v{rubric.version}</option>)}
+          <option value="">选择已定稿评分标准</option>{rubrics.map((rubric) => <option key={`${rubric.assignmentId}:${rubric.version}`} value={`${rubric.assignmentId}:${rubric.version}`}>{rubric.title} · v{rubric.version}</option>)}
         </select></label>}
         <div className="batch-history-controls">
           <div className="batch-history-head">
@@ -683,6 +761,7 @@ export function GradingBatchPage() {
         })()}
       </aside>
       <main className="batch-grading-main">
+        {!uploadDraft && !showGuidedCreate && selectedId && !detail && <p className="muted" role="status">正在加载批次详情…</p>}
         {showGuidedCreate && <form className="batch-create-card batch-guided-card" onSubmit={create}>
           <div className="batch-guided-header">
             <h2>开始批量批改</h2>
@@ -695,12 +774,12 @@ export function GradingBatchPage() {
           </ol>
 
           <section className={`batch-step-block ${step1Done ? "completed" : "active"}`}>
-            <div className="batch-step-title"><strong>1. 选择冻结评分标准</strong>{step1Done && <span className="batch-step-badge">已就绪</span>}</div>
+            <div className="batch-step-title"><strong>1. 选择已定稿评分标准</strong>{step1Done && <span className="batch-step-badge">已就绪</span>}</div>
             {rubrics.length === 0 ? <div className="batch-no-rubric">
-              <p>还没有已冻结的评分量表，请先设计并冻结一份评分标准后再开展批量批改。</p>
-              <a className="secondary-link-button" href="/rubrics">前往设计评分量表</a>
+              <p>还没有已定稿的评分标准，请先完成一份标准的设计与定稿。</p>
+              <a className="secondary-link-button" href={withCourseQuery("/rubrics", activeCourseId)}>前往设计评分标准</a>
             </div> : <select aria-label="批量评分标准" value={rubricKey} onChange={(event) => void chooseRubric(event.target.value)}>
-              <option value="">请选择一份已冻结的评分标准…</option>
+              <option value="">请选择一份已定稿的评分标准…</option>
               {rubrics.map((rubric) => <option key={`${rubric.assignmentId}:${rubric.version}`} value={`${rubric.assignmentId}:${rubric.version}`}>{rubric.title} · v{rubric.version}</option>)}
             </select>}
           </section>
@@ -713,6 +792,7 @@ export function GradingBatchPage() {
               <span>支持 DOCX、PDF、PPTX、Markdown、TXT 与图片，单批最多 120 份</span>
               {files.length > 0 && <small className="batch-file-preview">{files.slice(0, 3).map((file) => file.name).join("、")}{files.length > 3 ? ` 等 ${files.length} 份` : ""}</small>}
             </label>
+            <p>推荐命名：学号_姓名_作业名.md（如 20230101_张三_实验一.md），系统将自动识别学生身份。</p>
           </section>
 
           <section className="batch-step-block compact">
@@ -744,7 +824,7 @@ export function GradingBatchPage() {
           </section>
 
           <footer className="batch-guided-footer">
-            {(!selectedRubric || files.length < 1 || files.length > 120) ? <span className="inline-requirement-hint">{!selectedRubric ? "请先在第 1 步选择冻结评分标准" : files.length > 120 ? "单批次最多支持 120 份报告，请减少文件数" : "请在第 2 步选择至少 1 份学生报告"}</span> : <span className="batch-ready-hint">已就绪，点击后将上传并逐份识别学生姓名与学号</span>}
+            {(!selectedRubric || files.length < 1 || files.length > 120) ? <span className="inline-requirement-hint">{!selectedRubric ? "请先在第 1 步选择已定稿评分标准" : files.length > 120 ? "单批次最多支持 120 份报告，请减少文件数" : "请在第 2 步选择至少 1 份学生报告"}</span> : <span className="batch-ready-hint">已就绪，点击后将上传并逐份识别学生姓名与学号</span>}
             <button className="primary-button" disabled={busy || !selectedRubric || files.length < 1 || files.length > 120} type="submit">{busy ? "正在上传报告…" : "下一步：上传并准备批次"}</button>
           </footer>
         </form>}
@@ -755,15 +835,52 @@ export function GradingBatchPage() {
             <ul>{uploadErrors.slice(0, 5).map((item, idx) => <li key={idx}>{item}</li>)}</ul>
           </div>}
           <div className="batch-controls">
-            <button className="primary-button" disabled={busy || !canCommitBatchUpload(uploadDraft)} onClick={() => void commitDraft()}>{busy ? "正在创建…" : "创建正式批次"}</button>
+            <button className="primary-button" disabled={busy || !draftCanCommit} onClick={() => void commitDraft(true)}>{busy ? "正在创建…" : "创建并启动批改"}</button>
+            <button disabled={busy || !draftCanCommit} onClick={() => void commitDraft(false)}>仅创建批次</button>
             <button disabled={busy} onClick={() => cancelDraft()}>取消草稿</button>
             {!canCommitBatchUpload(uploadDraft) && <span className="inline-requirement-hint">{draftPendingCount > 0 ? `还有 ${draftPendingCount} 份报告未就绪，请等待转换或处理异常项` : "至少需要保留 1 份已就绪的报告"}</span>}
+            {hasDraftIdentityEdits && <span className="inline-requirement-hint">请先保存或取消正在编辑的身份与作业名称。</span>}
           </div>
-          <div className="batch-job-table"><table><thead><tr><th>文件</th><th>身份</th><th>状态</th><th>操作</th></tr></thead><tbody>{uploadDraft.items.map((item) => {
-            const identity = identities[item.id] ?? { studentName: item.studentName ?? "", studentNumber: item.studentNumber ?? "" };
-            const itemBusy = busy || busyItemIds.includes(item.id);
-            return <tr key={item.id}><td>{item.filename}{item.sessionId && <small>会话已保留</small>}</td><td>{item.status === "identity_required" ? <div className="batch-answer"><input aria-label={`${item.filename} 姓名`} placeholder="姓名" value={identity.studentName} onChange={(event) => setIdentities({ ...identities, [item.id]: { ...identity, studentName: event.target.value } })} /><input aria-label={`${item.filename} 学号`} placeholder="学号" value={identity.studentNumber} onChange={(event) => setIdentities({ ...identities, [item.id]: { ...identity, studentNumber: event.target.value } })} /><button disabled={itemBusy || !identity.studentName.trim() || !identity.studentNumber.trim()} onClick={() => void patchIdentity(item)}>{busyItemIds.includes(item.id) ? "保存中…" : "保存身份"}</button></div> : <>{item.studentName ?? "—"}<small>{item.studentNumber}</small></>}</td><td><span className={`batch-status ${item.status}`}>{batchUploadItemStatusLabel(item.status)}</span>{(item.errorCode || item.status === "failed") && <small>{userErrorMessage(item.errorCode ?? "GRADING_BATCH_ERROR")}</small>}</td><td><div className="batch-answer">{["failed", "identity_required"].includes(item.status) && <button disabled={itemBusy} onClick={() => draftItemCommand(item, "retry")}>{retryingItemId === item.id ? "重试中…" : "重试"}</button>}<label className="button-link">替换<input hidden type="file" accept={reportAccept} onChange={(event) => { const replacement = event.target.files?.[0]; if (replacement) { setItemBusy(item.id, true); void uploadItem(uploadDraft, item, replacement).then(() => { toast.success(`已替换 ${item.filename}`); return refreshDraft(uploadDraft.id); }).catch((error) => { setNotice((error as Error).message); toast.fromError(error); }).finally(() => setItemBusy(item.id, false)); } }} /></label><button disabled={itemBusy} onClick={() => draftItemCommand(item, "remove")}>移除</button></div></td></tr>;
-          })}</tbody></table></div>
+          <div className="batch-job-table batch-draft-table"><table>
+            <thead><tr><th>文件</th><th>身份与作业名称</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>{uploadDraft.items.map((item) => {
+              const identity = identities[item.id] ?? draftIdentity(item);
+              const editingReady = item.status === "ready" && Boolean(identities[item.id]);
+              const editing = item.status === "identity_required" || editingReady;
+              const itemBusy = busy || busyItemIds.includes(item.id);
+              const updateIdentity = (patch: Partial<DraftIdentity>) =>
+                setIdentities((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? identity), ...patch } }));
+              return <tr key={item.id}>
+                <td>{item.filename}{item.sessionId && <small>会话已保留</small>}</td>
+                <td>{editing ? <div className="batch-identity-editor">
+                  <input aria-label={`${item.filename} 姓名`} placeholder="姓名" value={identity.studentName} maxLength={120} disabled={itemBusy} onChange={(event) => updateIdentity({ studentName: event.target.value })} />
+                  <input aria-label={`${item.filename} 学号`} placeholder="学号" value={identity.studentNumber} maxLength={80} disabled={itemBusy} onChange={(event) => updateIdentity({ studentNumber: event.target.value })} />
+                  {editingReady && <input aria-label={`${item.filename} 作业名称`} placeholder="作业名称" value={identity.submissionTitle} maxLength={200} disabled={itemBusy} onChange={(event) => updateIdentity({ submissionTitle: event.target.value })} />}
+                  <button disabled={itemBusy || !identity.studentName.trim() || !identity.studentNumber.trim() || (editingReady && !identity.submissionTitle.trim())} onClick={() => void patchIdentity(item)}>{busyItemIds.includes(item.id) ? "保存中…" : "保存"}</button>
+                  {editingReady && <button disabled={itemBusy} onClick={() => clearIdentity(item.id)}>取消</button>}
+                </div> : <>{item.studentName ?? "—"}<small>{item.studentNumber}</small>{item.submissionTitle && <small>{item.submissionTitle}</small>}</>}</td>
+                <td>
+                  <span className={`batch-status ${item.status}`}>{batchUploadItemStatusLabel(item.status)}</span>
+                  {(item.errorCode || item.status === "failed") && <small>{userErrorMessage(item.errorCode ?? "GRADING_BATCH_ERROR")}</small>}
+                </td>
+                <td><div className="batch-draft-row-actions">
+                  {item.status === "ready" && !editingReady && <button disabled={itemBusy} onClick={() => updateIdentity({})}>修改</button>}
+                  {["failed", "identity_required"].includes(item.status) && <button disabled={itemBusy} onClick={() => draftItemCommand(item, "retry")}>{retryingItemId === item.id ? "重试中…" : "重试"}</button>}
+                  <label className="button-link">替换<input hidden type="file" accept={reportAccept} disabled={itemBusy || editingReady} onChange={(event) => {
+                    const replacement = event.target.files?.[0];
+                    if (!replacement) return;
+                    setItemBusy(item.id, true);
+                    void uploadItem(uploadDraft, item, replacement).then(() => {
+                      clearIdentity(item.id);
+                      toast.success(`已替换 ${item.filename}`);
+                      return refreshDraft(uploadDraft.id);
+                    }).catch((error) => { setNotice((error as Error).message); toast.fromError(error); }).finally(() => setItemBusy(item.id, false));
+                  }} /></label>
+                  <button disabled={itemBusy || editingReady} onClick={() => draftItemCommand(item, "remove")}>移除</button>
+                </div></td>
+              </tr>;
+            })}</tbody>
+          </table></div>
         </section>}
         {!uploadDraft && !showGuidedCreate && detail && <section className="batch-detail">
           <header><div><p className="eyebrow">{batchStatusLabel(detail.status)}</p><h2>{detail.title}</h2><p>并发 {detail.concurrency}{detail.autoConfirmHighConfidence ? " · 已开启高置信度自动确认（≥ 85%）" : ""} · {progress?.settled}/{detail.totalJobs} 已结束本轮处理</p></div><strong>{progress?.percent}%</strong></header>
@@ -776,10 +893,23 @@ export function GradingBatchPage() {
             {detail.status !== "draft" && <a className="button-link primary-link" href={withCourseQuery(batchReviewHref(detail.id, firstReviewJob?.sessionId), activeCourseId)}>进入复核</a>}
           </div>
           <div className="batch-counts">{Object.entries(detail.counts).filter(([, count]) => count > 0).map(([status, count]) => <span key={status}>{status === "completed" ? "已确认" : batchStatusLabel(status)} <strong>{count}</strong></span>)}</div>
-          {detail.status === "completed" && <p className="batch-review-hint">本轮自动处理已结束；待复核成绩仍需进入复核工作台核对并正式确认。</p>}
+          {detail.status === "completed" && <p className="batch-review-hint">本轮批改已结束。无需复核的成绩可在列表确认，有复核提示的成绩请进入复核工作台。</p>}
           {(() => {
             const allJobs = detail.jobs ?? [];
             const visibleJobs = filterBatchDetailJobs(allJobs, jobFilter, jobSearch);
+            const showSelection = allJobs.some(canConfirmFromBatchList);
+            const selectedItems = selectedBatchConfirmItems(allJobs.filter((job) => !busyJobIds.includes(job.id)), selectedVersions);
+            const visibleConfirmable = visibleJobs.filter((job) => canConfirmFromBatchList(job) && !busyJobIds.includes(job.id));
+            const allVisibleSelected = visibleConfirmable.length > 0
+              && visibleConfirmable.every((job) => selectedVersions[job.id] === job.resultVersion);
+            const toggleSelections = (jobs: BatchJob[], checked: boolean) => setSelectedVersions((current) => {
+              const next = { ...current };
+              for (const job of jobs) {
+                if (checked && canConfirmFromBatchList(job)) next[job.id] = job.resultVersion;
+                else delete next[job.id];
+              }
+              return next;
+            });
             const filterCounts = countBatchDetailJobsByFilter(allJobs);
             const hasJobFilter = jobFilter !== "all" || Boolean(jobSearch.trim());
             const filterTabs: Array<[BatchDetailJobFilter, string]> = [
@@ -823,10 +953,45 @@ export function GradingBatchPage() {
                     重置筛选
                   </button>
                 )}
+                {showSelection && <button type="button" disabled={busy || selectedItems.length === 0}
+                  onClick={() => confirmSelected(detail.id, selectedItems)}>
+                  批量确认已选（{selectedItems.length} 份）
+                </button>}
               </div>
-              <div className="batch-job-table"><table><thead><tr><th>学生</th><th>作业</th><th>状态</th><th>分数</th><th>置信度</th><th>尝试</th><th>操作</th></tr></thead><tbody>{visibleJobs.length === 0 ? <tr><td colSpan={7} className="muted">当前筛选条件下没有匹配的作业</td></tr> : visibleJobs.map((job) => {
+              <div className="batch-job-table"><table><thead><tr>
+                {showSelection && <th><input type="checkbox" aria-label="全选当前筛选中无需复核的作业"
+                  checked={allVisibleSelected} disabled={busy || visibleConfirmable.length === 0}
+                  onChange={(event) => toggleSelections(visibleConfirmable, event.target.checked)} /></th>}
+                <th>学生</th><th>作业</th><th>状态</th><th>分数</th><th>置信度</th><th>尝试</th><th>操作</th>
+              </tr></thead><tbody>{visibleJobs.length === 0 ? <tr><td colSpan={showSelection ? 8 : 7} className="muted">当前筛选条件下没有匹配的作业</td></tr> : visibleJobs.map((job) => {
             const jobBusy = busy || busyJobIds.includes(job.id);
-            return <tr key={job.id}><td>{job.studentName}<small>{job.studentNumber}</small></td><td><a href={withCourseQuery(batchReviewHref(detail.id, job.sessionId), activeCourseId)}>{job.submissionTitle}</a></td><td><span className={`batch-status ${batchJobStatusTone(job)}`}>{batchJobStatusLabel(job)}</span>{job.lastErrorCode && <small>{userErrorMessage(job.lastErrorCode)}</small>}</td><td>{formatBatchScore(job)}</td><td>{formatBatchConfidence(job)}</td><td>{job.attemptCount}/{job.maxAttempts}</td><td><div className="batch-row-actions">{canRetryBatchJob(job) && <button disabled={jobBusy} onClick={() => void jobCommand(job, "retry")}>{retryingJobId === job.id ? "重试中…" : "重试"}</button>}{canConfirmFromBatchList(job) && <button className="primary-button" disabled={jobBusy} onClick={() => confirmJob(job)}>{busyJobIds.includes(job.id) ? "确认中…" : "确认"}</button>}{job.status === "waiting_for_teacher" && <div className="batch-answer"><span>{job.question}</span><input aria-label={`回答 ${job.studentName}`} value={answers[job.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [job.id]: event.target.value })} /><button disabled={jobBusy || !(answers[job.id] ?? "").trim()} onClick={() => void jobCommand(job, "answer")}>回答</button></div>}{!canRetryBatchJob(job) && !canConfirmFromBatchList(job) && job.status !== "waiting_for_teacher" && "—"}</div></td></tr>;
+            const canConfirm = canConfirmFromBatchList(job);
+            return <tr key={job.id}>
+              {showSelection && <td><span title={job.reviewStatus === "needs_review" && !canConfirm ? "存在复核提示，请进入复核工作台确认" : undefined}>
+                <input type="checkbox" aria-label={`选择 ${job.studentName} 的 ${job.submissionTitle}`} disabled={jobBusy || !canConfirm}
+                  checked={canConfirm && selectedVersions[job.id] === job.resultVersion}
+                  onChange={(event) => toggleSelections([job], event.target.checked)} />
+              </span></td>}
+              <td>{job.studentName}<small>{job.studentNumber}</small></td>
+              <td><a href={withCourseQuery(batchReviewHref(detail.id, job.sessionId), activeCourseId)}>{job.submissionTitle}</a></td>
+              <td>
+                <span className={`batch-status ${batchJobStatusTone(job)}`}>{batchJobStatusLabel(job)}</span>
+                {job.lastErrorCode && <small>{userErrorMessage(job.lastErrorCode)}</small>}
+              </td>
+              <td>{formatBatchScore(job)}</td>
+              <td>{formatBatchConfidence(job)}</td>
+              <td>{job.attemptCount}/{job.maxAttempts}</td>
+              <td><div className="batch-row-actions">
+                {canRetryBatchJob(job) && <button disabled={jobBusy} onClick={() => void jobCommand(job, "retry")}>{retryingJobId === job.id ? "重试中…" : "重试"}</button>}
+                {canConfirm && <button className="primary-button" disabled={jobBusy} onClick={() => confirmJob(job)}>确认</button>}
+                {job.status === "waiting_for_teacher" && <div className="batch-answer">
+                  <span>{job.question}</span>
+                  <input aria-label={`回答 ${job.studentName}`} value={answers[job.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [job.id]: event.target.value })} />
+                  <button disabled={jobBusy || !(answers[job.id] ?? "").trim()} onClick={() => void jobCommand(job, "answer")}>回答</button>
+                </div>}
+                {!canRetryBatchJob(job) && !canConfirm && job.status !== "waiting_for_teacher" && "—"}
+              </div></td>
+            </tr>;
           })}</tbody></table></div>
             </>;
           })()}
@@ -858,7 +1023,7 @@ export function GradingBatchPage() {
         setConfirmState(undefined);
         if (action) void action();
       }}
-      onCancel={() => setConfirmState(undefined)}
+      onCancel={closeConfirmDialog}
     />
   </div>;
 }

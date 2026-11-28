@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import {
+  GradingSessionNotFoundError,
   referencedMarkdownAssetPaths,
   SubmissionAssetError,
   SubmissionContentMismatchError,
@@ -27,6 +28,7 @@ export interface GradingBatchUploadItem {
   status: GradingBatchUploadItemStatus;
   studentName?: string;
   studentNumber?: string;
+  submissionTitle?: string;
   sessionId?: string;
   errorCode?: string;
   errorMessage?: string;
@@ -48,8 +50,11 @@ export interface GradingBatchUpload {
   updatedAt: string;
 }
 
+type BatchUploadIdentity = StudentIdentity & { submissionTitle?: string };
+
 export interface BatchUploadSessionSummary {
   id: string;
+  submissionTitle?: string;
   conversionStatus: string;
   submissionTitleStatus: string;
   conversionError?: { code: string; message: string };
@@ -70,6 +75,7 @@ export interface GradingBatchUploadDependencies {
     revisionAssets: Array<{ path: string; bytes: Uint8Array }>;
   }): Promise<BatchUploadSessionSummary>;
   getSession(id: string): Promise<BatchUploadSessionSummary>;
+  updatePreGradingIdentity(id: string, identity: BatchUploadIdentity, uploadItem: { uploadId: string; itemId: string }): Promise<BatchUploadSessionSummary>;
   deleteSession(id: string): Promise<void>;
   processConversion(id: string): Promise<unknown>;
   retryConversion(id: string): Promise<unknown>;
@@ -201,6 +207,21 @@ export class GradingBatchUploadService {
   }
 
   async getUpload(id: string): Promise<GradingBatchUpload> {
+    const upload = this.readUpload(id);
+    const items = await Promise.all(upload.items.map(async (item) => {
+      if (item.status !== "ready" || !item.sessionId) return item;
+      try {
+        const { submissionTitle } = await this.dependencies.getSession(item.sessionId);
+        return submissionTitle === undefined ? item : { ...item, submissionTitle };
+      } catch (error) {
+        if (error instanceof GradingSessionNotFoundError) return item;
+        throw error;
+      }
+    }));
+    return { ...upload, items };
+  }
+
+  private readUpload(id: string): GradingBatchUpload {
     const row = this.database.prepare("SELECT * FROM grading_batch_uploads WHERE id = ?").get(id) as UploadRow | undefined;
     if (!row) throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_FOUND", "批次上传草稿不存在");
     const items = this.database.prepare(
@@ -242,7 +263,7 @@ export class GradingBatchUploadService {
       assets: Array<{ path: string; bytes: Uint8Array }>;
     },
   ): Promise<GradingBatchUploadItem> {
-    const upload = await this.getUpload(uploadId);
+    const upload = this.readUpload(uploadId);
     if (upload.status !== "draft") throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "已提交的上传草稿不能修改");
     const originalRow = this.getItemRow(uploadId, itemId);
     const item = itemFromRow(originalRow);
@@ -319,15 +340,25 @@ export class GradingBatchUploadService {
   async patchIdentity(
     uploadId: string,
     itemId: string,
-    identity: StudentIdentity,
+    identity: BatchUploadIdentity,
   ): Promise<GradingBatchUploadItem> {
     return this.withItemMutation(`${uploadId}:${itemId}`, async () => {
-      const upload = await this.getUpload(uploadId);
+      const upload = this.readUpload(uploadId);
       if (upload.status !== "draft") throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "已提交的上传草稿不能修改");
       const studentName = identity.studentName.trim();
       const studentNumber = identity.studentNumber.trim();
       if (!studentName || !studentNumber)
         throw new GradingBatchUploadError("BATCH_UPLOAD_IDENTITY_INVALID", "姓名与学号必须同时填写");
+      const current = this.getItemRow(uploadId, itemId);
+      if (current.status === "ready" && current.session_id) {
+        const updated = await this.dependencies.updatePreGradingIdentity(current.session_id, identity, { uploadId, itemId });
+        const item = itemFromRow(this.getItemRow(uploadId, itemId));
+        return updated.submissionTitle === undefined ? item : { ...item, submissionTitle: updated.submissionTitle };
+      }
+      if (current.session_id)
+        throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_READY", "已有会话的报告须就绪后才能修改身份");
+      if (identity.submissionTitle !== undefined)
+        throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_READY", "报告就绪后才能修改作业名称");
       this.database.prepare(
         `UPDATE grading_batch_upload_items SET student_name = ?, student_number = ?, status = 'pending',
          error_code = NULL, error_message = NULL, updated_at = ? WHERE id = ? AND upload_id = ?`,
@@ -352,7 +383,7 @@ export class GradingBatchUploadService {
 
   async retryItem(uploadId: string, itemId: string): Promise<GradingBatchUploadItem> {
     return this.withItemMutation(`${uploadId}:${itemId}`, async () => {
-      const upload = await this.getUpload(uploadId);
+      const upload = this.readUpload(uploadId);
       if (upload.status !== "draft") throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "已提交的上传草稿不能修改");
       const item = this.getItem(uploadId, itemId);
       this.database.prepare(
@@ -375,7 +406,7 @@ export class GradingBatchUploadService {
 
   async removeItem(uploadId: string, itemId: string): Promise<{ preservedSessionId?: string }> {
     return this.withItemMutation(`${uploadId}:${itemId}`, async () => {
-      const upload = await this.getUpload(uploadId);
+      const upload = this.readUpload(uploadId);
       if (upload.status !== "draft") throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "已提交的上传草稿不能修改");
       const item = this.getItem(uploadId, itemId);
       this.database.prepare("DELETE FROM grading_batch_upload_items WHERE id = ? AND upload_id = ?").run(itemId, uploadId);
@@ -389,7 +420,7 @@ export class GradingBatchUploadService {
   }
 
   private async commitUploadUnlocked(uploadId: string): Promise<{ id: string }> {
-    const upload = await this.getUpload(uploadId);
+    const upload = this.readUpload(uploadId);
     if (upload.committedBatchId) return this.dependencies.getBatch(upload.committedBatchId);
     if (!upload.items.length || upload.items.some((item) => item.status !== "ready" || !item.sessionId))
       throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_READY", "所有保留项就绪后才能创建正式批次");
@@ -416,7 +447,7 @@ export class GradingBatchUploadService {
 
   async cancelUpload(uploadId: string): Promise<{ preservedSessionIds: string[] }> {
     return this.withUploadItemsMutation(uploadId, async () => {
-      const upload = await this.getUpload(uploadId);
+      const upload = this.readUpload(uploadId);
       if (upload.status === "committed")
         throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "正式批次已创建，不能取消上传草稿");
       const preservedSessionIds = upload.items.flatMap((item) => item.sessionId ? [item.sessionId] : []);
@@ -446,7 +477,7 @@ export class GradingBatchUploadService {
   close(): void { this.database.close(); }
 
   private async processItemUnlocked(uploadId: string, itemId: string): Promise<GradingBatchUploadItem> {
-    const upload = await this.getUpload(uploadId);
+    const upload = this.readUpload(uploadId);
     if (upload.status !== "draft") throw new GradingBatchUploadError("BATCH_UPLOAD_COMMITTED", "已提交的上传草稿不能处理");
     let row = this.getItemRow(uploadId, itemId);
     if (!row.report_path)

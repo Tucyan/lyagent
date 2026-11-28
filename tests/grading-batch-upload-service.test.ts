@@ -38,6 +38,7 @@ function dependencies() {
       },
       createSession,
       async getSession(id: string) { return sessions.get(id); },
+      async updatePreGradingIdentity() { throw new Error("Requires the grading session service"); },
       async deleteSession(id: string) { sessions.delete(id); },
       async resolveTitle(id: string) {
         Object.assign(sessions.get(id), {

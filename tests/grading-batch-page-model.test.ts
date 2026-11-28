@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyUploadDraftResponse, batchActions, batchExportHref, batchJobStatusTone, batchProgress, batchReviewHref, batchStatusLabel, batchUploadItemStatusLabel, canCommitBatchUpload, canConfirmBatchJob, canConfirmFromBatchList, canRetryBatchJob, completeCommittedUploadDraftRestore, countBatchDetailJobsByFilter, formatBatchConfidence, formatBatchScore, shouldPollBatch, shouldPollBatchUpload, sortBatchReviewJobs, UploadDraftRequestTracker, waitForBatchSessionsReady } from "../web/src/pages/grading-batch-page-model.js";
+import { applyUploadDraftResponse, batchActions, batchExportHref, batchJobStatusTone, batchProgress, batchReviewHref, batchStatusLabel, batchUploadItemStatusLabel, canCommitBatchUpload, canConfirmBatchJob, canConfirmFromBatchList, canRetryBatchJob, completeCommittedUploadDraftRestore, countBatchDetailJobsByFilter, formatBatchConfidence, formatBatchScore, selectedBatchConfirmItems, shouldPollBatch, shouldPollBatchUpload, sortBatchReviewJobs, UploadDraftRequestTracker, waitForBatchSessionsReady } from "../web/src/pages/grading-batch-page-model.js";
 import { LatestRequestGate } from "../web/src/lib/async-state.js";
 
 describe("batch grading page model", () => {
@@ -108,6 +108,17 @@ describe("batch grading page model", () => {
     expect(canConfirmBatchJob({ ...needsReview, reviewStatus: "confirmed" })).toBe(false);
     expect(batchReviewHref("batch 1", "session/1")).toBe("/grading/batches/review?batch=batch+1&session=session%2F1");
     expect(batchExportHref("batch 1", "a1:2")).toBe("/grading/exports?from=batch&scope=batch&batch=batch+1&rubric=a1%3A2");
+  });
+
+  it("keeps only the selected versions that are still eligible for confirmation", () => {
+    const eligible = { status: "needs_review", reviewStatus: "needs_review" as const, resultVersion: 2, requiresReview: false, reviewReasons: [] };
+    const items = selectedBatchConfirmItems([
+      { ...eligible, id: "current" },
+      { ...eligible, id: "stale", resultVersion: 3 },
+      { ...eligible, id: "retrying", status: "running" },
+      { ...eligible, id: "review", requiresReview: true },
+    ], { current: 2, stale: 2, retrying: 2, review: 2 });
+    expect(items).toEqual([{ jobId: "current", expectedVersion: 2 }]);
   });
 
   it("polls active upload items and commits only when every retained item is ready", () => {

@@ -99,8 +99,21 @@ export function canConfirmBatchJob(job: Pick<BatchReviewJob, "resultVersion" | "
   return job.reviewStatus === "needs_review" && Number.isInteger(job.resultVersion);
 }
 
-export function canConfirmFromBatchList(job: Pick<BatchReviewJob, "resultVersion" | "reviewStatus" | "requiresReview" | "reviewReasons">): boolean {
-  return job.requiresReview === false && job.reviewReasons?.length === 0 && job.reviewStatus !== "confirmed" && Number.isInteger(job.resultVersion);
+type BatchListConfirmableJob = Pick<BatchReviewJob, "status" | "resultVersion" | "reviewStatus" | "requiresReview" | "reviewReasons">;
+
+export function canConfirmFromBatchList(job: BatchListConfirmableJob): job is BatchListConfirmableJob & { resultVersion: number } {
+  return job.status === "needs_review" && job.reviewStatus === "needs_review"
+    && job.requiresReview === false && job.reviewReasons?.length === 0
+    && Number.isInteger(job.resultVersion) && job.resultVersion! > 0;
+}
+
+export function selectedBatchConfirmItems(
+  jobs: Array<BatchListConfirmableJob & { id: string }>,
+  selectedVersions: Record<string, number>,
+): Array<{ jobId: string; expectedVersion: number }> {
+  return jobs.flatMap((job) => canConfirmFromBatchList(job) && selectedVersions[job.id] === job.resultVersion
+    ? [{ jobId: job.id, expectedVersion: job.resultVersion }]
+    : []);
 }
 
 export function batchReviewHref(batchId: string, sessionId?: string): string {

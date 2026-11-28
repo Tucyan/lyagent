@@ -790,6 +790,7 @@ textarea:focus-visible {
   font-weight: 600;
   text-align: center;
   cursor: pointer;
+  transition: none;
 }
 
 .batch-new-button:hover:not(:disabled),
@@ -877,6 +878,45 @@ textarea:focus-visible {
 .batch-job-table th,
 .batch-job-table td {
   padding: 6px 8px;
+}
+
+.batch-draft-table th:first-child,
+.batch-draft-table td:first-child {
+  max-width: 14rem;
+  overflow-wrap: anywhere;
+}
+
+.batch-draft-table th:last-child,
+.batch-draft-table td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.batch-draft-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.batch-identity-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.batch-identity-editor input {
+  flex: 1 1 5rem;
+  width: 0;
+  min-width: 5rem;
+  padding: 5px;
+}
+
+.batch-confirm-note {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .batch-guided-header h2 {
@@ -6165,6 +6205,20 @@ button.grading-evidence.is-clickable.is-active {
   border-radius: 999px;
   background: var(--color-primary);
   transition: width 200ms ease;
+}
+
+.batch-create-card label.inline-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.batch-create-card label.inline-check input[type="checkbox"] {
+  width: auto;
+  min-width: 15px;
+  padding: 0;
+  margin: 3px 0 0;
 }
 
 .inline-check-with-hint {

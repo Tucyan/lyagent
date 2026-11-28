@@ -132,12 +132,27 @@ describe("grading API", () => {
       if (detail.items[0].status === "ready") break;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    expect(detail.items[0]).toMatchObject({ status: "ready", studentNumber: "20260001" });
+    expect(detail.items[0]).toMatchObject({ status: "ready", studentNumber: "20260001", submissionTitle: expect.any(String) });
+    const item = detail.items[0];
+    const identityUrl = `/api/grading/batch-uploads/${draft.id}/items/${item.id}/identity`;
+    const identity = { studentName: "李晓明", studentNumber: "20260002", submissionTitle: "修正作业名" };
+    const edited = await app.inject({ method: "PATCH", url: identityUrl, payload: identity });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.json()).toMatchObject({ ...identity, status: "ready", sessionId: item.sessionId });
+    const session = (await app.inject({ method: "GET", url: `/api/grading/sessions/${item.sessionId}` })).json();
+    expect(session).toMatchObject({ ...identity, title: "李晓明 · 修正作业名", submissionVersion: 1 });
+    const metadata = JSON.parse(await readFile(path.join(root, "assignments", assignmentId, "submissions", session.batchId, session.studentKey, "metadata.json"), "utf8"));
+    expect(metadata).toMatchObject({ ...identity, studentKey: session.studentKey });
+    const refreshed = (await app.inject({ method: "GET", url: `/api/grading/batch-uploads/${draft.id}` })).json();
+    expect(refreshed.items[0]).toMatchObject({ ...identity, status: "ready" });
     const committed = await app.inject({ method: "POST", url: `/api/grading/batch-uploads/${draft.id}/commit` });
     expect(committed.statusCode, committed.body).toBe(201);
     const repeated = await app.inject({ method: "POST", url: `/api/grading/batch-uploads/${draft.id}/commit` });
     expect(repeated.statusCode, repeated.body).toBe(201);
     expect(repeated.json().id).toBe(committed.json().id);
+    const formallyBatched = (await app.inject({ method: "GET", url: `/api/grading/batches/${committed.json().id}` })).json();
+    expect(formallyBatched.jobs[0]).toMatchObject(identity);
+    expect((await app.inject({ method: "PATCH", url: identityUrl, payload: identity })).statusCode).toBe(409);
     await app.close();
 
     const reopened = await createServer({ workspaceRoot: root });
@@ -432,7 +447,7 @@ describe("grading API", () => {
             score: 8,
             reason: "内容达到主要要求",
             evidence: [{ kind: "analysis", observation: "报告有完整正文", rubricBasis: "对应内容质量标准", scoreJustification: "达到良好但仍可完善" }],
-            confidence: 0.9,
+            confidence: (await services.sessions.getSession(sessionId)).studentNumber === "20260030" ? 0.5 : 0.9,
           }],
           strengths: ["结构清楚"],
           improvements: ["增加细节"],
@@ -611,6 +626,42 @@ describe("grading API", () => {
 
     const rubricsWithCounts = (await app.inject({ method: "GET", url: `/api/grading/rubrics?courseId=${detail.courseId}` })).json();
     expect(rubricsWithCounts[0]).toMatchObject({ sessionCount: 30, confirmedCount: 2 });
+
+    const lowConfidenceJob = syncedBatchDetail.jobs.find((job: { studentNumber: string }) => job.studentNumber === "20260030");
+    expect(lowConfidenceJob).toMatchObject({ requiresReview: true, reviewReasons: ["LOW_CONFIDENCE"] });
+    const [first, stale, second] = syncedBatchDetail.jobs.filter((job: { requiresReview: boolean; reviewStatus: string }) =>
+      job.requiresReview === false && job.reviewStatus === "needs_review");
+    const nonexistentId = "ff000000-0000-4000-8000-000000000000";
+    const bulk = await app.inject({
+      method: "POST",
+      url: `/api/grading/batches/${batch.id}/jobs/batch-confirm`,
+      payload: {
+        reviewNote: "在列表批量核对",
+        items: [
+          { jobId: lowConfidenceJob.id, expectedVersion: lowConfidenceJob.resultVersion },
+          { jobId: first.id, expectedVersion: first.resultVersion },
+          { jobId: stale.id, expectedVersion: stale.resultVersion + 1 },
+          { jobId: nonexistentId, expectedVersion: 1 },
+          { jobId: second.id, expectedVersion: second.resultVersion },
+        ],
+      },
+    });
+    expect(bulk.statusCode, bulk.body).toBe(200);
+    expect(bulk.json()).toEqual({
+      confirmedIds: [first.id, second.id],
+      skipped: [
+        { jobId: lowConfidenceJob.id, code: "GRADING_REVIEW_REQUIRED" },
+        { jobId: stale.id, code: "GRADING_CONFLICT" },
+        { jobId: nonexistentId, code: "BATCH_JOB_NOT_FOUND" },
+      ],
+    });
+    const updated = (await app.inject({ method: "GET", url: `/api/grading/batches/${batch.id}` })).json();
+    expect(updated.counts).toMatchObject({ completed: 4, needs_review: 26 });
+    const summary = await readFile(path.join(root, "batch-grading", batch.id, "summary.csv"), "utf8");
+    expect(summary).toContain(`${first.studentNumber},${first.studentName},${first.submissionTitle},8,10,0.9,已确认`);
+    expect(summary).toContain(`${lowConfidenceJob.studentNumber},${lowConfidenceJob.studentName},${lowConfidenceJob.submissionTitle},8,10,0.5,待复核`);
+    const savedResult = (await app.inject({ method: "GET", url: `/api/grading/sessions/${first.sessionId}` })).json();
+    expect(savedResult.confirmed).toMatchObject({ confirmationMode: "manual", reviewNote: "在列表批量核对" });
     await app.close();
   }, 30_000);
 

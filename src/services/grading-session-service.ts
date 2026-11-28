@@ -633,6 +633,80 @@ export class GradingSessionService {
     return this.getSession(sessionId);
   }
 
+  async updatePreGradingIdentity(
+    sessionId: string,
+    identity: { studentName: string; studentNumber: string; submissionTitle?: string },
+    uploadItem?: { uploadId: string; itemId: string },
+  ): Promise<GradingSession> {
+    const studentName = identity.studentName.trim();
+    const studentNumber = identity.studentNumber.trim();
+    const suppliedTitle = identity.submissionTitle?.trim();
+    if (!studentName || studentName.length > 120 || !studentNumber || studentNumber.length > 80)
+      throw new GradingSessionError("Student identity must contain a valid name and number");
+    if (suppliedTitle !== undefined && (!suppliedTitle || suppliedTitle.length > 200))
+      throw new GradingSessionError("Submission title must contain 1 to 200 characters");
+
+    return this.withSessionMutation(sessionId, async () => {
+      const update = this.database.transaction(() => {
+        const session = this.getSessionIncludingDeletion(sessionId);
+        const hasBatchJobs = this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grading_batch_jobs'").get();
+        if (hasBatchJobs && this.database.prepare("SELECT 1 FROM grading_batch_jobs WHERE session_id = ?").get(sessionId))
+          throw new GradingConflictError("This grading session is reserved by a batch");
+        if (this.database.prepare("SELECT 1 FROM agent_runs WHERE session_id = ? AND status IN ('queued', 'running')").get(sessionId))
+          throw new GradingConflictError("A grading run is already active for this session");
+
+        const submissionTitle = suppliedTitle ?? session.submissionTitle;
+        const wasDefaultTitle = session.title === defaultSessionTitle(session.studentName, session.studentNumber, session.submissionTitle);
+        const title = wasDefaultTitle ? defaultSessionTitle(studentName, studentNumber, submissionTitle) : session.title;
+        const updatedAt = this.now();
+        const result = this.database.prepare(
+          `UPDATE grading_sessions SET student_name = ?, student_number = ?, title = ?, submission_title = ?,
+           submission_title_status = ?, identity_metadata_pending = 1, updated_at = ?
+           WHERE id = ? AND deletion_pending = 0 AND grading_status = 'not_started' AND conversion_status = 'ready'`,
+        ).run(studentName, studentNumber, title, submissionTitle ?? null,
+          suppliedTitle === undefined ? session.submissionTitleStatus : "provided", updatedAt, sessionId);
+        if (result.changes !== 1)
+          throw new GradingConflictError("The grading session identity is locked");
+        if (uploadItem) {
+          const item = this.database.prepare(
+            `UPDATE grading_batch_upload_items SET student_name = ?, student_number = ?, updated_at = ?
+             WHERE id = ? AND upload_id = ? AND session_id = ? AND status = 'ready'
+             AND EXISTS (SELECT 1 FROM grading_batch_uploads WHERE id = ? AND status = 'draft')`,
+          ).run(studentName, studentNumber, updatedAt, uploadItem.itemId, uploadItem.uploadId, sessionId, uploadItem.uploadId);
+          if (item.changes !== 1) throw new GradingConflictError("The upload item is no longer editable");
+        }
+      });
+      update.immediate();
+      const updated = await this.getSession(sessionId);
+      // SQLite commits both control records. A pending flag allows recovery if the metadata write is interrupted.
+      await this.writeIdentityMetadata(updated).catch(() => undefined);
+      return updated;
+    });
+  }
+
+  async recoverIdentityMetadata(): Promise<void> {
+    const pending = this.database.prepare(
+      "SELECT * FROM grading_sessions WHERE identity_metadata_pending = 1 AND deletion_pending = 0",
+    ).all() as SessionRow[];
+    for (const { id } of pending) {
+      await this.withSessionMutation(id, async () => {
+        await this.writeIdentityMetadata(await this.getSession(id));
+      }).catch(() => undefined);
+    }
+  }
+
+  private async writeIdentityMetadata(session: GradingSession): Promise<void> {
+    const metadataPath = `${this.submissionBase(session.assignmentId, session.batchId, session.studentKey)}/metadata.json`;
+    const metadata = JSON.parse(await this.filesystem.readText(metadataPath)) as Record<string, unknown>;
+    await this.filesystem.writeText(metadataPath, JSON.stringify({
+      ...metadata,
+      studentName: session.studentName,
+      studentNumber: session.studentNumber,
+      submissionTitle: session.submissionTitle,
+    }, null, 2));
+    this.database.prepare("UPDATE grading_sessions SET identity_metadata_pending = 0 WHERE id = ?").run(session.id);
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     return this.withSessionMutation(sessionId, () =>
       this.deleteSessionUnlocked(sessionId),
@@ -1291,6 +1365,10 @@ export class GradingSessionService {
           .all() as Array<{ name: string }>
       ).map(({ name }) => name),
     );
+    if (!columns.has("identity_metadata_pending"))
+      this.database.exec(
+        "ALTER TABLE grading_sessions ADD COLUMN identity_metadata_pending INTEGER NOT NULL DEFAULT 0 CHECK (identity_metadata_pending IN (0, 1))",
+      );
     if (!columns.has("submission_title"))
       this.database.exec(
         "ALTER TABLE grading_sessions ADD COLUMN submission_title TEXT",

@@ -14,8 +14,17 @@ describe("batch grading table source", () => {
     expect(source).toContain("重试中…");
     expect(source).toContain("retryingItemId");
     expect(source).toContain("retryingJobId");
-    expect(source).toContain('"确认"}</button>');
-    expect(source).toContain("/confirm`");
+    expect(source).toContain('confirmJob(job)}>确认</button>');
+    expect(source).toContain("/jobs/batch-confirm`");
+  });
+
+  it("keeps the create button neutral while a selected batch loads and offers an immediate start", () => {
+    const source = readFileSync(new URL("../web/src/pages/GradingBatchPage.tsx", import.meta.url), "utf8");
+    expect(source).toContain("creatingBatch || (!detail && !selectedId)");
+    expect(source).toContain("创建并启动批改");
+    expect(source).toContain("仅创建批次");
+    expect(source).toContain("批量确认已选");
+    expect(source).toContain("存在复核提示，请进入复核工作台确认");
   });
 
   it("serializes polling and ignores stale list, detail, and draft responses", () => {

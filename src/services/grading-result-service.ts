@@ -59,6 +59,11 @@ export class GradingReviewRequiredError extends GradingResultServiceError {
   }
 }
 
+function assertNoReview(result: GradingResult): void {
+  if (result.review?.requiresReview !== false || !Array.isArray(result.review.reasons) || result.review.reasons.length !== 0)
+    throw new GradingReviewRequiredError();
+}
+
 export class GradingResultService {
   private readonly filesystem: SafeFilesystem;
   private readonly now: () => string;
@@ -110,18 +115,23 @@ export class GradingResultService {
 
   async confirm(
     sessionId: string,
-    input: { expectedVersion: number; reviewNote: string; acknowledgedReasons: ReviewReason[]; confirmationMode?: ConfirmationMode },
+    input: { expectedVersion: number; reviewNote: string; acknowledgedReasons: ReviewReason[]; confirmationMode?: ConfirmationMode; requireNoReview?: boolean },
   ): Promise<ConfirmedGradingResult> {
     return this.withSessionLock(sessionId, async () => {
       const session = await this.sessions.getSession(sessionId);
       const existing = await this.readConfirmed(session);
       if (existing) {
         if (existing.version !== input.expectedVersion) throw new GradingDraftConflictError();
+        if (input.requireNoReview) assertNoReview(existing.result);
         await this.finishConfirmation(session, existing);
         return existing;
       }
       const draft = await this.readDraft(sessionId);
       if (!draft || draft.version !== input.expectedVersion) throw new GradingDraftConflictError();
+      if (input.requireNoReview) {
+        if (!["draft_ready", "needs_review"].includes(session.gradingStatus)) throw new GradingDraftConflictError();
+        assertNoReview(draft.result);
+      }
       const confirmationMode = input.confirmationMode ?? "manual";
       if (confirmationMode === "auto" && !isHighConfidenceAutoConfirmEligible(draft.result, { gradingStatus: session.gradingStatus })) {
         throw new GradingReviewRequiredError();
