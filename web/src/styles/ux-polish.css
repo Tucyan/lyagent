@@ -691,6 +691,36 @@ textarea:focus-visible {
   background: var(--bg-canvas);
 }
 
+.grading-new-dialog .grading-file-field[hidden] {
+  display: none;
+}
+
+.grading-input-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.grading-input-modes button {
+  margin: 0;
+}
+
+.grading-input-modes button[aria-pressed="true"] {
+  border-color: #abc3e3;
+  background: #edf3fb;
+  color: #315f9e;
+}
+
+.grading-pasted-report textarea {
+  width: 100%;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  font-weight: 400;
+}
+
 .grading-file-field input[type="file"] {
   padding: 4px 0 !important;
   border: 0 !important;
@@ -4243,7 +4273,7 @@ fieldset.rubric-guided-field.is-ready {
   gap: 12px;
 }
 
-.admin-main .qa-header > span {
+.admin-main .qa-heading > strong {
   font-size: 15px;
   color: var(--text-primary);
 }

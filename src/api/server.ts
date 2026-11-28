@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { AgentExecutionLimitError } from "../core/agent-execution-budget.js";
+import { numberReleases } from "../core/knowledge-release-version.js";
 import { ZodError, z } from "zod";
 import { sseComment, sseFrame } from "./streaming/sse.js";
 import type { PiCourseQaAgent } from "../agents/course-qa/agent.js";
@@ -529,7 +530,16 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/courses/:courseId/qa/active", async (request) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const courseKnowledge = await knowledge.forCourse(courseId);
-    return { releaseId: courseKnowledge.release.id, documents: courseKnowledge.documents };
+    const { id, createdAt } = courseKnowledge.release;
+    // Release metadata supplies the display number. A missing history entry must
+    // not block access to the currently validated knowledge snapshot.
+    const releases = numberReleases(await materials.listReleases(courseId).catch(() => []));
+    return {
+      releaseId: id,
+      versionLabel: releases.find((release) => release.id === id)?.versionLabel ?? null,
+      releaseCreatedAt: createdAt,
+      documents: courseKnowledge.documents,
+    };
   });
   app.get("/api/courses/:courseId/qa/sessions/:sessionId", async (request, reply) => {
     const { courseId, sessionId } = z.object({ courseId: z.string().uuid(), sessionId: z.string().uuid() }).parse(request.params);

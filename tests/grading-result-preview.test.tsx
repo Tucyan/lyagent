@@ -38,10 +38,15 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-async function mount(options: { confirmFirst?: Promise<Response>; revisedState?: "draft" | "confirmed" } = {}) {
+async function mount(options: {
+  confirmFirst?: Promise<Response>;
+  revisedState?: "draft" | "confirmed";
+  onCreate?: (body: FormData) => Response | Promise<Response>;
+  onRevision?: () => Response | Promise<Response>;
+} = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
-  window.history.replaceState(null, "", "/grading?session=first");
+  window.history.replaceState(null, "", options.onCreate ? "/grading" : "/grading?session=first");
   let first = options.revisedState ? session("first", 6, "教师核对后调整为六分", 2) : session("first", 8, "原评分理由");
   const second = session("second", 9, "另一份报告的理由");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -57,6 +62,8 @@ async function mount(options: { confirmFirst?: Promise<Response>; revisedState?:
       } : first);
     }
     if (url === "/api/grading/sessions/second") return Response.json(second);
+    if (url === "/api/grading/sessions" && init?.method === "POST" && options.onCreate) return options.onCreate(init.body as FormData);
+    if (url === "/api/grading/sessions/first/revisions" && init?.method === "POST" && options.onRevision) return options.onRevision();
     if (url === "/api/grading/sessions/first/confirm" && init?.method === "POST" && options.confirmFirst) return options.confirmFirst;
     throw new Error(`Unexpected API request: ${url}`);
   });
@@ -366,6 +373,44 @@ it("distinguishes auto-confirmed from manually confirmed grading results and use
   const deleteBtn = container.querySelector<HTMLButtonElement>(".grading-session-actions button[aria-label='删除']");
   expect(renameBtn?.querySelector("svg")).toBeTruthy();
   expect(deleteBtn?.querySelector("svg")).toBeTruthy();
+});
+
+it("shows a read-only explanation after confirmation and can create a result revision from it", async () => {
+  const onRevision = vi.fn(() => Response.json({ id: "second" }, { status: 201 }));
+  await mount({ revisedState: "confirmed", onRevision });
+  const conversation = container.querySelector(".grading-conversation");
+  expect(conversation?.tagName).not.toBe("MAIN");
+  expect(conversation?.querySelector("textarea[aria-label='批改对话消息']")).toBeNull();
+  expect(conversation?.querySelector(".grading-composer-help")?.textContent).toContain("不可再通过对话修改草稿");
+
+  await act(async () => conversation?.querySelector<HTMLButtonElement>(".grading-composer-help button")?.click());
+  expect(onRevision).toHaveBeenCalledTimes(1);
+  expect(window.location.search).toContain("session=second");
+});
+
+it("submits pasted Markdown through the existing multipart upload flow with an explicit student identity", async () => {
+  const onCreate = vi.fn(async (_body: FormData) => Response.json({ id: "first" }, { status: 201 }));
+  await mount({ onCreate });
+  expect(container.querySelector(".grading-header-notice")?.textContent).not.toContain("会话状态已恢复");
+  await clickButton("直接粘贴正文");
+  await typeValue(container.querySelector<HTMLTextAreaElement>(".grading-new-dialog textarea")!, "# 学生报告\n  运行结果");
+  await clickButton("创建会话");
+  expect(onCreate).not.toHaveBeenCalled();
+  expect(container.querySelector(".grading-new-dialog .modal-error")?.textContent).toContain("姓名和学号");
+
+  await typeValue(container.querySelector<HTMLInputElement>("[name='studentName']")!, "张三");
+  await typeValue(container.querySelector<HTMLInputElement>("[name='studentNumber']")!, "20230101");
+  await clickButton("创建会话");
+  expect(onCreate).toHaveBeenCalledTimes(1);
+  const body = onCreate.mock.calls[0]![0];
+  const report = body.get("file");
+  expect(report).toBeInstanceOf(File);
+  expect((report as File).name).toBe("submission.md");
+  expect(await (report as File).text()).toBe("# 学生报告\n  运行结果");
+  expect(body.get("studentName")).toBe("张三");
+  expect(body.get("studentNumber")).toBe("20230101");
+  expect(body.get("assignmentId")).toBe("assignment");
+  expect(body.get("rubricVersion")).toBe("1");
 });
 
 it("displays auto-confirmed pill, badge, and sidebar label and renders the NewSessionPanel auto-confirm checkbox", async () => {

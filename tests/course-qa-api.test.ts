@@ -217,7 +217,10 @@ describe("course QA API", () => {
     const app = await serverForTest();
     const course = await publishedCourse(app);
     const active = await app.inject({ method: "GET", url: `/api/courses/${course.id}/qa/active` });
-    expect(active.json()).toMatchObject({ documents: [{ path: "第一章/进程.md", title: "进程" }] });
+    expect(active.json()).toMatchObject({
+      releaseId: expect.any(String), versionLabel: "v1", releaseCreatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      documents: [{ path: "第一章/进程.md", title: "进程" }],
+    });
     const created = await app.inject({ method: "POST", url: `/api/courses/${course.id}/qa/sessions` });
     expect(created.statusCode).toBe(201);
     const session = created.json() as { id: string };
@@ -235,6 +238,29 @@ describe("course QA API", () => {
     const summaries = await app.inject({ method: "GET", url: `/api/courses/${course.id}/qa/sessions` });
     expect(summaries.json()).toEqual([expect.objectContaining({ id: session.id, summary: "什么是进程？" })]);
     await app.close();
+  });
+
+  it("reports the active release's original version after switching back to an earlier release", async () => {
+    const app = await serverForTest();
+    try {
+      const course = await publishedCourse(app);
+      const url = `/api/courses/${course.id}`;
+      const first = (await app.inject(`${url}/qa/active`)).json();
+      const draft = (await app.inject({ method: "POST", url: `${url}/imports`, payload: {
+        files: [{ relativePath: "source.md", content: "# 更新的进程讲义" }],
+      } })).json();
+      const published = await app.inject({ method: "POST", url: `${url}/imports/${draft.id}/publish`, payload: {
+        expectedVersion: draft.draftVersion, expectedManifestHash: draft.manifestHash,
+      } });
+      expect(published.statusCode).toBe(201);
+      expect((await app.inject(`${url}/qa/active`)).json()).toMatchObject({ versionLabel: "v2" });
+
+      const switched = await app.inject({ method: "POST", url: `${url}/active`, payload: { releaseId: first.releaseId } });
+      expect(switched.statusCode).toBe(200);
+      expect((await app.inject(`${url}/qa/active`)).json()).toEqual(first);
+    } finally {
+      await app.close();
+    }
   });
 
   it("rejects a stream without an active release or configured model", async () => {

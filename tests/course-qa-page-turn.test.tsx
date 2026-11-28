@@ -45,6 +45,7 @@ async function mount(options: {
   onCancel?: (init: RequestInit) => Promise<Response> | Response;
   refreshSessions?: () => Promise<Response>;
   readFirstSession?: () => Promise<Response> | Response;
+  readModel?: () => Promise<Response> | Response;
 }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
@@ -53,8 +54,9 @@ async function mount(options: {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
-    if (url === "/api/system/model") return Response.json({ configured: true });
-    if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
+    if (url === "/api/system/model") return options.readModel?.() ?? Response.json({ configured: true });
+    if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", versionLabel: "v2", releaseCreatedAt: "2026-11-01T00:00:00.000Z", documents: [] });
+    if (url === "/api/courses/course-one/qa/active/content?path=%E7%AC%AC1%E7%AB%A0%2F%E8%AE%B2%E4%B9%89.md&startLine=2&endLine=3") return Response.json({ content: "引用原文" });
     if (url === "/api/courses/course-one/qa/sessions") {
       if (sessionListRequests++ > 0 && options.refreshSessions) return options.refreshSessions();
       return Response.json([{ id: "session-one", summary: "已有会话" }, { id: "session-two", summary: "另一会话" }]);
@@ -89,6 +91,30 @@ async function button(text: string) {
   expect(target).toBeDefined();
   await act(async () => target!.click());
 }
+
+it("uses a loading message through initialization, shows the active version and links citations to the full document", async () => {
+  const model = pendingResponse();
+  await mount({
+    getStream: () => { throw new Error("Unexpected stream"); },
+    readModel: () => model.response,
+    readFirstSession: () => Response.json({ id: "session-one", releaseId: "active", messages: [
+      { role: "assistant", content: "**引用内容。**说明", citations: [{ type: "knowledge", path: "第1章/讲义.md", startLine: 2, endLine: 3 }] },
+    ] }),
+  });
+  expect(input().disabled).toBe(true);
+  expect(input().placeholder).toBe("正在加载课程与模型状态…");
+  expect(container.querySelector(".qa-main")?.tagName).not.toBe("MAIN");
+
+  await act(async () => model.resolve(Response.json({ configured: true })));
+  expect(input().disabled).toBe(false);
+  expect(container.querySelector(".qa-header")?.textContent).toContain("教师调试预览 · 当前资料 v2");
+  expect(container.querySelector(".chat-message strong")?.textContent?.replaceAll("\u200B", "")).toBe("引用内容。");
+  expect(container.querySelector(".session-link")?.getAttribute("title")).toBe("已有会话");
+
+  await button("讲义.md · L2–L3");
+  expect(container.querySelector(".source-drawer pre")?.textContent).toBe("引用原文");
+  expect(container.querySelector<HTMLAnchorElement>(".source-drawer a")?.getAttribute("href")).toBe("/knowledge?course=course-one&path=%E7%AC%AC1%E7%AB%A0%2F%E8%AE%B2%E4%B9%89.md");
+});
 
 it("stops the backend after its run ID arrives and restores the unsubmitted question without a disconnection error", async () => {
   const headers = pendingResponse();

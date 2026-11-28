@@ -11,13 +11,14 @@ import { navigateWithinApp } from "../lib/app-navigation";
 import { COURSE_CHANGED_EVENT, readCourseFromUrl, resolveActiveCourseId } from "../lib/course-context";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
 import { consumeSse } from "../lib/consume-sse";
+import { normalizeCjkMarkdownEmphasis } from "../lib/markdown-cjk-fix";
 import { appendProcessText, shouldOpenProcess } from "../lib/qa-presentation";
 import { courseQaComposerState, type KnowledgeStatus } from "./course-qa-page-model";
 
 type Citation = { type: "knowledge"; path: string; startLine: number; endLine: number } | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
 type QaMessage = { id: string; role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean; steps?: ToolStep[]; process?: string };
 type Session = { id: string; releaseId: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
-type ActiveKnowledge = { releaseId: string; documents: Array<{ path: string; title: string }> };
+type ActiveKnowledge = { releaseId: string; versionLabel: string | null; releaseCreatedAt: string; documents: Array<{ path: string; title: string }> };
 type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string };
 type QaRequest = { courseId: string; sessionId: string; controller: AbortController; runId?: string | null; stopRequested: boolean; terminal?: "final" | "error" | "cancelled" };
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -40,6 +41,7 @@ export function CourseQaPage() {
   const [input, setInput] = useState("");
   const [allowWebSearch, setAllowWebSearch] = useState(true);
   const [modelReady, setModelReady] = useState(false);
+  const [initializing, setInitializing] = useState(true);
   const [notice, setNotice] = useState("正在加载课程…");
   const [runNotice, setRunNotice] = useState<string>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -99,7 +101,26 @@ export function CourseQaPage() {
     return { nextActive, nextSessions };
   };
 
-  useEffect(() => { Promise.all([api<QaCourse[]>("/api/courses"), api<{ configured: boolean }>("/api/system/model")]).then(([nextCourses, model]) => { setCourses(nextCourses); setModelReady(model.configured); const selected = resolveActiveCourseId(nextCourses, courseIdRef.current || readCourseFromUrl()); if (selected && selected !== courseIdRef.current) navigateWithinApp(`/qa?course=${encodeURIComponent(selected)}`, true); }).catch((error: Error) => setNotice(error.message)); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void Promise.allSettled([
+      api<QaCourse[]>("/api/courses", { signal }),
+      api<{ configured: boolean }>("/api/system/model", { signal }),
+    ]).then(([courseResult, modelResult]) => {
+      if (signal.aborted) return;
+      if (courseResult.status === "fulfilled") {
+        setCourses(courseResult.value);
+        const selected = resolveActiveCourseId(courseResult.value, courseIdRef.current || readCourseFromUrl());
+        if (selected !== courseIdRef.current)
+          navigateWithinApp(selected ? `/qa?course=${encodeURIComponent(selected)}` : "/qa", true);
+      } else setNotice((courseResult.reason as Error).message);
+      if (modelResult.status === "fulfilled") setModelReady(modelResult.value.configured);
+      else setNotice((modelResult.reason as Error).message);
+      setInitializing(false);
+    });
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     const syncLocation = () => {
       const nextQuery = new URLSearchParams(window.location.search);
@@ -121,6 +142,11 @@ export function CourseQaPage() {
       }
       sourceGate.current.invalidate();
       sessionGate.current.invalidate();
+      if (nextCourseId !== courseIdRef.current) {
+        courseGate.current.invalidate();
+        setActive(undefined);
+        setKnowledgeStatus(nextCourseId ? "loading" : "idle");
+      }
       courseIdRef.current = nextCourseId;
       sessionIdRef.current = nextSessionId;
       setCourseId(nextCourseId);
@@ -258,7 +284,7 @@ export function CourseQaPage() {
   const send = async () => {
     const submittedInput = input;
     const question = submittedInput.trim();
-    if (!question || !courseId || !active || !modelReady || sessionTurnStatus !== "idle" || currentRequest.current) return;
+    if (!question || composerState.disabled || !active || sessionTurnStatus !== "idle" || currentRequest.current) return;
     const request: QaRequest = { courseId, sessionId, controller: new AbortController(), stopRequested: false };
     const submittedInputRevision = inputRevision.current;
     const userId = crypto.randomUUID();
@@ -354,7 +380,8 @@ export function CourseQaPage() {
   };
 
   const isCurrentAssistantMessage = (message: QaMessage) => streaming && message.id === streamingMessageId;
-  const composerState = courseQaComposerState({ courseId, knowledgeStatus, modelReady });
+  const composerState = courseQaComposerState({ courseId, knowledgeStatus, modelReady, initializing });
+  const versionLabel = knowledgeStatus === "ready" ? active?.versionLabel : undefined;
   const waitingNotice = "后台仍在生成回答，完成后会自动显示。";
   const composerPlaceholder = composerState.disabled ? composerState.placeholder :
     sessionTurnStatus === "pending" ? waitingNotice :
@@ -362,9 +389,15 @@ export function CourseQaPage() {
 
   return <div className="qa-shell">
     <button className="sidebar-toggle" onClick={() => setSidebarOpen(true)} aria-label="打开会话侧栏">☰</button>
-    <ChatSidebar courses={courses} courseId={courseId} sessions={sessions} activeSessionId={sessionId || undefined} onCourseChange={selectCourse} onNewChat={beginNewChat} onRename={(session) => { setSessionToRename(session); setRenameTitle(session.summary); setSessionActionError(""); }} onDelete={(session) => { setSessionToDelete(session); setSessionActionError(""); }} open={sidebarOpen} onClose={() => setSidebarOpen(false)} hideCourseSelect />
-    <main className="qa-main">
-      <header className="qa-header"><span>{currentCourse?.name ?? "课程答疑"}</span><small role="status">{runNotice ?? (sessionTurnStatus === "pending" ? waitingNotice : notice)}</small></header>
+    <ChatSidebar courses={courses} courseId={courseId} sessions={sessions} activeSessionId={sessionId || undefined} onCourseChange={selectCourse} onNewChat={beginNewChat} onRename={(session) => { setSessionToRename(session); setRenameTitle(session.summary); setSessionActionError(""); }} onDelete={(session) => { setSessionToDelete(session); setSessionActionError(""); }} open={sidebarOpen} onClose={() => setSidebarOpen(false)} hideCourseSelect initializing={initializing} />
+    <div className="qa-main">
+      <header className="qa-header">
+        <div className="qa-heading">
+          <strong>{currentCourse?.name ?? "课程答疑"}</strong>
+          {versionLabel && <span className="qa-version-badge">教师调试预览 · 当前资料 {versionLabel}</span>}
+        </div>
+        <small role="status">{initializing ? composerState.placeholder : runNotice ?? (sessionTurnStatus === "pending" ? waitingNotice : notice)}</small>
+      </header>
       <section
         ref={messageListRef}
         className="message-list"
@@ -374,9 +407,24 @@ export function CourseQaPage() {
           stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
         }}
       >
-        {messages.length === 0 ? <div className="qa-welcome"><h1>{currentCourse ? `你好，准备学习 ${currentCourse.name}` : "选择一门课程开始答疑"}</h1><p>{knowledgeStatus === "missing" || knowledgeStatus === "error" ? notice : "我会优先依据当前已发布的课程资料作答，并附上可核查的引用。"}</p>{courseId && (knowledgeStatus === "missing" || knowledgeStatus === "error") && <a className="primary-button qa-recovery-link" href={`/knowledge?course=${encodeURIComponent(courseId)}`}>前往整理课程资料</a>}{examples.map((example) => <button key={example} onClick={() => editInput(example)}>{example}</button>)}</div> : messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <><ToolActivity steps={message.steps ?? []} streaming={isCurrentAssistantMessage(message)} />{message.process && <details className="assistant-process" open={shouldOpenProcess(isCurrentAssistantMessage(message))}><summary>模型处理过程 <small>非最终回答</small></summary><p>{message.process}</p></details>}</>}{message.content && (message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown> : <p>{message.content}</p>)}{message.insufficient && <p className="insufficient">资料不足：当前可用资料无法支持这个问题。</p>}{message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}</article>)}</section>
+        {messages.length === 0 ? <div className="qa-welcome">
+          <h1>{currentCourse ? `测试「${currentCourse.name}」课程答疑` : initializing ? "课程答疑" : "选择一门课程开始答疑"}</h1>
+          <p>{initializing ? composerState.placeholder : knowledgeStatus === "missing" || knowledgeStatus === "error" ? notice :
+            `回答优先依据${versionLabel ? `当前发布的 ${versionLabel} 资料` : "当前已发布的课程资料"}，并附可核查的引用。`}</p>
+          {!initializing && courseId && (knowledgeStatus === "missing" || knowledgeStatus === "error") && <a className="primary-button qa-recovery-link" href={`/knowledge?course=${encodeURIComponent(courseId)}`}>前往整理课程资料</a>}
+          {examples.map((example) => <button key={example} onClick={() => editInput(example)}>{example}</button>)}
+        </div> : messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>
+          {message.role === "assistant" && <>
+            <ToolActivity steps={message.steps ?? []} streaming={isCurrentAssistantMessage(message)} />
+            {message.process && <details className="assistant-process" open={shouldOpenProcess(isCurrentAssistantMessage(message))}><summary>模型处理过程 <small>非最终回答</small></summary><p>{message.process}</p></details>}
+          </>}
+          {message.content && (message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm]}>{normalizeCjkMarkdownEmphasis(message.content)}</Markdown> : <p>{message.content}</p>)}
+          {message.insufficient && <p className="insufficient">资料不足：当前可用资料无法支持这个问题。</p>}
+          {message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}
+        </article>)}
+      </section>
       <ChatComposer value={input} onChange={editInput} onSend={() => void send()} onStop={stopCurrentRun} allowWebSearch={allowWebSearch} onAllowWebSearchChange={setAllowWebSearch} disabled={composerState.disabled || sessionTurnStatus !== "idle"} placeholder={composerPlaceholder} streaming={streaming} />
-    </main>
+    </div>
     <PromptDialog
       open={Boolean(sessionToRename)}
       title="重命名会话"
@@ -398,6 +446,12 @@ export function CourseQaPage() {
       onConfirm={() => void deleteSession()}
       onCancel={() => { setSessionToDelete(undefined); setSessionActionError(""); }}
     />
-    {source?.citation.type === "knowledge" && <aside className="source-drawer"><button onClick={() => setSource(undefined)} aria-label="关闭原文">×</button><h2>{source.citation.path.split("/").at(-1)}</h2><p>L{source.citation.startLine}–L{source.citation.endLine}</p><pre>{source.content}</pre></aside>}
+    {source?.citation.type === "knowledge" && <aside className="source-drawer" aria-label="引用原文">
+      <button type="button" onClick={() => { sourceGate.current.invalidate(); setSource(undefined); }} aria-label="关闭原文">×</button>
+      <h2>{source.citation.path.split("/").at(-1)}</h2>
+      <a href={`/knowledge?${new URLSearchParams({ course: courseId, path: source.citation.path })}`}>在资料库查看全文 →</a>
+      <p>L{source.citation.startLine}–L{source.citation.endLine}</p>
+      <pre>{source.content}</pre>
+    </aside>}
   </div>;
 }

@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import * as qaPage from "../web/src/pages/course-qa-page-model.js";
 
 describe("course QA page availability", () => {
+  it("disables the composer until both course and model availability are loaded", () => {
+    expect(qaPage.courseQaComposerState({ courseId: "", knowledgeStatus: "idle", modelReady: false, initializing: true })).toEqual({
+      disabled: true,
+      placeholder: "正在加载课程与模型状态…",
+    });
+  });
+
   it("distinguishes an unselected course from a selected course without published knowledge", () => {
     const resolve = (qaPage as typeof qaPage & {
       courseQaComposerState?: (input: {

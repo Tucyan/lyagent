@@ -10,6 +10,7 @@ import Markdown from "react-markdown";
 import { SubmissionMarkdown } from "../components/grading/SubmissionMarkdown.js";
 import remarkGfm from "remark-gfm";
 import { consumeSse } from "../lib/consume-sse";
+import { normalizeCjkMarkdownEmphasis } from "../lib/markdown-cjk-fix";
 import { ApiError, apiErrorFromResponse, withJsonHeaders, apiFetch, userErrorMessage, rubricProblemMessage } from "../lib/api";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
 import type { RubricValue } from "../components/RubricPreviewEditor";
@@ -124,6 +125,8 @@ type SessionDetail = GradingSession & {
   confirmed: ({ resultHash: string; confirmationMode?: "auto" | "manual" } & Draft) | null;
   conversation: { messages: ConversationMessage[] };
 };
+const newSessionNotice = "选择评分标准后上传或粘贴学生报告。";
+
 type FrozenRubric = {
   assignmentId: string;
   courseId?: string;
@@ -350,7 +353,7 @@ export function GradingPage() {
           navigateToSession(firstSession.id);
           return;
         }
-        setNotice("会话状态已恢复；不会自动重新调用模型。");
+        setNotice(scopedDetail ? "会话状态已恢复；不会自动重新调用模型。" : newSessionNotice);
       } catch (error) {
         if (lease.isCurrent()) setNotice((error as Error).message);
       }
@@ -463,7 +466,7 @@ export function GradingPage() {
   const isSessionOperationBusy = (name: string, sessionId = detail?.id) =>
     Boolean(sessionId && sessionOperations.includes(`${sessionId}:${name}`));
   const startRun = async (kind: "grade" | "chat", text: string) => {
-    if (!detail) return;
+    if (!detail || detail.confirmed) return;
     const sessionId = detail.id;
     await runSessionOperation("run", sessionId, async () => {
       const run = await api<{ id: string }>(
@@ -672,6 +675,7 @@ export function GradingPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [dualPaneFullscreen, sessionToRename, sessionToDelete]);
 
+  const heading = !creating && detail ? detail.title : "单份作业批改";
   return (
     <div className="grading-page">
       <header className="grading-header">
@@ -685,8 +689,8 @@ export function GradingPage() {
           </button>
         )}
         <div className="grading-header-title">
-          <h1 title={detail ? detail.title : "单份作业批改"}>{detail ? detail.title : "单份作业批改"}</h1>
-          <span className="grading-header-notice">{notice}</span>
+          <h1 title={heading}>{heading}</h1>
+          <span className="grading-header-notice">{creating && detail ? newSessionNotice : notice}</span>
         </div>
         <div className="grading-header-tools">
           <div className="grading-header-rubric">
@@ -957,7 +961,7 @@ export function GradingPage() {
           ref={splitRef}
           style={{ "--grading-preview": `${previewPercent}%` } as CSSProperties}
         >
-          <main className="grading-conversation">
+          <div className="grading-conversation">
             {creating ? (
               <NewSessionPanel
                 rubric={selectedRubric}
@@ -968,7 +972,7 @@ export function GradingPage() {
               <div className="grading-empty">
                 <h2>从一份学生报告开始</h2>
                 <p>
-                  上传 Markdown、DOCX、PDF、PPTX 或图片，并选择已冻结的评分表。
+                  选择已定稿的评分标准，上传学生报告或直接粘贴正文。
                 </p>
                 <button type="button" onClick={() => setCreating(true)}>
                   创建批改会话
@@ -1039,7 +1043,12 @@ export function GradingPage() {
                         runId === live.runId && role === "assistant",
                     ) && <LiveBubble message={live} />}
                 </div>
-                {detail.owningBatchId ? <div className="grading-composer grading-composer-help" role="status">
+                {detail.confirmed ? <div className="grading-composer grading-composer-help">
+                  <p role="status">该成绩已确认并归档，不可再通过对话修改草稿。如需调整分数，请创建结果修订。</p>
+                  <button type="button" disabled={isSessionOperationBusy("revision")} onClick={() => void createRevision()}>
+                    {isSessionOperationBusy("revision") ? "正在创建…" : "创建结果修订"}
+                  </button>
+                </div> : detail.owningBatchId ? <div className="grading-composer grading-composer-help" role="status">
                   <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次 Review 核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
                   <a href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}>进入本批次 Review</a>
                 </div> : <form
@@ -1082,10 +1091,10 @@ export function GradingPage() {
                     </button>
                   )}
                 </form>}
-                {!detail.owningBatchId && <p className="grading-send-help" id="grading-send-help">Enter 换行 · Ctrl＋Enter（Mac：⌘＋Enter）发送；发送后等待本轮完成。</p>}
+                {!detail.owningBatchId && !detail.confirmed && <p className="grading-send-help" id="grading-send-help">Enter 换行 · Ctrl＋Enter（Mac：⌘＋Enter）发送；发送后等待本轮完成。</p>}
               </>
             )}
-          </main>
+          </div>
           <button
             className="grading-resizer"
             type="button"
@@ -1299,7 +1308,7 @@ export function ConversationBubble({
   return (
     <article className={`grading-message ${message.role}`}>
       <div>
-        <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+        <Markdown remarkPlugins={[remarkGfm]}>{normalizeCjkMarkdownEmphasis(message.content)}</Markdown>
         {message.options && message.options.length > 0 && (canAnswer ? (
           <div className="preview-actions">
             {message.options.map((option) => (
@@ -1341,7 +1350,7 @@ function LiveBubble({ message }: { message: LiveGradingMessage }) {
         </details>
         <ToolList tools={message.tools} />
         {message.content && (
-          <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm]}>{normalizeCjkMarkdownEmphasis(message.content)}</Markdown>
         )}
       </div>
     </article>
@@ -1702,15 +1711,30 @@ function NewSessionPanel({
 }) {
   const [error, setError] = useState<{ message: string; fields: string[]; missingReport?: true }>(),
     [submitting, setSubmitting] = useState(false),
-    [assetFiles, setAssetFiles] = useState<File[]>([]);
+    [assetFiles, setAssetFiles] = useState<File[]>([]),
+    [reportMode, setReportMode] = useState<"upload" | "paste">("upload"),
+    [pastedReport, setPastedReport] = useState("");
   const errorFields = error?.fields ?? [];
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(undefined);
     let reportFilename = "";
     try {
       const form = new FormData(event.currentTarget);
-      if (!rubric) throw new Error("请选择冻结评分表");
+      if (!rubric) throw new Error("请选择已定稿的评分标准");
+      if (reportMode === "paste") {
+        if (!pastedReport.trim()) {
+          setError({ message: "请粘贴学生报告正文", fields: ["file"], missingReport: true });
+          return;
+        }
+        const missingIdentity = ["studentName", "studentNumber"].filter((field) => !String(form.get(field) ?? "").trim());
+        if (missingIdentity.length) {
+          setError({ message: "粘贴正文时请填写学生姓名和学号", fields: missingIdentity });
+          return;
+        }
+        form.set("file", new File([pastedReport], "submission.md", { type: "text/markdown" }));
+      }
       const file = form.get("file");
       if (!(file instanceof File) || file.size === 0) {
         setError({ message: "请先选择学生报告文件", fields: ["file"], missingReport: true });
@@ -1769,12 +1793,16 @@ function NewSessionPanel({
           评分标准：
           {rubric ? `${rubric.title} · v${rubric.version}` : "请先在左侧选择"}
         </p>
+        <div className="grading-input-modes" role="group" aria-label="提交学生报告方式">
+          <button type="button" aria-pressed={reportMode === "upload"} onClick={() => { setReportMode("upload"); setError(undefined); }}>上传文件</button>
+          <button type="button" aria-pressed={reportMode === "paste"} onClick={() => { setReportMode("paste"); setError(undefined); }}>直接粘贴正文</button>
+        </div>
         <div className="grading-create-row">
           <label>
             学生姓名
             <input
               name="studentName"
-              placeholder="与学号同留空时自动从文件名识别"
+              placeholder={reportMode === "paste" ? "请输入学生姓名" : "与学号同留空时自动从文件名识别"}
               aria-invalid={errorFields.includes("studentName") || undefined}
             />
           </label>
@@ -1782,7 +1810,7 @@ function NewSessionPanel({
             学号
             <input
               name="studentNumber"
-              placeholder="需与学生姓名同时填写"
+              placeholder={reportMode === "paste" ? "请输入学号" : "需与学生姓名同时填写"}
               aria-invalid={errorFields.includes("studentNumber") || undefined}
             />
           </label>
@@ -1792,16 +1820,29 @@ function NewSessionPanel({
           <input
             name="submissionTitle"
             maxLength={200}
-            placeholder="留空时自动从正文或文件名识别（冲突时以正文为准）"
+            placeholder={reportMode === "paste" ? "留空时从正文识别" : "留空时自动从正文或文件名识别（冲突时以正文为准）"}
           />
         </label>
         <div className="grading-create-row">
-          <label className="grading-file-field">
+          {reportMode === "paste" && <label className="grading-file-field grading-pasted-report">
+            学生报告正文
+            <textarea
+              value={pastedReport}
+              onChange={(event) => {
+                setPastedReport(event.target.value);
+                if (event.target.value.trim()) setError((current) => current?.missingReport ? undefined : current);
+              }}
+              placeholder="在这里粘贴正文，支持 Markdown"
+              rows={6}
+              aria-invalid={errorFields.includes("file") || undefined}
+            />
+          </label>}
+          <label className="grading-file-field" hidden={reportMode === "paste"}>
             学生报告
             <input
               name="file"
               type="file"
-              required
+              disabled={reportMode === "paste"}
               accept=".md,.txt,.pdf,.docx,.pptx,.png,.jpg,.jpeg"
               aria-invalid={errorFields.includes("file") || undefined}
               onChange={(event) => {
