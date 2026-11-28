@@ -562,6 +562,19 @@ describe("grading API", () => {
       needsReviewCount: 0,
       averageScore: 8,
     });
+    const metadataPreview = await app.inject({
+      method: "POST",
+      url: "/api/grading/exports/preview",
+      payload: {
+        scope: { kind: "batch", batchId: batch.id, includeUnconfirmed: true },
+        columns: { aiSummary: true, teacherReviewNote: true, gradingSource: true, confirmedAt: true },
+      },
+    });
+    expect(metadataPreview.statusCode, metadataPreview.body).toBe(200);
+    expect(metadataPreview.json().headers).toEqual(["AI 评语摘要", "教师复核备注", "批改来源", "确认时间"]);
+    expect(metadataPreview.json().rows.find((row: { sessionId: string }) => row.sessionId === confirmJob.sessionId).cells).toEqual([
+      "优点：结构清楚 · 改进：增加细节", "批次复核确认", "批量批改", expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+    ]);
     const batchSummaryPreview = await app.inject({
       method: "POST",
       url: "/api/grading/exports/preview",

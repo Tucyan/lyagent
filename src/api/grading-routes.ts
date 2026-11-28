@@ -125,6 +125,10 @@ const csvExportSchema = z.object({
     scoreRate: z.boolean().default(false),
     overallConfidence: z.boolean().default(false),
     reviewStatus: z.boolean().default(false),
+    aiSummary: z.boolean().default(false),
+    teacherReviewNote: z.boolean().default(false),
+    gradingSource: z.boolean().default(false),
+    confirmedAt: z.boolean().default(false),
   }).refine((value) => Object.values(value).some(Boolean), "请至少选择一列导出字段"),
 });
 

@@ -1,3 +1,6 @@
+export { summarizeGradingExportRows as computeExportSummaryStats } from "../../../src/schemas/grading-export-stats.js";
+export type { GradingExportStats as ExportSummaryStats } from "../../../src/schemas/grading-export-stats.js";
+
 export type GradingExportScopeKind = "batch" | "rubric" | "student";
 export type GradingExportEntryOrigin = "grading" | "batch";
 
@@ -13,6 +16,10 @@ export interface GradingExportOptions {
   scoreRate: boolean;
   overallConfidence: boolean;
   reviewStatus: boolean;
+  aiSummary: boolean;
+  teacherReviewNote: boolean;
+  gradingSource: boolean;
+  confirmedAt: boolean;
 }
 
 export const defaultGradingExportOptions: GradingExportOptions = {
@@ -27,6 +34,10 @@ export const defaultGradingExportOptions: GradingExportOptions = {
   scoreRate: false,
   overallConfidence: true,
   reviewStatus: false,
+  aiSummary: false,
+  teacherReviewNote: false,
+  gradingSource: false,
+  confirmedAt: false,
 };
 
 export type GradingExportPreset = "summary" | "detailed" | "full" | "all" | "student-summary";
@@ -60,21 +71,6 @@ export interface ExportPreviewRow {
   possibleScore: number;
   overallConfidence: number;
   cells: Array<string | number>;
-}
-
-export interface ExportSummaryStats {
-  totalCount: number;
-  uniqueStudentCount: number;
-  confirmedCount: number;
-  needsReviewCount: number;
-  averageScore: number | null;
-  highestScore: number | null;
-  lowestScore: number | null;
-  hasUniformPossibleScore: boolean;
-  commonPossibleScore: number | null;
-  averageScoreRate: number | null;
-  highestScoreRate: number | null;
-  lowestScoreRate: number | null;
 }
 
 export interface CsvPreviewTable {
@@ -140,6 +136,10 @@ export function exportPresetOptions(
       scoreRate: true,
       overallConfidence: true,
       reviewStatus: true,
+      aiSummary: true,
+      teacherReviewNote: true,
+      gradingSource: true,
+      confirmedAt: true,
     });
   }
   if (preset === "student-summary") {
@@ -423,54 +423,6 @@ export function pruneDeselectedSessionIds(
   return next;
 }
 
-export function computeExportSummaryStats(
-  rows: readonly ExportPreviewRow[],
-): ExportSummaryStats {
-  const totalCount = rows.length;
-  const uniqueStudentCount = new Set(rows.map((row) => row.studentNumber)).size;
-  let confirmedCount = 0;
-  let needsReviewCount = 0;
-  let scoreSum = 0;
-  let highestScore = -Infinity;
-  let lowestScore = Infinity;
-  const possibleScores = new Set<number>();
-  let rateSum = 0;
-  let rateCount = 0;
-  let highestScoreRate = -Infinity;
-  let lowestScoreRate = Infinity;
-
-  for (const row of rows) {
-    if (row.reviewStatus === "confirmed") confirmedCount += 1;
-    else needsReviewCount += 1;
-    scoreSum += row.earnedScore;
-    if (row.earnedScore > highestScore) highestScore = row.earnedScore;
-    if (row.earnedScore < lowestScore) lowestScore = row.earnedScore;
-    possibleScores.add(row.possibleScore);
-    if (row.possibleScore > 0) {
-      const rate = (row.earnedScore / row.possibleScore) * 100;
-      rateSum += rate;
-      rateCount += 1;
-      if (rate > highestScoreRate) highestScoreRate = rate;
-      if (rate < lowestScoreRate) lowestScoreRate = rate;
-    }
-  }
-
-  return {
-    totalCount,
-    uniqueStudentCount,
-    confirmedCount,
-    needsReviewCount,
-    averageScore: totalCount > 0 ? Number((scoreSum / totalCount).toFixed(2)) : null,
-    highestScore: totalCount > 0 ? highestScore : null,
-    lowestScore: totalCount > 0 ? lowestScore : null,
-    hasUniformPossibleScore: possibleScores.size <= 1,
-    commonPossibleScore: possibleScores.size === 1 ? rows[0]!.possibleScore : null,
-    averageScoreRate: rateCount > 0 ? Number((rateSum / rateCount).toFixed(1)) : null,
-    highestScoreRate: rateCount > 0 ? Number(highestScoreRate.toFixed(1)) : null,
-    lowestScoreRate: rateCount > 0 ? Number(lowestScoreRate.toFixed(1)) : null,
-  };
-}
-
 function csvCell(value: string | number): string {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
   const safe = /^[\t\r\n ]*[=+\-@]/.test(value) ? `'${value}` : value;
@@ -489,7 +441,7 @@ export function serializeExportCsv(
 }
 
 function sanitizeFilenamePart(value: string): string {
-  return value.trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/-+/g, "-") || "export";
+  return value.replace(/[\\/:*?"<>|：；！？\s]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "export";
 }
 
 export function buildExportFilename(input: {

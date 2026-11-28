@@ -3452,6 +3452,37 @@ fieldset.rubric-guided-field.is-ready {
   cursor: pointer;
 }
 
+.export-score-distribution {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  width: min(370px, 100%);
+  font-variant-numeric: tabular-nums;
+}
+
+.export-score-band {
+  display: grid;
+  gap: 3px;
+}
+
+.export-score-band strong {
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.export-score-band-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-subtle);
+}
+
+.export-score-band-track span {
+  display: block;
+  height: 100%;
+  background: var(--color-primary);
+}
+
 .export-preview-error {
   margin: 0;
   padding: 12px;

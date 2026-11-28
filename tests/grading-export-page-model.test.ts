@@ -115,7 +115,7 @@ describe("grading export page model", () => {
       },
     ];
 
-    expect(computeExportSummaryStats(rows)).toEqual({
+    expect(computeExportSummaryStats(rows)).toMatchObject({
       totalCount: 3,
       uniqueStudentCount: 2,
       confirmedCount: 2,
@@ -136,7 +136,7 @@ describe("grading export page model", () => {
       maxScore: "95",
     });
     expect(filtered.map((row) => row.sessionId)).toEqual(["s3"]);
-    expect(computeExportSummaryStats(filtered)).toEqual({
+    expect(computeExportSummaryStats(filtered)).toMatchObject({
       totalCount: 1,
       uniqueStudentCount: 1,
       confirmedCount: 1,
@@ -166,6 +166,28 @@ describe("grading export page model", () => {
     const csv = serializeExportCsv(["学生姓名", "学号"], [rows[0]!]);
     expect(csv.startsWith("\ufeff")).toBe(true);
     expect(csv).toContain("'=恶意张三,20260001");
+  });
+
+  it("counts valid scores by exact percentage cutoff and excludes records with zero possible points", () => {
+    const rows: ExportPreviewRow[] = ([[9, 10], [8, 10], [7, 10], [2.01, 3.35], [5.99, 10], [0, 0]] as const).map(
+      ([earnedScore, possibleScore], index) => ({
+        sessionId: `s${index}`, studentName: `学生${index}`, studentNumber: `${index}`, submissionTitle: "报告",
+        reviewStatus: "confirmed", earnedScore, possibleScore, overallConfidence: 1, cells: [],
+      }),
+    );
+    expect(computeExportSummaryStats(rows)).toMatchObject({
+      totalCount: 6,
+      passingCount: 4,
+      passingRate: 80,
+      scoreDistribution: [
+        { label: "≥90%", count: 1, percentage: 20 },
+        { label: "80–89%", count: 1, percentage: 20 },
+        { label: "70–79%", count: 1, percentage: 20 },
+        { label: "60–69%", count: 1, percentage: 20 },
+        { label: "<60%", count: 1, percentage: 20 },
+      ],
+    });
+    expect(computeExportSummaryStats(rows.slice(-1))).toMatchObject({ passingCount: 0, passingRate: null });
   });
 
   it("validates selected columns, supports rubricName and all preset, and manages row selection state", () => {
@@ -210,8 +232,13 @@ describe("grading export page model", () => {
       scoreRate: true,
       overallConfidence: true,
       reviewStatus: true,
+      aiSummary: true,
+      teacherReviewNote: true,
+      gradingSource: true,
+      confirmedAt: true,
     });
-    expect(countSelectedExportColumns(allColumns)).toBe(11);
+    expect(countSelectedExportColumns(allColumns)).toBe(15);
+    expect(empty).toMatchObject({ aiSummary: false, teacherReviewNote: false, gradingSource: false, confirmedAt: false });
 
     expect(
       pickPreferredExportRubric([
@@ -279,6 +306,11 @@ describe("grading export page model", () => {
       batchTitle: "2026春/一班",
       includeUnconfirmed: true,
     })).toBe("2026春-一班-处理汇总.csv");
+    expect(buildExportFilename({
+      scopeKind: "batch",
+      batchTitle: "2026春：一班！ 期中汇总？",
+      includeUnconfirmed: false,
+    })).toBe("2026春-一班-期中汇总-已确认成绩.csv");
     expect(buildExportFilename({
       scopeKind: "rubric",
       rubricTitle: "实验一",

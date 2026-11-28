@@ -1,6 +1,7 @@
-import type { GradingResultService } from "./grading-result-service.js";
+import type { ConfirmedGradingResult, GradingResultService } from "./grading-result-service.js";
 import type { GradingSession, GradingSessionService } from "./grading-session-service.js";
 import type { RubricService } from "./rubric-service.js";
+import { summarizeGradingExportRows, type GradingExportStats } from "../schemas/grading-export-stats.js";
 import { normalizeRubric } from "../schemas/rubric-engine.js";
 
 export interface GradingCsvColumns {
@@ -15,6 +16,10 @@ export interface GradingCsvColumns {
   scoreRate?: boolean;
   overallConfidence?: boolean;
   reviewStatus?: boolean;
+  aiSummary?: boolean;
+  teacherReviewNote?: boolean;
+  gradingSource?: boolean;
+  confirmedAt?: boolean;
 }
 
 export type GradingCsvScope =
@@ -28,6 +33,7 @@ export interface GradingCsvExportRequest {
 }
 
 export interface BatchExportReader {
+  owningBatchId?(sessionId: string): string | undefined;
   getBatch(batchId: string): Promise<{
     id: string;
     courseId?: string;
@@ -52,20 +58,7 @@ export interface GradingCsvPreviewRow {
   cells: Array<string | number>;
 }
 
-export interface GradingCsvSummaryStats {
-  totalCount: number;
-  uniqueStudentCount: number;
-  confirmedCount: number;
-  needsReviewCount: number;
-  averageScore: number | null;
-  highestScore: number | null;
-  lowestScore: number | null;
-  hasUniformPossibleScore: boolean;
-  commonPossibleScore: number | null;
-  averageScoreRate: number | null;
-  highestScoreRate: number | null;
-  lowestScoreRate: number | null;
-}
+export type GradingCsvSummaryStats = GradingExportStats;
 
 export interface GradingCsvPreviewResult {
   headers: string[];
@@ -74,12 +67,10 @@ export interface GradingCsvPreviewResult {
   csvText: string;
 }
 
-type ConfirmedOrDraftResult = NonNullable<Awaited<ReturnType<GradingResultService["readConfirmedResult"]>>>["result"];
-
 interface ExportRow {
   session: GradingSession;
-  reviewStatus: "confirmed" | "needs_review";
-  result: ConfirmedOrDraftResult;
+  result: ConfirmedGradingResult["result"];
+  confirmed: ConfirmedGradingResult | undefined;
   rubricTitle: string;
   rubric: Awaited<ReturnType<RubricService["getVersion"]>>["rubric"];
 }
@@ -140,17 +131,13 @@ export class GradingCsvExportService {
       const includeUnconfirmed = request.scope.includeUnconfirmed === true;
       for (const job of batch.jobs) {
         const confirmed = await this.results.readConfirmedResult(job.sessionId);
-        let entry: { reviewStatus: "confirmed" | "needs_review"; result: ConfirmedOrDraftResult } | undefined;
-        if (confirmed) {
-          entry = { reviewStatus: "confirmed", result: confirmed.result };
-        } else if (includeUnconfirmed && ["needs_review", "completed"].includes(job.status)) {
-          const draft = await this.results.readDraft(job.sessionId);
-          if (draft) entry = { reviewStatus: "needs_review", result: draft.result };
-        }
-        if (!entry) continue;
+        const result = confirmed?.result ?? (includeUnconfirmed && ["needs_review", "completed"].includes(job.status)
+          ? (await this.results.readDraft(job.sessionId))?.result
+          : undefined);
+        if (!result) continue;
         const session = await this.sessions.getSession(job.sessionId);
         const { rubricTitle, rubric } = await loadRubricMeta(session.assignmentId, session.rubricVersion);
-        rows.push({ session, reviewStatus: entry.reviewStatus, result: entry.result, rubricTitle, rubric });
+        rows.push({ session, result, confirmed, rubricTitle, rubric });
       }
       rows.sort((left, right) => left.session.studentNumber.localeCompare(right.session.studentNumber, "zh-CN") || left.session.id.localeCompare(right.session.id));
     } else {
@@ -169,7 +156,7 @@ export class GradingCsvExportService {
         const confirmed = await this.results.readConfirmedResult(session.id);
         if (!confirmed) continue;
         const { rubricTitle, rubric } = await loadRubricMeta(session.assignmentId, session.rubricVersion);
-        rows.push({ session, reviewStatus: "confirmed", result: confirmed.result, rubricTitle, rubric });
+        rows.push({ session, result: confirmed.result, confirmed, rubricTitle, rubric });
       }
       if (request.scope.kind === "rubric") {
         rows.sort((left, right) => left.session.studentNumber.localeCompare(right.session.studentNumber, "zh-CN") || left.session.id.localeCompare(right.session.id));
@@ -198,6 +185,10 @@ export class GradingCsvExportService {
     if (columns.scoreRate) headings.push("得分率");
     if (columns.overallConfidence) headings.push("总置信度");
     if (columns.reviewStatus) headings.push("复核状态");
+    if (columns.aiSummary) headings.push("AI 评语摘要");
+    if (columns.teacherReviewNote) headings.push("教师复核备注");
+    if (columns.gradingSource) headings.push("批改来源");
+    if (columns.confirmedAt) headings.push("确认时间");
 
     const lines = [renderCsvRow(headings)];
     const previewRows: GradingCsvPreviewRow[] = [];
@@ -222,7 +213,14 @@ export class GradingCsvExportService {
         );
       }
       if (columns.overallConfidence) cells.push(row.result.confidence.overall);
-      if (columns.reviewStatus) cells.push(row.reviewStatus === "confirmed" ? "已确认" : "待复核");
+      if (columns.reviewStatus) cells.push(row.confirmed ? "已确认" : "待复核");
+      if (columns.aiSummary) cells.push(summarizeFeedback(row.result.decisions));
+      if (columns.teacherReviewNote) cells.push(row.confirmed?.reviewNote ?? "");
+      if (columns.gradingSource) {
+        const isBatch = request.scope.kind === "batch" || Boolean(this.batches?.owningBatchId?.(row.session.id));
+        cells.push(isBatch ? "批量批改" : "单份批改");
+      }
+      if (columns.confirmedAt) cells.push(formatConfirmationTime(row.confirmed?.confirmedAt));
 
       lines.push(renderCsvRow(cells));
       previewRows.push({
@@ -232,7 +230,7 @@ export class GradingCsvExportService {
         studentName: row.session.studentName,
         studentNumber: row.session.studentNumber,
         submissionTitle: row.session.submissionTitle ?? "",
-        reviewStatus: row.reviewStatus,
+        reviewStatus: row.confirmed ? "confirmed" : "needs_review",
         earnedScore: row.result.score.earned,
         possibleScore: row.result.score.possible,
         overallConfidence: row.result.confidence.overall,
@@ -243,56 +241,21 @@ export class GradingCsvExportService {
     return {
       headers: headings,
       rows: previewRows,
-      summary: summarizePreviewRows(previewRows),
+      summary: summarizeGradingExportRows(previewRows),
       csvText: `\ufeff${lines.join("\r\n")}\r\n`,
     };
   }
 }
 
-function summarizePreviewRows(rows: GradingCsvPreviewRow[]): GradingCsvSummaryStats {
-  const totalCount = rows.length;
-  const uniqueStudentCount = new Set(rows.map((row) => row.studentNumber)).size;
-  let confirmedCount = 0;
-  let needsReviewCount = 0;
-  let scoreSum = 0;
-  let highestScore = -Infinity;
-  let lowestScore = Infinity;
-  const possibleScores = new Set<number>();
-  let rateSum = 0;
-  let rateCount = 0;
-  let highestScoreRate = -Infinity;
-  let lowestScoreRate = Infinity;
+function summarizeFeedback({ strengths, improvements }: ConfirmedGradingResult["result"]["decisions"]): string {
+  const sections: string[] = [];
+  if (strengths?.length) sections.push(`优点：${strengths.join("；")}`);
+  if (improvements?.length) sections.push(`改进：${improvements.join("；")}`);
+  return sections.join(" · ");
+}
 
-  for (const row of rows) {
-    if (row.reviewStatus === "confirmed") confirmedCount += 1;
-    else needsReviewCount += 1;
-    scoreSum += row.earnedScore;
-    if (row.earnedScore > highestScore) highestScore = row.earnedScore;
-    if (row.earnedScore < lowestScore) lowestScore = row.earnedScore;
-    possibleScores.add(row.possibleScore);
-    if (row.possibleScore > 0) {
-      const rate = (row.earnedScore / row.possibleScore) * 100;
-      rateSum += rate;
-      rateCount += 1;
-      if (rate > highestScoreRate) highestScoreRate = rate;
-      if (rate < lowestScoreRate) lowestScoreRate = rate;
-    }
-  }
-
-  return {
-    totalCount,
-    uniqueStudentCount,
-    confirmedCount,
-    needsReviewCount,
-    averageScore: totalCount > 0 ? Number((scoreSum / totalCount).toFixed(2)) : null,
-    highestScore: totalCount > 0 ? highestScore : null,
-    lowestScore: totalCount > 0 ? lowestScore : null,
-    hasUniformPossibleScore: possibleScores.size <= 1,
-    commonPossibleScore: possibleScores.size === 1 ? rows[0]!.possibleScore : null,
-    averageScoreRate: rateCount > 0 ? Number((rateSum / rateCount).toFixed(1)) : null,
-    highestScoreRate: rateCount > 0 ? Number(highestScoreRate.toFixed(1)) : null,
-    lowestScoreRate: rateCount > 0 ? Number(lowestScoreRate.toFixed(1)) : null,
-  };
+function formatConfirmationTime(timestamp: string | undefined): string {
+  return timestamp ? new Date(timestamp).toISOString().slice(0, 16).replace("T", " ") : "";
 }
 
 function normalizeColumns(columns: GradingCsvColumns): Required<GradingCsvColumns> {
@@ -308,6 +271,10 @@ function normalizeColumns(columns: GradingCsvColumns): Required<GradingCsvColumn
     scoreRate: columns.scoreRate === true,
     overallConfidence: columns.overallConfidence === true,
     reviewStatus: columns.reviewStatus === true,
+    aiSummary: columns.aiSummary === true,
+    teacherReviewNote: columns.teacherReviewNote === true,
+    gradingSource: columns.gradingSource === true,
+    confirmedAt: columns.confirmedAt === true,
   };
 }
 

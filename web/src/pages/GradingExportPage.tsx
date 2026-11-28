@@ -132,6 +132,10 @@ const COLUMN_FIELDS: Array<[keyof GradingExportOptions, string]> = [
   ["scoreRate", "得分率"],
   ["overallConfidence", "总置信度"],
   ["reviewStatus", "复核状态"],
+  ["aiSummary", "AI 评语摘要"],
+  ["teacherReviewNote", "教师复核备注"],
+  ["gradingSource", "批改来源"],
+  ["confirmedAt", "确认时间"],
 ];
 const TOTAL_EXPORT_COLUMNS = COLUMN_FIELDS.length + 1;
 
@@ -639,7 +643,7 @@ export function GradingExportPage() {
           </section>
         </aside>
 
-        <main className="export-preview-pane">
+        <div className="export-preview-pane">
           <section className="export-column-inline-panel" aria-label="导出列设置">
             <div className="export-column-inline-head">
               <div className="export-column-inline-title">
@@ -660,7 +664,11 @@ export function GradingExportPage() {
             </div>
             <div className="export-column-chips" aria-label="导出列选择">
               {COLUMN_FIELDS.map(([key, label]) => (
-                <label key={key} className={activeExportOptions[key] ? "checked" : ""}>
+                <label
+                  key={key}
+                  className={activeExportOptions[key] ? "checked" : ""}
+                  title={key === "confirmedAt" ? "确认时间以 UTC 显示" : undefined}
+                >
                   <input
                     type="checkbox"
                     checked={activeExportOptions[key]}
@@ -763,7 +771,22 @@ export function GradingExportPage() {
                       平均分 {loadingOptions || previewLoading ? "—" : stats.averageScore !== null ? stats.averageScore : "—"} · 最高/最低 {loadingOptions || previewLoading ? "—" : stats.highestScore !== null && stats.lowestScore !== null ? `${stats.highestScore} / ${stats.lowestScore}` : "—"}
                     </span>
                   )}
+                  <span>
+                    及格率 {loadingOptions || previewLoading || stats.passingRate === null ? "—" : `${stats.passingRate}%`}
+                  </span>
                 </div>
+                {!(loadingOptions || previewLoading) && stats.passingRate !== null && (
+                  <div className="export-score-distribution" role="group" aria-label="分数段分布">
+                    {stats.scoreDistribution.map(({ label, count, percentage }) => (
+                      <div className="export-score-band" key={label}>
+                        <span>{label} <strong>{count} 份</strong></span>
+                        <span className="export-score-band-track" aria-hidden="true">
+                          <span style={{ width: `${percentage}%` }} />
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="export-preview-bar-actions">
                 {isMultiRubricStudent && (
@@ -924,7 +947,7 @@ export function GradingExportPage() {
               </button>
             </div>
           </footer>
-        </main>
+        </div>
       </div>
     </div>
   );

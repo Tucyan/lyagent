@@ -240,6 +240,8 @@ describe("UX value-directness & friction fixes", () => {
     expect(exportPage).toContain("export-config-pane");
     expect(exportPage).toContain("export-preview-pane");
     expect(exportPage).toContain("export-stats-bar");
+    expect(exportPage).toContain('aria-label="分数段分布"');
+    expect(exportPage).not.toMatch(/<main\b/);
 
     const polishCss = readFileSync(path.resolve("web/src/styles/ux-polish.css"), "utf8");
 

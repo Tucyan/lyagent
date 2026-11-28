@@ -8,7 +8,7 @@ const sessions = [
 ] as any[];
 
 const confirmed = new Map<string, any>([
-  ["s1", { result: { score: { earned: 82, possible: 100 }, confidence: { overall: 0.8 }, decisions: { mode: "deductive", deductions: [{ ruleId: "D1", triggered: true, deduction: 18, confidence: 0.75 }] } } }],
+  ["s1", { reviewNote: '=教师备注，含"引号"', confirmedAt: "2026-08-05T16:27:52+08:00", result: { score: { earned: 82, possible: 100 }, confidence: { overall: 0.8 }, decisions: { mode: "deductive", deductions: [{ ruleId: "D1", triggered: true, deduction: 18, confidence: 0.75 }], strengths: ["主题明确", "例证充分"], improvements: ["补充结论"] } } }],
   ["s2", { result: { score: { earned: 9, possible: 10 }, confidence: { overall: 0.95 }, decisions: { mode: "additive", criteria: [{ criterionId: "C1", score: 9, confidence: 0.95 }] } } }],
 ]);
 
@@ -26,6 +26,7 @@ const drafts = new Map<string, any>([
 ]);
 
 const batches = {
+  owningBatchId(sessionId: string) { return ["s1", "s3"].includes(sessionId) ? "b1" : undefined; },
   async getBatch(batchId: string) {
     if (batchId !== "b1") throw new Error("Batch not found");
     return {
@@ -164,7 +165,7 @@ describe("GradingCsvExportService", () => {
       earnedScore: 82,
       possibleScore: 100,
     });
-    expect(confirmedOnly.summary).toEqual({
+    expect(confirmedOnly.summary).toMatchObject({
       totalCount: 1,
       uniqueStudentCount: 1,
       confirmedCount: 1,
@@ -177,6 +178,8 @@ describe("GradingCsvExportService", () => {
       averageScoreRate: 82,
       highestScoreRate: 82,
       lowestScoreRate: 82,
+      passingCount: 1,
+      passingRate: 100,
     });
 
     const withUnconfirmed = await service.preview({
@@ -184,7 +187,7 @@ describe("GradingCsvExportService", () => {
       columns: { studentName: true, studentNumber: true, itemDetails: true, totalScore: true, possibleScore: true, reviewStatus: true },
     });
     expect(withUnconfirmed.rows).toHaveLength(2);
-    expect(withUnconfirmed.summary).toEqual({
+    expect(withUnconfirmed.summary).toMatchObject({
       totalCount: 2,
       uniqueStudentCount: 2,
       confirmedCount: 1,
@@ -197,9 +200,35 @@ describe("GradingCsvExportService", () => {
       averageScoreRate: 78,
       highestScoreRate: 82,
       lowestScoreRate: 74,
+      passingCount: 2,
+      passingRate: 100,
+      scoreDistribution: [
+        { label: "≥90%", count: 0, percentage: 0 },
+        { label: "80–89%", count: 1, percentage: 50 },
+        { label: "70–79%", count: 1, percentage: 50 },
+        { label: "60–69%", count: 0, percentage: 0 },
+        { label: "<60%", count: 0, percentage: 0 },
+      ],
     });
     expect(withUnconfirmed.csvText).toContain("已确认");
     expect(withUnconfirmed.csvText).toContain("待复核");
     expect(withUnconfirmed.csvText).toContain("'=恶意姓名");
+  });
+
+  it("exports optional feedback, confirmation metadata, and real batch membership without attributing metadata to pending reviews", async () => {
+    const columns = { aiSummary: true, teacherReviewNote: true, gradingSource: true, confirmedAt: true };
+    const preview = await service.preview({
+      scope: { kind: "student", courseId: "c1", studentNumber: "20260001" },
+      columns,
+    });
+    expect(preview.headers).toEqual(["AI 评语摘要", "教师复核备注", "批改来源", "确认时间"]);
+    expect(preview.rows.map((row) => row.cells)).toEqual([
+      ["优点：主题明确；例证充分 · 改进：补充结论", '=教师备注，含"引号"', "批量批改", "2026-08-05 08:27"],
+      ["", "", "单份批改", ""],
+    ]);
+    expect(preview.csvText).toContain(`"'=教师备注，含""引号"""`);
+
+    const batchPreview = await service.preview({ scope: { kind: "batch", batchId: "b1", includeUnconfirmed: true }, columns });
+    expect(batchPreview.rows[1]?.cells).toEqual(["", "", "批量批改", ""]);
   });
 });
