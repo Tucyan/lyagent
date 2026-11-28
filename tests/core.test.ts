@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentRouter } from "../src/core/agent-router.js";
 import { AgentRuntime } from "../src/core/agent-runtime.js";
@@ -7,10 +9,11 @@ import { Workspace, WorkspacePathError } from "../src/core/workspace.js";
 
 describe("phase 1 core", () => {
   it("confines paths to the workspace", () => {
-    const workspace = new Workspace("C:/course-agent-workspace");
-    expect(workspace.resolve("knowledge/course-1")).toBe("C:\\course-agent-workspace\\knowledge\\course-1");
+    const root = path.join(tmpdir(), "course-agent-workspace");
+    const workspace = new Workspace(root);
+    expect(workspace.resolve("knowledge/course-1")).toBe(path.join(root, "knowledge", "course-1"));
     expect(() => workspace.resolve("../outside")).toThrow(WorkspacePathError);
-    expect(() => workspace.resolve("C:/outside")).toThrow(WorkspacePathError);
+    expect(() => workspace.resolve(path.join(tmpdir(), "outside"))).toThrow(WorkspacePathError);
   });
 
   it("publishes messages and supports unsubscribe", async () => {

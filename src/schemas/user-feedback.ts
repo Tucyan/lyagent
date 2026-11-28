@@ -9,16 +9,16 @@ const errors: Record<string, string> = {
   SESSION_RELEASE_CHANGED: "课程资料已更新。请点击“新建会话”使用当前资料；原会话记录仍然保留。",
   KNOWLEDGE_ERROR: "课程资料未通过校验。请到“课程资料库”选择可用的历史版本，或重新导入并发布资料。",
   CONFLICT: "资料草稿已更新。请先保留当前编辑内容，再重新打开草稿核对最新版本后保存。",
-  RUBRIC_CONFLICT: "评分表草稿已更新。请先保留当前编辑内容，再重新打开会话核对最新版本后保存。",
-  RUBRIC_COURSE_BINDING_ERROR: "请先选择课程；如果列表为空，请先创建课程，再创建评分表会话。",
-  RUBRIC_VALIDATION_FAILED: "评分表尚不能保存或冻结。请点击“人工编辑”，按下面的说明修正后重新保存并校验。",
-  RUBRIC_STATE_ERROR: "当前评分表暂不能执行此操作。请重新打开会话查看状态；要修改冻结版本，请先点击“创建修订”。",
-  RUBRIC_NOT_FOUND: "评分表会话已不存在。请选择其他会话，或创建新的评分表。",
+  RUBRIC_CONFLICT: "评分标准草稿已更新。请先保留当前编辑内容，再重新打开会话核对最新版本后保存。",
+  RUBRIC_COURSE_BINDING_ERROR: "请先选择课程；如果列表为空，请先创建课程，再创建评分标准会话。",
+  RUBRIC_VALIDATION_FAILED: "评分标准尚不能保存或定稿。请点击“人工编辑”，按下面的说明修正后重新保存并校验。",
+  RUBRIC_STATE_ERROR: "当前评分标准暂不能执行此操作。请重新打开会话查看状态；要修改定稿版本，请先点击“创建修订”。",
+  RUBRIC_NOT_FOUND: "评分标准会话已不存在。请选择其他会话，或创建新的评分标准。",
   GRADING_CONFLICT: "当前会话状态已变化或仍有任务在处理。请等待任务结束并重新打开会话；已确认内容需要通过“创建修订”修改，批次成员请在批量工作台操作。",
   GRADING_BATCH_CONFLICT: "批次状态已变化。请刷新详情并查看当前状态；运行中的任务请先暂停，再进行修改。",
   GRADING_BATCH_ERROR: "批次操作未完成。请检查每份报告的状态，补齐身份信息并处理失败项后再提交。",
   BATCH_UPLOAD_PROCESSING_FAILED: "此报告未能处理。请检查报告，重试或选择「替换」来替换报告文件。",
-  GRADING_RESULT_INVALID: "评分修改未通过校验。请检查分数是否在评分表允许范围内、是否选择对应等级，并填写评分理由后再保存。",
+  GRADING_RESULT_INVALID: "评分修改未通过校验。请检查分数是否在评分标准允许范围内、是否选择对应等级，并填写评分理由后再保存。",
   GRADING_ERROR: "批改操作未完成。请重新打开会话查看转换、作业名称和复核状态；确认成绩前请核对复核原因并填写备注。",
   RESULT_NOT_CONFIRMED: "成绩尚未正式确认。请打开 Review 核对评分，填写复核备注并确认后，再导出正式成绩。",
   VALIDATION_ERROR: "请检查以下输入后重试；当前填写的内容仍可继续修改。",
@@ -34,14 +34,14 @@ const errors: Record<string, string> = {
   AGENT_TURN_LIMIT: "本次模型处理尚未完成。请检查已保存内容，将请求拆成较小步骤后重试。",
   AGENT_TOOL_CALL_LIMIT: "本次模型处理尚未完成。请检查已保存内容，将请求拆成较小步骤后重试。",
   QA_FAILED: "这次答疑未能完成。请检查“模型设置”的连接测试，再重新发送问题；此前的记录仍可查看。",
-  RUBRIC_DESIGN_FAILED: "评分表设计未能完成。请检查模型连接后重新发送请求，也可点击“人工编辑”继续修改已有草稿。",
+  RUBRIC_DESIGN_FAILED: "评分标准设计未能完成。请检查模型连接后重新发送请求，也可点击“人工编辑”继续修改已有草稿。",
   GRADING_RUN_INTERRUPTED: "上次批改因服务重启而中断。请核对现有草稿，再点击“重新批改”继续。",
   GRADING_RUN_FAILED: "这次批改未能完成。请检查模型连接并核对报告后重试，已有草稿可继续人工复核。",
   GRADING_MODEL_REQUEST_FAILED: "模型请求未完成。请到“模型设置”点击“测试连接”，连接正常后返回当前会话重试；已有草稿仍可复核。",
   GRADING_ACTION_UNAVAILABLE: "当前会话状态不支持此操作。请刷新核对状态；尚未开始时先点击“开始批改”，已有草稿可继续复核。",
   GRADING_TOOL_CALL_MISSING: "模型未生成有效评分草稿。请在当前会话明确要求“继续批改并提交评分草稿”；仍失败时先测试模型连接再重试。",
-  GRADING_DRAFT_VALIDATION_FAILED: "评分草稿不符合当前评分表。请核对评分标准，并要求模型按冻结评分表重新生成；已有草稿可人工修订。",
-  GRADING_KNOWLEDGE_UNAVAILABLE: "课程资料暂不可用。请在课程资料库核对当前已发布版本，也可明确要求仅依据评分表和报告重新批改。",
+  GRADING_DRAFT_VALIDATION_FAILED: "评分草稿不符合当前评分标准。请核对评分标准，并要求模型按定稿评分标准重新生成；已有草稿可人工修订。",
+  GRADING_KNOWLEDGE_UNAVAILABLE: "课程资料暂不可用。请在课程资料库核对当前已发布版本，也可明确要求仅依据评分标准和报告重新批改。",
   SUBMISSION_TITLE_FAILED: "名称识别未完成。请手动填写作业名称后继续，或点击“重试识别”。",
   SUBMISSION_TITLE_MODEL_FAILED: "名称识别未完成。请手动填写作业名称后继续，或点击“重试识别”。",
   CONVERTER_UNAVAILABLE: "转换服务暂时不可用，原始报告已保留。请确认启动器和转换服务就绪后点击“重试转换”，也可上传 Markdown 报告。",
@@ -56,10 +56,10 @@ export function userErrorMessage(code: string): string {
 }
 const fields: Record<string, string> = {
   name: "名称", title: "标题", courseId: "课程", studentName: "学生姓名", studentNumber: "学生学号",
-  sessionIds: "作业选择", file: "报告文件", assetManifest: "附件目录", totalScore: "评分表总分",
+  sessionIds: "作业选择", file: "报告文件", assetManifest: "附件目录", totalScore: "评分标准总分",
   requirements: "作业要求", sources: "参考资料", reviewNote: "复核备注", acknowledgedReasons: "复核原因",
   primary: "主模型设置", vision: "视觉模型设置", modelId: "模型名称", baseUrl: "服务地址",
-  apiKey: "模型密钥", rubric: "评分表", criteria: "评分项目", rules: "扣分规则", levels: "评分等级",
+  apiKey: "模型密钥", rubric: "评分标准", criteria: "评分项目", rules: "扣分规则", levels: "评分等级",
   maxScore: "分值上限", score: "得分", minScore: "等级最低分", maxDeduction: "最大扣分", deduction: "扣分值",
 };
 export function inputIssueMessage(path = ""): string {
@@ -70,9 +70,9 @@ export function inputIssueMessage(path = ""): string {
   return `${label}：请检查是否已填写、选择，且符合页面标注的范围或格式。`;
 }
 const rubricProblems: Record<string, string> = {
-  CRITERIA_TOTAL_MISMATCH: "评分项目的分值上限之和必须等于评分表总分。请在“人工编辑”中调整各项分值后再保存。",
+  CRITERIA_TOTAL_MISMATCH: "评分项目的分值上限之和必须等于评分标准总分。请在“人工编辑”中调整各项分值后再保存。",
   LEVELS_REQUIRED: "此评分项目需要评分等级。请在“人工编辑”中添加等级、分值和达成条件。",
-  CONTINUOUS_WITHOUT_ANCHORS: "此项目尚无评分锚点。建议补充等级说明，便于教师一致评分；确认后也可以冻结。",
+  CONTINUOUS_WITHOUT_ANCHORS: "此项目尚无评分锚点。建议补充等级说明，便于教师一致评分；确认后也可以定稿。",
   LEVEL_OUT_OF_RANGE: "等级分值超出范围。请确保最低分不大于最高分，且最高分不超过项目分值上限。",
   EXACT_LEVEL_NOT_EXACT: "固定等级需要确定分值。请将等级最低分和最高分设为相同值。",
   RANGE_NOT_COVERED: "等级未覆盖完整分值范围。请让最低等级从 0 分开始，最高等级达到项目分值上限。",
@@ -85,7 +85,7 @@ const rubricProblems: Record<string, string> = {
   RANGE_DEDUCTION_MUST_BE_ONCE: "区间扣分需要一次性规则。请将触发次数改为“仅一次”。",
   RANGE_DEDUCTION_MUST_BE_INTEGER: "区间扣分的扣分上限必须为大于等于 1 的整数。",
   DUPLICATE_LEVEL_ID: "同一评分项目内存在重复的等级标识，请修改为不同标识。",
-  CONTINUOUS_LEVELS_GAP_OR_OVERLAP: "参考分档存在区间空档或未完整覆盖 0 到最高分，可继续确认冻结，或补齐分档。",
+  CONTINUOUS_LEVELS_GAP_OR_OVERLAP: "参考分档存在区间空档或未完整覆盖 0 到最高分，可继续确认定稿，或补齐分档。",
   PARTIAL_CREDIT_DISABLED_WITH_RANGE: "已关闭“允许部分得分”，非固定等级的评分项目在批改时仅能得 0 分或满分。",
   MIXED_OVERLAP_GROUP: "同一个重叠规则组不能同时包含加分规则和扣分规则，请拆分分组标识。",
   HYBRID_WITHOUT_EXTRA_RULES: "当前为混合制，但尚未配置任何加分、扣分或总分封顶规则，等效于纯加分制。",
@@ -94,7 +94,7 @@ const rubricProblems: Record<string, string> = {
   LEVELS_MISSING_FULL_SCORE: "当前按档定分项目尚未包含满分档位，请确认是否符合预期。",
   LEVEL_OVERLAP: "同一项目的参考分档存在区间重叠，请调整分界值避免重叠。",
   RANGE_MIN_EXCEEDS_MAX: "区间规则的最小分值不能大于最大分值。",
-  SCORE_CAP_NOT_BELOW_TOTAL: "总分封顶规则的封顶分值必须小于评分表总分。",
+  SCORE_CAP_NOT_BELOW_TOTAL: "总分封顶规则的封顶分值必须小于评分标准总分。",
 };
 export function rubricProblemMessage(problem: { code: string; path?: string }): string {
   return rubricProblems[problem.code] ?? inputIssueMessage(problem.path);
@@ -105,5 +105,5 @@ export function reviewReasonLabel(reason: string): string {
     EVIDENCE_INSUFFICIENT: "评分依据不足：请补充或修正评分分析，确认分数有依据。",
     CONVERSION_WARNING: "评分注意事项需要核对：请查看具体说明；涉及转换完整性时，再对照原始报告检查正文、表格和图片。",
     NEAR_PASSING_BOUNDARY: "成绩接近及格线：请重点核对影响通过与否的评分项目。",
-  } as Record<string, string>)[reason] ?? "需要教师复核：请核对报告与评分表，并在备注中记录判断。";
+  } as Record<string, string>)[reason] ?? "需要教师复核：请核对报告与评分标准，并在备注中记录判断。";
 }

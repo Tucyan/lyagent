@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useToast } from "../components/ToastProvider";
 import { apiFetch } from "../lib/api";
+import { useConverterStatus } from "../lib/use-converter-status";
 import {
   buildModelSettingsPayload,
   modelConfigurationFailureMessage,
@@ -19,7 +21,8 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
   const [busy, setBusy] = useState<"test" | "save">();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [converter, setConverter] = useState<{ provider: "docling"; status: string; device: "auto" | "cpu" }>();
+  const { converter, checking, recheck } = useConverterStatus();
+  const toast = useToast();
 
   useEffect(() => { try { const completed = consumeModelSettingsSave(window.sessionStorage); if (completed) setNotice(completed); } catch { /* Browser storage may be unavailable. */ } }, []);
 
@@ -30,7 +33,12 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
       setForm(modelSettingsStateFromStatus(await response.json() as ModelSettingsStatus));
     }).catch(() => setError("无法读取模型设置，请确认本地服务正在运行。"));
   }, []);
-  useEffect(() => { void apiFetch("/api/system/runtime", { cache: "no-store" }).then((response) => response.ok ? response.json() : undefined).then((value: { converter?: { provider: "docling"; status: string; device: "auto" | "cpu" } } | undefined) => setConverter(value?.converter)).catch(() => undefined); }, []);
+  const checkParser = async () => {
+    const status = (await recheck())?.status;
+    if (status === "ready") toast.success("文档解析服务已就绪");
+    else if (status === "starting") toast.info("文档解析服务正在启动，请稍后重试");
+    else toast.warning(status === "unavailable" ? "文档解析服务暂不可用" : "无法读取文档解析服务状态");
+  };
 
   const submit = async (action: "test" | "save") => {
     if (!form || !csrfToken) return;
@@ -74,24 +82,31 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
   return <PageWrapper className="model-settings-page">
     <header><div><p className="eyebrow">Course Agent</p><h1>{mode === "setup" ? "首次设置" : "模型设置"}</h1></div></header>
     <section className="model-settings-card">
-      {converter && <p className="model-routing-note">文档转换服务（Docling）：{converter.status === "ready" ? "已就绪" : converter.status === "starting" ? "正在启动" : "暂不可用"} · {converter.device === "cpu" ? "CPU 模式" : "自动加速"}</p>}
-      <p className="model-routing-note">主模型不处理图片；批改工具成功读取图片后，本次运行会从下一轮起切换至视觉模型，并在该次运行余下轮次保持使用视觉模型。</p>
+      <div className="model-routing-note model-converter-status">
+        <div>
+          <strong role="status">PDF / Word 文档解析服务：{checking ? "正在检测…" : converter?.status === "ready" ? "已就绪" : converter?.status === "starting" ? "正在启动" : converter ? "暂不可用" : "无法读取状态"}</strong>
+          {converter && <small>{converter.device === "cpu" ? "CPU 模式" : "自动加速"}</small>}
+        </div>
+        <button type="button" disabled={checking} onClick={() => void checkParser()}>重新检测</button>
+        {!checking && converter?.status === "unavailable" && <p>请确认 Course Agent 已完成启动，再试一次。仍无法解析时，可先上传 Markdown 或 TXT 报告。</p>}
+      </div>
+      <p className="model-routing-note">启用视觉模型后，批改含图片或扫描件的作业时，系统会在读取到图片后自动切换至视觉模型进行识图分析。</p>
       <form onSubmit={handleSubmit}>
         <fieldset><legend>主模型（必填）</legend>
-          <label>模型供应商<select value={form.primary.providerId} onChange={(event) => updatePrimary("providerId", event.target.value)}><option value="qwen-openai">Qwen（Chat Completions）</option><option value="openai">OpenAI（按 URL 自动识别）</option></select></label>
-          <label>模型 ID<input required value={form.primary.modelId} onChange={(event) => updatePrimary("modelId", event.target.value)} /></label>
-          <label>Base URL<input required type="url" value={form.primary.baseUrl} onChange={(event) => updatePrimary("baseUrl", event.target.value)} /></label>
-          <label>API Key<input required={!form.primary.configured} type="password" autoComplete="new-password" value={form.primary.apiKey} placeholder={form.primary.configured ? "已安全保存；留空表示保持不变" : form.primary.legacyConfigured ? "当前服务已就绪；修改并保存设置时需重新输入 API Key" : "请输入 API Key"} onChange={(event) => updatePrimary("apiKey", event.target.value)} /></label>
+          <label>模型供应商<select value={form.primary.providerId} onChange={(event) => updatePrimary("providerId", event.target.value)}><option value="qwen-openai">通义千问 / Qwen</option><option value="openai">OpenAI 及兼容接口（自动适配）</option></select></label>
+          <label>模型名称（Model ID）<input required value={form.primary.modelId} onChange={(event) => updatePrimary("modelId", event.target.value)} /></label>
+          <label>接口地址（Base URL）<input required type="url" value={form.primary.baseUrl} onChange={(event) => updatePrimary("baseUrl", event.target.value)} /></label>
+          <label>访问密钥（API Key）<input required={!form.primary.configured} type="password" autoComplete="new-password" value={form.primary.apiKey} placeholder={form.primary.configured ? "已安全保存；留空表示保持不变" : form.primary.legacyConfigured ? "当前服务已就绪；修改并保存设置时需重新输入 API Key" : "请输入 API Key"} onChange={(event) => updatePrimary("apiKey", event.target.value)} /></label>
         </fieldset>
         <fieldset><legend>视觉模型（可选）</legend>
           <label className="model-inline"><input type="checkbox" checked={form.visionEnabled} onChange={(event) => setForm({ ...form, visionEnabled: event.target.checked })} />启用视觉模型</label>
           {form.visionEnabled && <>
-            <label>视觉模型 ID<input required value={form.visionModelId} onChange={(event) => setForm({ ...form, visionModelId: event.target.value })} /></label>
+            <label>视觉模型名称（Model ID）<input required value={form.visionModelId} onChange={(event) => setForm({ ...form, visionModelId: event.target.value })} /></label>
             <label className="model-inline"><input type="checkbox" checked={form.visionUsesPrimaryCredentials} onChange={(event) => setForm({ ...form, visionUsesPrimaryCredentials: event.target.checked })} />复用主模型的 Base URL 与 API Key</label>
             {!form.visionUsesPrimaryCredentials && <>
-              <label>视觉模型供应商<select value={form.visionProviderId} onChange={(event) => setForm({ ...form, visionProviderId: event.target.value })}><option value="qwen-openai">Qwen（Chat Completions）</option><option value="openai">OpenAI（按 URL 自动识别）</option></select></label>
-              <label>视觉 Base URL<input required type="url" value={form.visionBaseUrl} onChange={(event) => setForm({ ...form, visionBaseUrl: event.target.value })} /></label>
-              <label>视觉 API Key<input required={!form.visionConfigured} type="password" autoComplete="new-password" value={form.visionApiKey} placeholder={form.visionConfigured ? "已安全保存；留空表示保持不变" : "请输入视觉 API Key"} onChange={(event) => setForm({ ...form, visionApiKey: event.target.value })} /></label>
+              <label>视觉模型供应商<select value={form.visionProviderId} onChange={(event) => setForm({ ...form, visionProviderId: event.target.value })}><option value="qwen-openai">通义千问 / Qwen</option><option value="openai">OpenAI 及兼容接口（自动适配）</option></select></label>
+              <label>接口地址（Base URL）<input required type="url" value={form.visionBaseUrl} onChange={(event) => setForm({ ...form, visionBaseUrl: event.target.value })} /></label>
+              <label>访问密钥（API Key）<input required={!form.visionConfigured} type="password" autoComplete="new-password" value={form.visionApiKey} placeholder={form.visionConfigured ? "已安全保存；留空表示保持不变" : "请输入视觉 API Key"} onChange={(event) => setForm({ ...form, visionApiKey: event.target.value })} /></label>
             </>}
           </>}
         </fieldset>

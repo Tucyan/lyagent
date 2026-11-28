@@ -3435,6 +3435,10 @@ code {
 .model-settings-page .eyebrow { color: #315f9e; font-size: 12px; font-weight: 800; }
 .model-settings-card { border: 1px solid #dfe4ea; box-shadow: 0 10px 28px #1f29370d; }
 .model-routing-note { padding: 12px 14px; border-radius: 8px; color: #244f84; background: #edf4fc; line-height: 1.55; }
+.model-converter-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.model-converter-status small { margin-left: 10px; }
+.model-converter-status p { flex-basis: 100%; margin: 0; }
+.converter-upload-notice { margin: 6px 0 0; font-size: 13px; }
 .model-settings-card form, .model-settings-card fieldset { display: grid; gap: 13px; }
 .model-settings-card fieldset { margin: 0; padding: 16px; border: 1px solid #e1e5eb; border-radius: 9px; }
 .model-settings-card legend { padding: 0 6px; font-weight: 800; }

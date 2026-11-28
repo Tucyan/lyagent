@@ -43,7 +43,7 @@ export function App() {
       "/settings/models": "模型设置 · Course Agent",
       "/qa": "课程答疑 · Course Agent",
       "/knowledge": "课程资料库 · Course Agent",
-      "/rubrics": "评分量表 · Course Agent",
+      "/rubrics": "评分标准 · Course Agent",
       "/grading": "单份批改 · Course Agent",
       "/grading/batches": "批量批改 · Course Agent",
       "/grading/batches/review": "批次复核 · Course Agent",

@@ -248,15 +248,16 @@ textarea:focus-visible {
   z-index: auto;
 }
 
-/* Toast notifications (top-right so bottom composers and primary actions are never covered) */
 .toast-viewport {
   position: fixed;
-  top: 16px;
-  right: 20px;
+  top: 14px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
   z-index: 80;
   display: grid;
   gap: 10px;
-  width: min(400px, calc(100vw - 32px));
+  width: min(420px, calc(100vw - 32px));
   pointer-events: none;
 }
 
@@ -3057,6 +3058,7 @@ fieldset.rubric-guided-field.is-ready {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding-right: 22px;
 }
 
 .dashboard-course-card-head {

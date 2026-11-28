@@ -8,6 +8,7 @@ import { RubricDocument, RubricEditor, type RubricValue } from "../web/src/compo
 import { ToastProvider, recoveryActionForError, useToast } from "../web/src/components/ToastProvider.js";
 import { ApiError } from "../web/src/lib/api.js";
 import { filterBatchReviewJobs } from "../web/src/pages/GradingBatchReviewPage.js";
+import { ModelSettingsPage } from "../web/src/pages/ModelSettingsPage.js";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -26,6 +27,24 @@ function setupDom() {
 }
 
 describe("UX resilience and restrained feedback components", () => {
+  it("rechecks the PDF and Word parser and updates the status and toast", async () => {
+    setupDom();
+    let ready = false;
+    const fetch = vi.fn(async (url: string) => url === "/api/system/runtime"
+      ? Response.json({ converter: { status: ready ? "ready" : "unavailable", device: "cpu" } })
+      : Response.json({ primary: { providerId: "openai", modelId: "test", configured: true } }));
+    vi.stubGlobal("fetch", fetch);
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(ModelSettingsPage, { mode: "settings" }))));
+    expect(container.textContent).toContain("PDF / Word 文档解析服务：暂不可用");
+    const recheck = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "重新检测");
+    expect(recheck).toBeDefined();
+    ready = true;
+    await act(async () => recheck!.click());
+    expect(container.textContent).toContain("PDF / Word 文档解析服务：已就绪");
+    expect(container.querySelector(".toast-viewport")?.textContent).toContain("文档解析服务已就绪");
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/system/runtime")).toHaveLength(2);
+  });
+
   it("focuses the safe cancel button on danger ConfirmDialog and closes on Escape", async () => {
     setupDom();
     const onCancel = vi.fn();
