@@ -151,10 +151,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.addHook("onRoute", (route) => {
     const url = route.url;
     const gradingResource = /^\/api\/grading\/(sessions|batches|batch-uploads)\//.exec(url)?.[1];
+    const gradingExport = url === "/api/grading/exports/preview" || url === "/api/grading/exports/csv";
     const writesCourse = url.startsWith("/api/courses/:courseId")
       || url.startsWith("/api/rubrics/assignments")
       || url === "/api/grading/batches" || url === "/api/grading/batch-uploads"
-      || gradingResource !== undefined;
+      || gradingResource !== undefined || gradingExport;
     if (!writesCourse || url === "/api/courses/:courseId" && route.method === "DELETE") return;
     const gradingReadWithRepair = route.method === "GET" && gradingResource !== undefined
       && (url.endsWith(".csv") || url.startsWith("/api/grading/sessions/:id") || url === "/api/grading/batches/:batchId");
@@ -163,10 +164,23 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     route.handler = async function (request, reply) {
       return courseWrites.write(async () => {
         const params = request.params as { courseId?: string; assignmentId?: string; batchId?: string; id?: string } | undefined;
-        const body = request.body as { courseId?: unknown; targetCourseId?: unknown; assignmentId?: unknown } | undefined;
+        const body = request.body as {
+          courseId?: unknown; targetCourseId?: unknown; assignmentId?: unknown;
+          scope?: { kind?: unknown; courseId?: unknown; assignmentId?: unknown; batchId?: unknown };
+        } | undefined;
         const validId = (value: unknown): value is string => z.uuid().safeParse(value).success;
         if (validId(params?.courseId)) return [params.courseId];
         const courseIds: string[] = [];
+        if (gradingExport) {
+          const scope = body?.scope;
+          if (scope?.kind === "student" && validId(scope.courseId)) return [scope.courseId];
+          const courseId = scope?.kind === "rubric" && validId(scope.assignmentId)
+            ? await assignmentCourseId(scope.assignmentId)
+            : scope?.kind === "batch" && validId(scope.batchId)
+              ? await gradingApi.courseIdForResource("batches", scope.batchId)
+              : undefined;
+          return courseId ? [courseId] : [];
+        }
         if (validId(body?.courseId)) courseIds.push(body.courseId);
         if (validId(body?.targetCourseId)) courseIds.push(body.targetCourseId);
         const assignmentId = params?.assignmentId ?? body?.assignmentId;
@@ -388,7 +402,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/rubrics/assignments", async (request) => {
     const query = z.object({ courseId: z.string().uuid().optional(), frozenOnly: z.enum(["true", "false"]).optional() }).parse(request.query);
     const courses = await materials.listCourses();
-    const activeCourseIds = new Set(courses.filter((course) => !("archivedAt" in course && course.archivedAt)).map((course) => course.id));
+    const activeCourseIds = new Set(courses.map((course) => course.id));
     const list = await rubrics.listAssignments(query.courseId ? { courseId: query.courseId } : {});
     const summaries = await Promise.all(list.filter((assignment) => assignment.courseId && activeCourseIds.has(assignment.courseId)).map(async (assignment) => {
       const versions = await rubrics.listVersions(assignment.id).catch(() => []);
@@ -481,7 +495,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { assignmentId, version } = rubricVersionParamsSchema.parse(request.params);
     const input = rubricCloneSchema.parse(request.body);
     const courses = await materials.listCourses();
-    if (!courses.some((course) => course.id === input.targetCourseId && !("archivedAt" in course && course.archivedAt))) {
+    if (!courses.some((course) => course.id === input.targetCourseId)) {
       throw new RubricCourseBindingError("目标课程不存在或已归档，请选择活跃课程");
     }
     const { targetCourseId, title } = input;

@@ -165,6 +165,20 @@ describe("course lifecycle API", () => {
       expect((await app.inject("/api/courses")).json()).toEqual([expect.objectContaining({ id: otherId })]);
       expect((await app.inject({ method: "PATCH", url, payload: { name: "禁止修改" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "POST", url: `/api/grading/batches/${batch.json().id}/start` })).statusCode).toBe(409);
+      for (const endpoint of ["preview", "csv"]) {
+        for (const scope of [
+          { kind: "student", courseId: id, studentNumber: "1001" },
+          { kind: "rubric", assignmentId: assignment.id, rubricVersion: 1 },
+          { kind: "batch", batchId: batch.json().id },
+        ]) {
+          const response = await app.inject({
+            method: "POST", url: `/api/grading/exports/${endpoint}`,
+            payload: { scope, columns: { totalScore: true } },
+          });
+          expect(response.statusCode, response.body).toBe(409);
+          expect(response.json().code).toBe("COURSE_DELETE_BLOCKED");
+        }
+      }
       const blockedUpload = await app.inject({
         method: "POST", url: "/api/grading/batch-uploads",
         payload: { title: "不可创建", assignmentId: assignment.id, rubricVersion: 1, concurrency: 1, items: [{ filename: "new.md" }] },
