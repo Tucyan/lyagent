@@ -164,9 +164,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       || url === "/api/grading/batches" || url === "/api/grading/batch-uploads"
       || gradingResource !== undefined || gradingExport;
     if (!writesCourse || url === "/api/courses/:courseId" && route.method === "DELETE") return;
-    const gradingReadWithRepair = route.method === "GET" && gradingResource !== undefined
-      && (url.endsWith(".csv") || url.startsWith("/api/grading/sessions/:id") || url === "/api/grading/batches/:batchId");
-    if (!gradingReadWithRepair && !["POST", "PUT", "PATCH", "DELETE"].includes(String(route.method))) return;
+    const readWithRepair = ["GET", "HEAD"].includes(String(route.method)) && (
+      url === "/api/courses/:courseId/imports/:importId/tree"
+      || url === "/api/courses/:courseId/imports/:importId/content"
+      || url === "/api/rubrics/assignments/:assignmentId/draft"
+      || gradingResource !== undefined && (url.endsWith(".csv") || url.startsWith("/api/grading/sessions/:id") || url === "/api/grading/batches/:batchId")
+    );
+    if (!readWithRepair && !["POST", "PUT", "PATCH", "DELETE"].includes(String(route.method))) return;
     const handler = route.handler;
     route.handler = async function (request, reply) {
       return courseWrites.write(async () => {

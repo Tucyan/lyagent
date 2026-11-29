@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -100,6 +100,10 @@ describe("course lifecycle API", () => {
     const id = await createCourse(app, "有批改记录的课程");
     const otherId = await createCourse(app, "保留的课程");
     const lecture = await importLecture(app, id);
+    const tombstoned = await importLecture(app, id);
+    const removedMaterials = path.join(root, "inbox", "removed-materials");
+    await mkdir(removedMaterials);
+    await rename(path.join(root, "inbox", "materials", tombstoned.id), path.join(removedMaterials, tombstoned.id));
     const otherLecture = await importLecture(app, otherId);
     expect((await app.inject({
       method: "POST", url: `/api/courses/${id}/imports/${lecture.id}/publish`,
@@ -191,7 +195,7 @@ describe("course lifecycle API", () => {
       for (const table of ["grading_sessions", "grading_batches", "grading_batch_jobs", "grading_batch_uploads", "grading_batch_upload_items"]) {
         expect(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
       }
-      for (const relative of [`knowledge/${id}`, `inbox/materials/${lecture.id}`, `sessions/web/${id}`, `assignments/${assignment.id}`, `batch-grading/${batch.json().id}`]) {
+      for (const relative of [`knowledge/${id}`, `inbox/materials/${lecture.id}`, `inbox/removed-materials/${tombstoned.id}`, `sessions/web/${id}`, `assignments/${assignment.id}`, `batch-grading/${batch.json().id}`]) {
         await expect(stat(path.join(root, relative))).rejects.toMatchObject({ code: "ENOENT" });
       }
       expect((await app.inject(`/api/courses/${otherId}/imports/${otherLecture.id}`)).statusCode).toBe(200);

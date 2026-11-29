@@ -1347,7 +1347,7 @@ export class GradingSessionService {
           throw new GradingConflictError("This grading session is reserved by a batch");
       }
       return this.database.prepare(
-        "UPDATE grading_sessions SET grading_status = 'queued', active_run_id = NULL, updated_at = ? WHERE id = ? AND grading_status = ?",
+        "UPDATE grading_sessions SET grading_status = 'queued', active_run_id = NULL, updated_at = ? WHERE id = ? AND grading_status = ? AND deletion_pending = 0",
       ).run(this.now(), sessionId, session.gradingStatus);
     });
     const result = reserve.immediate();

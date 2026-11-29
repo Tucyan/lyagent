@@ -180,15 +180,18 @@ export class MaterialService {
 
   async deleteCourseKnowledge(courseId: string): Promise<void> {
     const course = await this.getCourse(courseId);
-    for (const importId of await this.filesystem.listDirectories("inbox/materials")) {
-      let imported: StoredImport;
-      try { imported = await this.readImport(importId); }
-      catch (error: unknown) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-        throw error;
+    for (const source of ["materials", "removed-materials"]) {
+      const directory = `inbox/${source}`;
+      for (const importId of await this.filesystem.listDirectories(directory)) {
+        let imported: StoredImport;
+        try { imported = await this.readJson<StoredImport>(`${directory}/${importId}/import.json`); }
+        catch (error: unknown) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
+        }
+        if (imported.courseId === course.id && imported.id === importId)
+          await this.filesystem.moveDirectory(`${directory}/${importId}`, `course-deletions/imports/${course.id}/${source}/${importId}`);
       }
-      if (imported.courseId === course.id && imported.id === importId)
-        await this.filesystem.moveDirectory(`inbox/materials/${importId}`, `course-deletions/imports/${course.id}/${importId}`);
     }
     await this.removeCourseDirectory(`course-deletions/imports/${course.id}`);
     await this.removeCourseDirectory(`knowledge/${course.id}`);
