@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ it("keeps the desktop teacher sidebar and long course names within the narrow ex
     expect(getComputedStyle(shell).getPropertyValue("--nav-width-expanded").trim()).toBe("184px");
     expect(getComputedStyle(select.parentElement!).gridTemplateColumns).toBe("minmax(0, 1fr)");
     expect(getComputedStyle(select).textOverflow).toBe("ellipsis");
+    expect(getComputedStyle(select).paddingRight).toBe("22px");
     expect(select.selectedOptions[0]?.textContent).toBe(courseName);
     expect(select.title).toBe(courseName);
   } finally {
@@ -34,5 +36,12 @@ it("keeps the desktop teacher sidebar and long course names within the narrow ex
     vi.unstubAllGlobals();
     container.remove();
     style.remove();
+  }
+});
+
+it("leaves the main landmark to the teacher shell", () => {
+  for (const page of ["CourseQaPage", "GradingPage", "GradingBatchPage", "GradingBatchReviewPage", "GradingExportPage"]) {
+    const source = readFileSync(path.resolve("web/src/pages", `${page}.tsx`), "utf8");
+    expect(source, page).not.toMatch(/<main[\s>]/);
   }
 });

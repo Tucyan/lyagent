@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
+import { ConverterUploadNotice } from "../components/ConverterUploadNotice";
 import { useToast } from "../components/ToastProvider";
 import { apiErrorFromResponse, withJsonHeaders, apiFetch, userErrorMessage } from "../lib/api";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
@@ -760,7 +761,7 @@ export function GradingBatchPage() {
           ))}</nav>;
         })()}
       </aside>
-      <main className="batch-grading-main">
+      <div className="batch-grading-main">
         {!uploadDraft && !showGuidedCreate && selectedId && !detail && <p className="muted" role="status">正在加载批次详情…</p>}
         {showGuidedCreate && <form className="batch-create-card batch-guided-card" onSubmit={create}>
           <div className="batch-guided-header">
@@ -792,6 +793,7 @@ export function GradingBatchPage() {
               <span>支持 DOCX、PDF、PPTX、Markdown、TXT 与图片，单批最多 120 份</span>
               {files.length > 0 && <small className="batch-file-preview">{files.slice(0, 3).map((file) => file.name).join("、")}{files.length > 3 ? ` 等 ${files.length} 份` : ""}</small>}
             </label>
+            <ConverterUploadNotice />
             <p>推荐命名：学号_姓名_作业名.md（如 20230101_张三_实验一.md），系统将自动识别学生身份。</p>
           </section>
 
@@ -996,7 +998,7 @@ export function GradingBatchPage() {
             </>;
           })()}
         </section>}
-      </main>
+      </div>
     </div>
     <PromptDialog
       open={Boolean(batchToRename)}

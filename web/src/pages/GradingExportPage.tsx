@@ -475,7 +475,7 @@ export function GradingExportPage() {
   const missingTargetHint = scopeKind === "batch"
     ? (batches.length === 0 ? "当前课程暂无批量批改批次，请先创建并运行批量批改。" : "请在左侧选择一个批改批次。")
     : scopeKind === "rubric"
-      ? (rubrics.length === 0 ? "当前课程暂无已冻结评分标准，请先在评分量表页冻结版本。" : "请在左侧选择一个评分标准。")
+      ? (rubrics.length === 0 ? "当前课程暂无已定稿的评分标准，请先在评分标准页完成定稿。" : "请在左侧选择一个评分标准。")
       : (students.length === 0 ? "当前课程暂无学生批改记录。" : "请在左侧选择一名学生。");
 
   return (
@@ -565,12 +565,12 @@ export function GradingExportPage() {
             {scopeKind === "rubric" && (
               <div className="export-selector-stack">
                 <label>
-                  冻结评分标准
+                  已定稿的评分标准
                   <SearchableOptionPicker
                     ariaLabel="选择评分标准"
                     value={selectedRubricKey}
                     disabled={rubrics.length === 0}
-                    emptyText="当前课程暂无冻结评分标准"
+                    emptyText="当前课程暂无已定稿的评分标准"
                     searchPlaceholder="搜索评分标准名称或版本号…"
                     options={rubrics.map((rubric) => {
                       const key = rubricSelectionKey(rubric);

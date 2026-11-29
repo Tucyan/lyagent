@@ -25,6 +25,7 @@ import {
   type EvidenceJumpPayload,
   type EvidenceJumpTarget,
 } from "../components/grading/grading-result-model.js";
+import { ConverterUploadNotice } from "../components/ConverterUploadNotice";
 import { useToast } from "../components/ToastProvider";
 import { useUnsavedGuard } from "../lib/use-unsaved-guard";
 import { COURSE_CHANGED_EVENT, readCourseFromUrl, resolveActiveCourseId, withCourseQuery } from "../lib/course-context";
@@ -1793,6 +1794,7 @@ function NewSessionPanel({
           评分标准：
           {rubric ? `${rubric.title} · v${rubric.version}` : "请先在左侧选择"}
         </p>
+        {reportMode === "upload" && <ConverterUploadNotice />}
         <div className="grading-input-modes" role="group" aria-label="提交学生报告方式">
           <button type="button" aria-pressed={reportMode === "upload"} onClick={() => { setReportMode("upload"); setError(undefined); }}>上传文件</button>
           <button type="button" aria-pressed={reportMode === "paste"} onClick={() => { setReportMode("paste"); setError(undefined); }}>直接粘贴正文</button>
