@@ -174,6 +174,7 @@ export class GradingBatchUploadService {
   async createUpload(input: {
     title: string;
     assignmentId: string;
+    courseId?: string;
     rubricVersion: number;
     concurrency: number;
     autoConfirmHighConfidence?: boolean;
@@ -193,9 +194,9 @@ export class GradingBatchUploadService {
     this.database.transaction(() => {
       this.database.prepare(
         `INSERT INTO grading_batch_uploads
-         (id, title, assignment_id, rubric_version, concurrency, auto_confirm_high_confidence, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
-      ).run(id, title, input.assignmentId, input.rubricVersion, input.concurrency, autoConfirm, now, now);
+         (id, title, assignment_id, course_id, rubric_version, concurrency, auto_confirm_high_confidence, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      ).run(id, title, input.assignmentId, input.courseId ?? null, input.rubricVersion, input.concurrency, autoConfirm, now, now);
       const insert = this.database.prepare(
         `INSERT INTO grading_batch_upload_items
          (id, upload_id, filename, asset_manifest_json, status, created_at, updated_at)
@@ -219,6 +220,24 @@ export class GradingBatchUploadService {
       }
     }));
     return { ...upload, items };
+  }
+
+  async backfillCourseBindings(resolveAssignmentCourse: (assignmentId: string) => Promise<string | undefined>): Promise<void> {
+    const assignmentIds = this.database.prepare(
+      "SELECT DISTINCT assignment_id FROM grading_batch_uploads WHERE course_id IS NULL",
+    ).pluck().all() as string[];
+    const relatedCourses = this.database.prepare(
+      `SELECT course_id FROM grading_sessions WHERE assignment_id = ?
+       UNION SELECT course_id FROM grading_batches WHERE assignment_id = ? AND course_id IS NOT NULL`,
+    ).pluck();
+    const bind = this.database.prepare(
+      "UPDATE grading_batch_uploads SET course_id = ? WHERE assignment_id = ? AND course_id IS NULL",
+    );
+    for (const assignmentId of assignmentIds) {
+      const recorded = relatedCourses.all(assignmentId, assignmentId) as string[];
+      const courseId = await resolveAssignmentCourse(assignmentId) ?? (recorded.length === 1 ? recorded[0] : undefined);
+      if (courseId) bind.run(courseId, assignmentId);
+    }
   }
 
   private readUpload(id: string): GradingBatchUpload {
@@ -753,6 +772,11 @@ export class GradingBatchUploadService {
       this.database.prepare(
         "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (2, ?)",
       ).run(this.now());
+    }).immediate();
+    this.database.transaction(() => {
+      const columns = this.database.prepare("PRAGMA table_info(grading_batch_uploads)").all() as Array<{ name: string }>;
+      if (!columns.some(({ name }) => name === "course_id"))
+        this.database.exec("ALTER TABLE grading_batch_uploads ADD COLUMN course_id TEXT");
     }).immediate();
   }
 }

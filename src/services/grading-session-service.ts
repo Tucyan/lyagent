@@ -728,7 +728,7 @@ export class GradingSessionService {
     const queryByResource = {
       sessions: "SELECT course_id AS courseId, assignment_id AS assignmentId FROM grading_sessions WHERE id = ?",
       batches: "SELECT course_id AS courseId, assignment_id AS assignmentId FROM grading_batches WHERE id = ?",
-      "batch-uploads": "SELECT assignment_id AS assignmentId FROM grading_batch_uploads WHERE id = ?",
+      "batch-uploads": "SELECT course_id AS courseId, assignment_id AS assignmentId FROM grading_batch_uploads WHERE id = ?",
     };
     if (!Object.hasOwn(queryByResource, resource)) return undefined;
     const query = queryByResource[resource as keyof typeof queryByResource];
@@ -747,8 +747,8 @@ export class GradingSessionService {
       "SELECT id FROM grading_batches WHERE course_id = ? OR (course_id IS NULL AND assignment_id IN (SELECT value FROM json_each(?)))",
     ).pluck().all(courseId, assignments) as string[];
     const uploadIds = this.database.prepare(
-      "SELECT id FROM grading_batch_uploads WHERE assignment_id IN (SELECT value FROM json_each(?))",
-    ).pluck().all(assignments) as string[];
+      "SELECT id FROM grading_batch_uploads WHERE course_id = ? OR (course_id IS NULL AND assignment_id IN (SELECT value FROM json_each(?)))",
+    ).pluck().all(courseId, assignments) as string[];
     const activeSession = this.database.prepare(
       `SELECT 1 FROM grading_sessions s WHERE s.course_id = ? AND s.deletion_pending = 0 AND (
         s.conversion_status IN ('queued', 'running')

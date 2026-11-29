@@ -243,6 +243,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
   const startupCourses = (await materials.listCourses({ includeArchived: true })).filter((course) => !course.deletionPending);
   if (startupCourses.length === 1) await rubrics.bindUnboundAssignments(startupCourses[0]!.id);
+  await gradingApi.backfillBatchUploadCourses(assignmentCourseId);
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof CourseDeleteBlockedError) return reply.code(409).send({ code: "COURSE_DELETE_BLOCKED", message: error.message });

@@ -40,6 +40,53 @@ async function importLecture(app: App, courseId: string) {
 }
 
 describe("course lifecycle API", () => {
+  it.each([false, true])("cleans up upload drafts after their rubric is deleted (legacy schema: %s)", async (legacy) => {
+    const fixture = await setup();
+    const { root } = fixture;
+    let { app } = fixture;
+    const courseId = await createCourse(app, "待删除课程");
+    const otherCourseId = await createCourse(app, "保留课程");
+    const rubrics = new RubricService(root);
+    const createUpload = async (owner: string) => {
+      const assignment = await rubrics.createAssignment({ courseId: owner, title: "实验", requirements: "核对报告", totalScore: 10, sources: [] });
+      await rubrics.selectMode(assignment.id, "deductive");
+      const draft = await rubrics.createDraft(assignment.id, {
+        schemaVersion: "2.0", mode: "deductive", totalScore: 10, overlapGroups: [],
+        rules: [{ id: "late", name: "迟交", condition: "超过期限", evidenceRequired: true, policy: "fixed", amount: 1 }],
+      });
+      await rubrics.freeze(assignment.id, draft.version, []);
+      const upload = await app.inject({
+        method: "POST", url: "/api/grading/batch-uploads",
+        payload: { title: "上传草稿", assignmentId: assignment.id, rubricVersion: 1, concurrency: 1, items: [{ filename: "report.md" }] },
+      });
+      expect(upload.statusCode, upload.body).toBe(201);
+      const id = upload.json().id as string;
+      const directory = path.join(root, "batch-uploads", id);
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, "report.md"), "等待处理的学生作业");
+      return { id, directory, assignmentId: assignment.id };
+    };
+    const toRemove = await createUpload(courseId);
+    const toKeep = await createUpload(otherCourseId);
+    if (legacy) {
+      await app.close();
+      const database = new Database(path.join(root, "grading.sqlite"));
+      try {
+        const columns = database.prepare("PRAGMA table_info(grading_batch_uploads)").pluck().all();
+        if (columns.includes("course_id")) database.exec("ALTER TABLE grading_batch_uploads DROP COLUMN course_id");
+      } finally { database.close(); }
+      app = await createServer({ workspaceRoot: root });
+      fixture.app = app;
+    }
+
+    expect((await app.inject({ method: "DELETE", url: `/api/rubrics/assignments/${toRemove.assignmentId}` })).statusCode).toBe(204);
+    expect((await app.inject({ method: "DELETE", url: `/api/courses/${courseId}` })).statusCode).toBe(204);
+    expect((await app.inject(`/api/grading/batch-uploads/${toRemove.id}`)).statusCode).toBe(404);
+    await expect(stat(toRemove.directory)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await app.inject(`/api/grading/batch-uploads/${toKeep.id}`)).statusCode).toBe(200);
+    await expect(stat(toKeep.directory)).resolves.toBeDefined();
+  });
+
   it("renames, archives idempotently, includes archives on demand, and restores data", async () => {
     const { app } = await setup();
     const id = await createCourse(app, "原课程");

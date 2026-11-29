@@ -165,6 +165,7 @@ export type GradingAgentBuilder = (
 ) => PiAssignmentGrader;
 
 export interface GradingApiControl {
+  backfillBatchUploadCourses(resolveAssignmentCourse: (assignmentId: string) => Promise<string | undefined>): Promise<void>;
   courseIdForResource(resource: string, id: string): Promise<string | undefined>;
   deleteCourseData(courseId: string, assignmentIds: string[], beginDeletion: () => Promise<void>): Promise<void>;
   cancel(runId: string): Promise<boolean | undefined>;
@@ -329,8 +330,9 @@ export function registerGradingApi(
 
     scoped.post("/api/grading/batch-uploads", async (request, reply) => {
       const input = createBatchUploadSchema.parse(request.body);
+      const { courseId } = await options.rubrics.getAssignment(input.assignmentId);
       await options.rubrics.getVersion(input.assignmentId, input.rubricVersion);
-      return reply.code(201).send(await uploads.createUpload(input));
+      return reply.code(201).send(await uploads.createUpload({ ...input, ...(courseId ? { courseId } : {}) }));
     });
     scoped.get("/api/grading/batch-uploads/:id", async (request) =>
       uploads.getUpload(batchUploadParams.parse(request.params).id),
@@ -1059,6 +1061,7 @@ export function registerGradingApi(
   ]);
 
   return {
+    backfillBatchUploadCourses: (resolveAssignmentCourse) => uploads.backfillCourseBindings(resolveAssignmentCourse),
     async courseIdForResource(resource, id) {
       const binding = sessions.gradingResourceBinding(resource, id);
       if (!binding) return undefined;
