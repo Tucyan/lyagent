@@ -73,7 +73,8 @@ export function ConfirmDialog({
 
   useEffect(() => {
     if (!open || busy) return;
-    const target = tone === "danger" ? cancelRef.current : confirmRef.current;
+    const confirm = confirmRef.current;
+    const target = tone === "danger" || confirm?.disabled ? cancelRef.current : confirm;
     target?.focus();
   }, [open, tone, busy]);
 

@@ -74,6 +74,23 @@ describe("UX resilience and restrained feedback components", () => {
     expect(onConfirm).toHaveBeenCalledTimes(0);
   });
 
+  it("focuses Cancel when a modal's confirmation is disabled", async () => {
+    setupDom();
+    await act(async () => {
+      root.render(createElement(ConfirmDialog, {
+        open: true,
+        title: "从已有定稿标准复制",
+        description: "请先选择来源评分标准。",
+        confirmDisabled: true,
+        onConfirm: vi.fn(),
+        onCancel: vi.fn(),
+      }));
+    });
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")]
+      .find((button) => button.textContent === "取消");
+    expect(document.activeElement).toBe(cancel);
+  });
+
   it("maps actionable recovery links for known ApiErrors and renders Toast with action", async () => {
     setupDom();
     const action = recoveryActionForError(new ApiError({ code: "MODEL_NOT_CONFIGURED", message: "" }));
