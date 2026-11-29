@@ -1,0 +1,15 @@
+# 验收文档
+
+[里程碑](../superpowers/plans/2026-08-02-course-agent-milestones.md)记录交付状态和推进条件。执行验收时记录版本、运行环境、结果及证据，用户结论由用户确认。
+
+## 当前验收步骤
+
+- [M4 单份批改](M4-single-grading.md)
+- [M5 批量批改](M5-batch-grading.md)
+- [Windows 发布包前端实机验收](windows-release-frontend-state-sync.md)
+
+## 已有验收记录与证据
+
+- [2026-11-28 教师工作台全流程实测](2026-11-28-teacher-workbench/README.md)，含合成讲义、报告和浏览器截图。测试对应报告内记录的源码版本。
+- [M1 课程资料库](M1-knowledge-library.md)、[M2 课程答疑](M2-web-course-qa.md)、[M3 评分表设计](M3-rubric-design.md)。
+- [可复用的合成资料](fixtures/)。[旧版试用及回归证据](../archive/README.md)保留在归档。

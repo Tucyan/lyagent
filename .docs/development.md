@@ -2,68 +2,56 @@
 
 ## 环境
 
-- Windows 11；
-- Node.js 24.x；
-- npm；
-- PowerShell；
-- TypeScript ESM。
+教师端开发使用 Windows 11、PowerShell、Node.js 24.x 和 npm。发布运行时以 [release-lock.json](../release-lock.json) 为准。默认启用 DDGS 联网搜索，需要可运行 `requirements.txt` 的 Python。需要转换 PDF、DOCX、PPTX 或图片时另准备 Docling Serve。
 
-切换Node.js版本后，`better-sqlite3`可能发生ABI不匹配。出现`NODE_MODULE_VERSION`错误时运行：
+遇到 `ERR_DLOPEN_FAILED` 或 `NODE_MODULE_VERSION` 时先运行 `node -p "process.version + ' ABI ' + process.versions.modules"`，比对报错中模块编译使用的 ABI。已有匹配的 Node 可执行文件时，可在当前 PowerShell 将其目录放到 `PATH` 前面，确保 npm 和子进程使用同一版本。否则先关闭占用原生模块的进程，再在目标 Node 版本下运行 `npm rebuild better-sqlite3`。本地生成的二进制文件不提交。
 
-```powershell
-npm rebuild better-sqlite3
-```
+## 启动教师工作台
 
-不要为解决本地ABI问题提交生成的二进制文件。
-
-## 初始化与常用命令
+在仓库根目录安装锁定依赖。使用联网搜索时安装 Python 依赖。
 
 ```powershell
-npm install
+npm ci
 python -m pip install -r requirements.txt
 npm run dev
+```
+
+默认访问 <http://127.0.0.1:5173/>。教师 API 依序读取 `PORT`、`COURSE_AGENT_API_PORT`，缺省为 `3010`。端口必须是 1–65535 的纯十进制整数。Vite 端口由 `COURSE_AGENT_WEB_PORT` 设置。开发 API 受监督运行，保存模型配置后重启 API，Vite 保持运行。
+
+运行构建产物时先执行 `npm run build`，再执行 `npm start`，打开 API 端口的首页。普通 `npm start` 启动后，保存模型配置需要手动重启进程。Windows 发布包使用 `start-course-agent.bat`。构建与验收见[运行与安全](operations-and-security.md#验证-windows-发布包)。
+
+源码模式默认使用仓库下的 `workspace/`。Windows 发布默认使用 `%LOCALAPPDATA%\CourseAgent\workspace`。教师端可用 `COURSE_AGENT_WORKSPACE` 指定其他根目录。首次访问按设置页完成模型配置。
+
+### 开发模式的 Docling
+
+在独立终端使用已安装 Docling Serve 的 Python 启动转换器。
+
+```powershell
+$env:UVICORN_HOST = '127.0.0.1'
+$env:UVICORN_PORT = '5001'
+python -m docling_serve run
+```
+
+另开终端执行 `Invoke-RestMethod http://127.0.0.1:5001/ready` 检查就绪。`converter.baseUrl` 只允许环回 HTTP，默认端口 `5001`。Markdown 和 TXT 直接处理，旧式 DOC 须先转成支持的格式。
+
+### 独立学生端
+
+在同一仓库运行时，源码模式的学生端和教师端默认都使用 `workspace/` 和 API 端口 `3010`。需并行开发时，按下例为学生端指定独立的 Workspace 和 API 端口。学生前端默认端口 `5174`。Vite 使用 `STUDENT_PORT` 代理 API，用 `STUDENT_WEB_PORT` 调整页面端口。
+
+```powershell
+$env:STUDENT_WORKSPACE_ROOT = Join-Path $env:LOCALAPPDATA 'CourseAgent\student-dev-workspace'
+$env:STUDENT_PORT = '3011'
 npm run dev:student
-npm run start
-npm run start:student
-npm run typecheck
-npm test -- --run
-npm run check
-npm run build
 ```
 
-- `dev`：监听模式启动入口；
-- `start`：运行当前入口；
-- `check`：类型检查后运行一次全部测试；
-- `dev:student`：监听模式启动独立学生端服务端与`web-student`前端；
-- `start:student`：运行独立学生端入口；
-- `build`：生成`dist/`（含服务端、`dist/web`与`dist/web-student`）。
+打开 <http://127.0.0.1:5174/>。空工作区首次运行通过页面初始化教师管理员。也可通过 `STUDENT_BOOTSTRAP_ADMIN_USERNAME` 和 `STUDENT_BOOTSTRAP_ADMIN_PASSWORD` 成对引导初始账户。配齐 `STUDENT_MODEL_PROVIDER`、`STUDENT_MODEL_ID`、`STUDENT_MODEL_BASE_URL`、`STUDENT_MODEL_API_KEY` 后可使用模型答疑。关闭联网搜索可设置 `STUDENT_WEB_SEARCH_ENABLED=false`。部署前执行 `npm run build`，用 `npm run start:student` 在学生 API 端口服务 `dist/web-student/`。生产来源、反向代理与同步要求见[运行与安全](operations-and-security.md#独立学生端安全边界)。配置的默认值和范围以[学生端配置](../src/student/config.ts)为准。
 
-资料规划、课程答疑、评分表设计、批改、作业命名和身份识别统一使用`workspace/config/app.json`中的`models.primary`；默认模型为`deepseek-v4-flash`，地址为`https://api.deepseek.com`。可选`models.vision`允许复用主Provider或指定独立Provider、模型和地址。`qwen-openai`使用Chat Completions；`openai`默认把Base URL视为Responses API根地址，若地址显式以`/chat/completions`结尾则改用Chat Completions并在运行时去掉该后缀后交给客户端。模型密钥按Provider ID保存在Workspace外的Windows当前用户凭据存储；旧`deepseekApiKey`仅作读取兼容，并在系统模型设置成功保存时迁移后从JSON移除。未配置主模型时资料规划使用确定性本地规划，课程答疑 API 返回`MODEL_NOT_CONFIGURED`。M2网络搜索默认使用本机 Python 的`ddgs`包，不需要搜索密钥；`webSearch.enabled`可关闭，`pythonCommand`可指定 Python 路径。
+## 常用检查与目录
 
-M4额外读取`converter`配置。开发模式可单独启动Docling Serve；Windows发布包由监督进程使用内置`python.exe -m docling_serve`启动，避免Python控制台脚本绑定构建机绝对路径。`baseUrl`只允许环回HTTP，默认地址为`http://127.0.0.1:5001`；默认轮询1秒、超时3600秒、最多自动提交3次，暂时性故障按有界序列退避并保留原件。PDF上传请求固定使用Docling的`pypdfium2` backend，以兼容Windows中文和空格路径；发布包会校验内置glyph资源存在。旧式`.doc`不受支持，需先转换为`.docx`或`.pdf`。普通`npm start`不注入重启回调，保存设置不会杀死开发或测试进程；发布监督模式保存成功后应用以42退出并由启动器重启。
-
-提交前至少执行`npm run check`和`npm run build`。
-
-## 当前代码布局
-
-```text
-src/
-├─main.ts
-├─core/
-│  ├─agent-router.ts
-│  ├─agent-runtime.ts
-│  ├─message-bus.ts
-│  ├─tool-registry.ts
-│  └─workspace.ts
-└─schemas/
-   ├─messages.ts
-   └─tools.ts
-
-tests/
-└─core.test.ts
-```
-
-目标目录和未来文件见`plan.md`及`.docs/architecture.md`。只有实现对应能力时才创建目录，不提前铺设空模块。
+- `npm run typecheck` 检查服务端、两套前端及测试。`npm test -- --run` 运行一次 Vitest，`npm run check` 依次运行前述两项。
+- `npm run build` 生成 `dist/src/`、`dist/web/` 和 `dist/web-student/`。
+- `src/api/` 和 `web/` 是教师端入口。`src/student/` 和 `web-student/` 是学生端入口。
+- `src/agents/`、`src/tools/`、`src/services/` 和 `src/schemas/` 提供业务逻辑及契约。`src/launcher/` 支持 Windows 启动器。查看[架构与调用路径](architecture.md#组件与调用路径)及[测试与验收](testing.md)。
 
 ## TypeScript约定
 
@@ -85,14 +73,9 @@ tests/
 
 ## 配置与密钥
 
-非敏感默认值维护在`config.example.json`，本机非敏感值维护在`workspace/config/app.json`。模型密钥不得写入该JSON。新增配置时：
+教师端非敏感字段见 [config.example.json](../config.example.json) 与[配置 Schema](../src/config/app-config.ts)。模型端点使用 `models.primary` 和可选 `models.vision`，联网搜索使用 `webSearch`，转换器使用 `converter`。教师端网页设置处理凭据存储和配置迁移。密钥与 Provider 协议规则见[运行与安全](operations-and-security.md#密钥和敏感数据)及[架构](architecture.md#不可破坏的架构约束)。
 
-- 在Schema中定义类型、默认值和范围；
-- 同步更新示例配置和相关测试；
-- 记录会改变行为的重要字段；
-- Secret、Token、EncodingAESKey和模型密钥只从被Git忽略的本地配置或凭据存储读取。
-
-禁止提交`workspace`中的课程资料、学生作业、正式结果、会话、数据库、日志和任何密钥。调整`.gitignore`前先检查是否会意外跟踪这些内容。
+新增配置时同步更新 Schema、非敏感示例及测试。业务 Workspace、学生作业、正式结果、会话、数据库、日志和凭据均不得提交。使用仓库外的路径保存学生 Workspace，或在本地 Git 忽略规则中明确排除。
 
 ## Web 路由
 
@@ -106,14 +89,13 @@ tests/
 
 单份与批次复核页和单份成绩的 Markdown 导出均区分当前评分理由和评分草稿分析。结构化分析依据是供查阅的草稿记录，人工修订后的分值和理由以当前评分项为准。
 
-发布包验收使用 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release.ps1`，仅核对ZIP与外部 `release/SHA256SUMS.txt`，缺少清单或哈希不匹配时失败。脚本不解压、不扫描包内文件；后续按AGENTS的WinRAR规则解压并实际启动。构建脚本只输出外部压缩包哈希清单，不生成包内逐文件哈希清单。
-
 - `/`：教师工作台，读取 `GET /api/dashboard`；课程卡片展示讲义、答疑、评分标准、批改份数及可点击的「待复核」待办入口，流程区串联至「3. 成绩导出」。
 - `/knowledge`：课程资料库；可用 `?course=<courseId>` 直接选中课程。
 - `/qa`：课程答疑；可用 `?course=<courseId>&session=<sessionId>` 打开上下文。
 - `/rubrics`：评分标准设计；侧栏展示已定稿版本徽章，无草稿定稿浏览态自动扩展预览分栏初始宽度（同时保持 28%–72% 自由拖拽调整）且避免重复修订按钮，评分说明与细则展开/收起支持平滑过渡动画，展开时开关栏随预览滚动零边距吸顶固定且不强制回跳滚动条。
 - `/grading`：单份批改；优先默认选中已有已确认或已批改记录的冻结评分标准，提供带批改统计的可搜索评分标准选择器、带状态计数的紧凑去重会话列表与快捷跳转 `/grading/exports`，已确认卡片保留 `JSON / Markdown` 一键导出。
 - `/grading/batches`：批量批改；侧栏默认显示课程下全部标准的批次历史（支持「全部标准 / 当前标准」切换与检索）并实时同步已确认计数，控制栏保留「导出成绩」入口自动跳转至 `/grading/exports`。
+- `/grading/batches/review`：复核工作台，通过 `batch` 和 `session` 参数定位批次和学生。
 - `/grading/exports`：独立成绩导出两栏工作视图；使用可搜索批次/标准选择器，支持按批改批次、按评分标准、按学生（多标准自动汇总并可展开明细、满分不统一时切换得分率统计）预览统计并下载 CSV；仅当通过 `from=grading` 或 `from=batch` 入口进入时显示对应的快捷返回入口。
 
 主模型未配置时访问正常工作台会转到`/setup`，核心API返回`SETUP_REQUIRED`；`/settings/models`复用同一设置表单。模型配置状态仅来自 `/api/system/model` 或`/api/system/models`的安全摘要。修改前端路由时，同时更新 `src/api/web-assets.ts` 的直接访问入口和对应测试。
@@ -126,10 +108,6 @@ tests/
 4. 检查逻辑ID到Workspace路径的解析；
 5. 检查job状态、租约和结果哈希；
 6. 最后检查模型或外部Channel。
-
-M2 的前端入口是 <http://127.0.0.1:5173/qa>，API 默认监听 <http://127.0.0.1:3010>。它通过 POST SSE 接收回答与工具活动；浏览器端不能改用环境变量或在请求中提交模型密钥。API 服务与 Vite 代理共用同一解析规则：`PORT` 优先，其次是 `COURSE_AGENT_API_PORT`，最后默认 `3010`；设置值必须是 1–65535 的纯十进制整数，否则启动时报出对应环境变量和合法范围。前端端口由 `COURSE_AGENT_WEB_PORT` 单独设置。发布启动器注入的 `PORT` 继续优先决定服务端监听端口。
-
-开发服务器也使用受监督运行方式：模型设置保存成功后，API 进程会自动重启并重新读取受保护凭据；前端在新实例健康检查通过后重新导航：首次设置进入工作台，已有模型设置重新加载设置页。通过sessionStorage的一次性完成标记保留重启后的成功提示及返回工作台入口；标记不包含配置或密钥，存储不可用时留在本页展示成功提示。Vite 前端进程在 API 重启期间保持运行。
 
 Windows启动器依次说明模型准备、转换器加载和网页服务启动；等待健康就绪期间每约30秒给出已等待时间及勿重复启动提示。BAT失败时保留窗口，便于读取恢复建议；正常使用期间也需保持窗口运行。
 

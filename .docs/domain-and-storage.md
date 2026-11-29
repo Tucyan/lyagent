@@ -15,39 +15,25 @@
 
 这些标识符由程序创建和校验，不从模型文本推断，也不能直接拼接未经校验的文件路径。
 
-## Workspace目标结构
+## 教师 Workspace
 
 ```text
 workspace/
-├─config/
-├─inbox/
-│  ├─materials/{importId}/
-│  └─submissions/
-├─knowledge/{courseId}/
-│  ├─course.json
-│  ├─active.json
-│  ├─staging/{importId}/
-│  └─releases/{releaseId}/
-├─assignments/{assignmentId}/
-│  ├─assignment.json
-│  ├─design-session.json
-│  ├─sources/{sourceId}.txt
-│  ├─rubrics/
-│  │  ├─draft.json
-│  │  └─rubric-vN.json
-│  ├─submissions/{batchId}/{studentId}/
-│  └─results/{batchId}/
-│     ├─{studentId}.json
-│     ├─{studentId}.md
-│     ├─audit/{studentId}.jsonl
-│     └─summary.csv
-├─sessions/
-│  └─web/{courseId}/{sessionId}.json
-├─state/app.db
-└─logs/
+├─ config/                         # app.json，发布启动器另写 runtime.json
+├─ inbox/materials/{importId}/       # 导入元数据与受控原件
+├─ knowledge/{courseId}/            # course.json、active.json、staging/、releases/
+├─ assignments/{assignmentId}/       # 作业元数据、资料、评分表、提交和评分结果
+├─ sessions/web/{courseId}/          # 教师答疑会话
+├─ batch-uploads/{uploadId}/         # 批量上传草稿文件
+├─ batch-grading/{batchId}/          # 批次尝试快照与处理汇总
+└─ grading.sqlite                   # 单份与批次控制状态
 ```
 
-M1已由资料导入服务安全创建`inbox/materials`和`knowledge/{courseId}`下的课程、staging、release目录。新增目录必须由启动或Service安全创建，不能依赖开发者手工准备。
+开发和发布模式的 Workspace 根目录及覆盖方式见[本地开发](development.md)。具体批改文件布局见[单份批改存储](#m4单份批改存储)。
+
+## 学生端 Workspace
+
+学生答疑以 `userId + courseId` 隔离，历史以 JSON 存在 `student-sessions/{userId}/{courseId}/{sessionId}.json`。`state/student-portal.sqlite` 保存账号、登录会话、课程访问许可、邀请码、同步令牌记录、额度策略和用量账本。学生端按课程从 `knowledge/` 读取当前 active release。独立部署时由教师端主动推送已发布知识版本。两个入口从同一仓库使用默认 Workspace 时会共用 `knowledge/`，并行开发的独立目录设置见[本地开发](development.md#独立学生端)。
 
 ## 事实来源
 
@@ -55,7 +41,7 @@ M1已由资料导入服务安全创建`inbox/materials`和`knowledge/{courseId}`
 |---|---|---|
 |当前课程知识版本|`active.json`及其指向的release|目录缓存、搜索结果|
 |评分标准|冻结的`rubric-vN.json`|界面展示和Prompt片段|
-|单份正式批改|`{studentId}.json`|学生Markdown、CSV列|
+|单份正式批改|`{studentKey}.json`|学生 Markdown、CSV 列|
 |教师修改历史|追加写审计JSONL|当前Review状态|
 |批处理控制状态|SQLite job记录|批次计数和进度条|
 |班级汇总|正式结果JSON集合|`summary.csv`|
@@ -89,7 +75,7 @@ workspace/batch-grading/{batchId}/
 
 同一`SessionService`实例按`courseId + sessionId`串行化完成轮次追加、重命名和删除的读改写；失败操作释放锁，不同会话互不阻塞。删除后排队写入会重新读取并发现会话不存在，不能用旧快照重建文件。该锁是进程内协调，不用于多个独立服务进程共享写入同一Workspace。
 
-每个会话保存`courseId`、创建时的`releaseId`、时间、可选的用户标题与最近 20 条用户/助手消息。助手消息只在结构化答案和引用均通过验证后写入；被用户停止的流式草稿不保存。会话始终按课程目录隔离，新的会话只绑定当时的 active release。标题只能由当前课程会话的重命名接口写入；删除只删除该会话文件，前端必须先获得二次确认。课程引用包含逻辑路径和行号；网络引用包含本会话`sourceId`、标题、URL和已读行号，不持久化完整网页正文。读取旧会话时，缺少`type`的历史引用按课程引用兼容处理。
+每个会话保存`courseId`、创建时的`releaseId`、时间、可选的用户标题与最近 20 条用户/助手消息。助手消息只在结构化答案和引用均通过验证后写入；被用户停止的流式草稿不保存。会话始终按课程目录隔离，新的会话只绑定当时的 active release。原会话保留历史消息和引用记录。答疑页的课程引用原文通过 `/qa/active/content` 读取当前生效版本。若绑定版本已不再生效，发送下一条消息返回 `SESSION_RELEASE_CHANGED`，需要新建会话。标题只能由当前课程会话的重命名接口写入；删除只删除该会话文件，前端必须先获得二次确认。课程引用包含逻辑路径和行号；网络引用包含本会话`sourceId`、标题、URL和已读行号，不持久化完整网页正文。读取旧会话时，缺少`type`的历史引用按课程引用兼容处理。
 
 ## 知识版本规则
 
@@ -124,7 +110,7 @@ workspace/batch-grading/{batchId}/
 - 区间/连续得分的 `selectedLevelId` 由程序在校验草稿时按 `score` 自动推导并同步；按档定分项严格校验分值与冻结档位一致。
 - 减分制显式记录每条规则是否触发、实际扣分（及可选次数 `occurrences`）、证据和置信度。
 - 新批改草稿的默认证据是结构化评分分析论据，包括作业表现观察、冻结标准对应关系和具体分值理由；它是面向教师的简明可审计结论，不是模型隐藏思维链。原文行号、短引文和图片只作为可选佐证；历史结果继续兼容原有文本与图片证据。
-- 同一`overlapGroup`默认只触发一条规则，除非冻结Rubric明确允许累计。
+- 同一 `overlapGroup` 的互斥校验由共享规则引擎处理。
 - 总分、重复扣分、总分封顶和置信度聚合由程序计算。
 
 评分表精确Schema以`src/schemas/rubric.ts`（`2.0`）、`src/schemas/rubric-v1.ts`（`1.0` 只读兼容）与`src/schemas/rubric-engine.ts`（共享规则引擎）为事实来源；批改Schema以`src/schemas/grading.ts`为事实来源。本文件只维护不变量。
@@ -165,30 +151,20 @@ assignments/{assignmentId}/
 
 读取已确认结果时必须校验结构和 `resultHash`；损坏或改写的 JSON 不得被恢复流程、Markdown 重建或 CSV 导出当作正式成绩。CSV导出支持三种范围：学生范围使用同一课程与学号聚合其全部已确认作业（涉及多份评分标准时前端自动使用跨标准汇总预设，仅含评分标准、总分、满分与得分率并支持按需展开逐项明细）；评分标准范围使用精确的`assignmentId + rubricVersion`聚合全部已确认学生结果；批次范围按指定`batchId`聚合，默认仅读取校验通过的已确认结果JSON，仅当显式开启`includeUnconfirmed`处理汇总时才会补充读取待复核草稿。列选择可包含姓名、学号、作业名称、评分标准、逐项得分/扣分/加分（默认仅保留条目名，跨多标准重名时附加标准区分）、逐项置信度、总分、满分、得分率、总置信度和复核状态；预览汇总统计在行满分一致时展示原始分，否则展示平均/最高/最低得分率。CSV不是事实来源。
 
-## Job状态机
+## 批次 Job 状态机
 
 ```text
 pending → running
 running → waiting_for_teacher | completed | needs_review | failed | pending
-waiting_for_teacher → pending | cancelled
-failed → pending | cancelled
-needs_review → completed
-pending → cancelled
+waiting_for_teacher → pending
+needs_review → completed | pending
+failed → pending
 ```
 
-- `running → pending`只允许在租约过期且不存在有效正式结果时发生。
-- 暂停批次只停止领取新job，不强制中断运行中的请求。
-- 自动重试复用同一job ID和幂等键，默认最多3次。
-- 参数、权限和Schema错误不自动重试。
+- 已领取 job 的写入受租约拥有者和尝试号约束。过期或属于前一进程的运行租约可重新排队。已有有效快照或草稿时优先协调结果。
+- 暂停批次停止领取新 job，已领取任务继续执行。教师回答、待复核重试和失败重试允许 job 回到 `pending`，共用三次尝试上限。
+- `cancelled` 是存储状态之一。单份显式停止与批次暂停分别由对应服务处理。
 
-## 文件与SQLite协调
+## 文件与 SQLite 协调
 
-正式结果先在目标目录写临时文件并原子rename，再以SQLite事务提交终态和`resultHash`。启动时：
-
-1. 校验正式结果文件及哈希；
-2. 有有效结果而job未提交时补写终态；
-3. 无有效结果且租约过期时重新排队；
-4. 清理无引用临时文件；
-5. 根据job和结果重新计算批次计数；M4 会话更新草稿或确认结果时同步触发 `syncSessionResult`，列表读取亦结合会话终态协调未确认与已确认数量。
-
-数据库Schema发生变化时必须使用版本化迁移，并同时更新本文件、迁移测试和恢复测试。
+单份确认先原子发布正式 JSON，再补齐 Markdown、审计和 SQLite 状态。读到同版本有效 JSON 时可以协调后续步骤。批次恢复依据可验证的尝试快照、有效草稿和运行租约处理。批次计数与 CSV 由当前状态和结果重算，更新草稿或确认后调用 `syncSessionResult` 同步批次。数据库 Schema 变化须使用版本化迁移并覆盖恢复测试。

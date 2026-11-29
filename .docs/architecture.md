@@ -1,49 +1,23 @@
 # 系统架构
 
-## 当前状态
+## 当前系统
 
-项目目前处于核心脚手架阶段。已经实现：
+本地教师工作台由 Fastify 提供 API、React SPA 和流式交互，覆盖课程资料发布与回滚、课程答疑、评分表设计、单份和批量批改、教师复核与成绩导出。Windows 发布启动器负责教师应用和 Docling Serve。独立学生端有自己的 Fastify 入口、React SPA、账号权限和额度，复用课程知识读取与答疑能力。用户验收进度见[里程碑](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md)。
 
-- `Workspace`：拒绝绝对路径和普通`..`越界；
-- `MessageBus`：进程内异步消息发布与订阅；
-- `AgentRouter`：按管理页面选择四类Agent，默认进入课程答疑；
-- `AgentRuntime`：通过可注入的Pi兼容Agent执行Prompt；
-- `ToolRegistry`：注册并调用已知工具；
-- 基础类型、启动入口和核心单元测试。
-
-M1已实现资料导入与发布，M2已实现课程答疑，M3已实现评分表设计与冻结。M4现已实现单份作业转换、会话式批改、教师Review、JSON/Markdown导出，以及从已确认结果生成的CSV成绩表；批量自动批改任务与企业微信仍属于后续里程碑。开发时必须区分本节的当前状态与`plan.md`中的目标设计。
-
-## 目标分层
+## 组件与调用路径
 
 ```text
-Web / WeCom Channel
-        ↓
-Message Bus
-        ↓
-Agent Router
-        ↓
-Agent Runtime
-        ↓
-Agent-scoped Tool Registry
-        ↓
-Local Services
-        ↓
-Safe Filesystem / SQLite / External Providers
+教师浏览器 → 本地 Fastify → Service → Workspace / grading.sqlite
+学生浏览器 → 学生 Fastify → 账号、额度、课程与会话 Service → 学生端 Workspace
+需要模型的请求 → 受控 Agent → 工具适配层 → 领域 Service 和外部 Provider 接口
 ```
 
-### 层级职责
+- Fastify 路由解析输入并绑定课程、作业和会话上下文。创建、发布、确认等确定性操作直接调用 Service。各条 Web 路由根据业务注入 Agent 工厂。
+- Agent 执行模型循环，工具白名单限定可访问能力。Service 实现发布、检索、计分、状态转换、审计和恢复。
+- `src/core/` 提供 Message Bus、Agent Router、Agent Runtime、Tool Registry 和文件安全基础设施。现有 Web 请求由 Fastify 直接接入业务路由。
+- [领域与存储](domain-and-storage.md)记录文件与 SQLite 的分工。模型、网页搜索和 Docling 通过可注入接口访问。
 
-- **Channel**：验证输入身份、规范化消息、返回结果；不读取业务文件，不直接调用模型。
-- **Message Bus**：传递统一消息，不包含业务判断。
-- **Agent Router**：由程序按入口和上下文选择Agent，不让模型自由路由。
-- **Agent Runtime**：创建会话、运行模型循环、注入当前Agent可见工具。
-- **Tool Registry**：执行输入校验、Agent授权和可信上下文绑定。
-- **Service**：实现发布、检索、评分、状态转换和审计等确定性业务规则。
-- **Storage**：文件保存内容与不可变结果；SQLite保存可恢复控制状态。
-
-资料规划、课程答疑、评分表推荐/设计、作业命名与批改的 Pi 调用统一受 `AgentExecutionBudget` 控制：每次业务任务默认最多64个模型轮次、128次工具调用和10分钟总时长。评分表的续问与备用Agent共用该次任务预算，不能通过新Prompt重置；超限或超时中止模型并返回安全错误码，显式取消同样生效。预算只保存计数和截止时间，不记录Prompt或工具参数。
-
-预算取消或超时会中止模型；若 Pi 已开始工具调用，预算保持任务所有权直到该次 Agent 调用完成，避免调用方释放任务后出现迟到的工具写入。已经进入文件提交的操作不承诺回滚；无工具执行的模型请求仍可立即超时退出。
+资料规划、课程答疑、评分表推荐与设计、作业命名与批改的 Pi 调用受 `AgentExecutionBudget` 控制，每次业务任务默认最多 64 个模型轮次、128 次工具调用和 10 分钟。评分表的续问与备用 Agent 共用该任务预算。超限、超时或显式取消会中止模型。Pi 已开始工具调用时，预算保留任务所有权直至此次 Agent 调用完成，避免任务释放后发生迟到写入。已进入文件提交的操作可能完成。预算记录计数和截止时间。
 
 ## 四类Agent
 
@@ -62,7 +36,7 @@ Safe Filesystem / SQLite / External Providers
 4. 答疑只通过`active.json`解析当前不可变release，禁止扫描staging。
 5. 每个批改job只写自己的JSON和Markdown；批次CSV由单写者聚合。
 6. 外部Provider通过接口注入，核心领域逻辑不依赖具体模型或企业微信SDK。
-7. 所有现有Agent、作业命名和身份识别从统一`models.primary`构造OpenAI-compatible运行时。`qwen-openai`固定使用Chat Completions；`openai`在Base URL为API根地址时使用Responses，在Base URL显式以`/chat/completions`结尾时使用Chat Completions，设置验证与运行时共用同一判定。每次批改运行从主模型开始；只有`read_submission_image`成功返回图片内容后，程序才从下一轮起切换至可选`models.vision`并保持到该次运行结束。模型元数据、Provider地址、切换时机和凭据查找由程序控制，Agent不能选择Provider或读取密钥。
+7. 教师端 Agent、作业命名和身份识别使用 `models.primary`，学生端答疑读取独立的环境配置。`qwen-openai`固定使用Chat Completions；`openai`在Base URL为API根地址时使用Responses，在Base URL显式以`/chat/completions`结尾时使用Chat Completions，设置验证与运行时共用同一判定。每次教师端批改运行从主模型开始；只有`read_submission_image`成功返回图片内容后，程序才从下一轮起切换至可选`models.vision`并保持到该次运行结束。模型元数据、Provider地址、切换时机和凭据查找由程序控制，Agent不能选择Provider或读取密钥。
 8. 模型配置写入在跨进程锁内执行两阶段本地事务：`prepared`日志提供崩溃回滚，配置提交后写`committed`再清理。规范Workspace身份同时界定事务日志、Windows全局Mutex和Workspace隔离的DPAPI凭据命名空间；日志不保存明文密钥，并发进程或不同Workspace不能交错/混用Provider密钥和模型元数据。
 9. Windows发布入口由Node监督进程拥有应用与Docling Serve子进程。监督进程按规范Workspace身份获取全局Mutex、以实际环回bind保留端口、等待Docling `/ready`，再启动Web应用；退出只回收已记录的子进程树。模型设置以退出码42只重启应用，健康的Docling保持运行。
 
@@ -82,7 +56,7 @@ Safe Filesystem / SQLite / External Providers
 →校验链接、图片、manifest和路径
 →原子移动到releases/{releaseId}
 →原子替换active.json
-→答疑开始读取新版本
+→新答疑会话读取新版本
 ```
 
 失败时保持旧`active.json`不变。release发布后不可修改。
@@ -100,7 +74,7 @@ Web /qa
 → final SSE 与本地会话持久化
 ```
 
-流式事件只传递文本增量和安全的工具活动摘要；页面将`final`前的文本以“处理过程（非最终回答）”独立展示且不写入会话，正式回答只取`final.answer`。不得向浏览器传递思维链、Prompt、原文、完整工具参数、绝对路径或密钥。工具活动默认显示最近五项，可展开查看其余安全摘要。`final`事件发送前，程序验证课程引用属于当前 active release 且已被读取；网络引用必须来自本会话已搜索并已读取的受控网页结果。
+流式事件只传递文本增量和安全的工具活动摘要；页面将`final`前的文本以“处理过程（非最终回答）”独立展示且不写入会话，正式回答只取`final.answer`。流式事件排除思维链、Prompt、完整工具参数、绝对路径与密钥。教师通过受控引用接口核对来源原文。工具活动默认显示最近五项，可展开查看其余安全摘要。`final`事件发送前，程序验证课程引用属于当前 active release 且已被读取；网络引用必须来自本会话已搜索并已读取的受控网页结果。
 
 ### 评分表设计
 
@@ -145,7 +119,7 @@ Dashboard 返回课程元数据、active release 元数据、文档/答疑会话
 ## M4单份批改边界
 
 - `GradingSessionService`绑定唯一课程、冻结评分表版本、不可变原文件、转换后Markdown版本与程序生成的内部ID；会话显示名与学生报告的作业名称是两个独立字段。
-- `SubmissionConversionService`只依赖供应商无关的`DocumentConversionClient`，当前由仅允许环回地址的Docling Serve异步API转换DOCX、PDF、PPTX和图片；Markdown直接导入。基础设施故障在自动退避期间进入`waiting_for_converter`，工作器停止后进入`conversion_failed`并保留手动重试能力；明确解析失败和本地结果拒绝不允许直接重试。详细状态规则见[领域与存储](domain-and-storage.md)。重试始终复用不可变原件。
+- `SubmissionConversionService`只依赖供应商无关的`DocumentConversionClient`，当前由仅允许环回地址的 Docling Serve 异步 API 转换 DOCX、PDF、PPTX 和受支持的图片；Markdown 和 TXT 直接处理。基础设施故障在自动退避期间进入`waiting_for_converter`，工作器停止后进入`conversion_failed`并保留手动重试能力；明确解析失败和本地结果拒绝不允许直接重试。详细状态规则见[领域与存储](domain-and-storage.md)。重试始终复用不可变原件。
 - `PiAssignmentGrader`在正式批改轮次只获得固定13项批改工具。未手填作业名称时，程序在提交转换完成后强制启动专用命名轮次，该轮次只开放作业文件浏览、正文搜索、正文读取和`set_submission_title`；模型必须同时核对正文与原始文件名，冲突时以正文标题为准。冻结评分标准由服务端注入系统提示词；总分、证据、置信度和Review状态由程序在提交草稿时重算。
 - `GradingRunService`默认以并发1执行后台轮次，把安全处理摘要、模型回复、`model_switch`和脱敏工具活动写入可按序号回放的事件表；终态等待以100ms间隔查询SQLite，最后一次等待不超过剩余截止时间。视觉Provider失败不会回退主模型，页面断开不会取消运行。
 - `GradingResultService`负责乐观版本、教师审计、Review确认和不可变JSON/Markdown发布。Agent不能直接发布正式结果。单份和批次 Review 共用报告 Markdown 渲染，通过受控会话接口加载图片，批注使用原始附件路径匹配证据。
@@ -156,7 +130,9 @@ Dashboard 返回课程元数据、active release 元数据、文档/答疑会话
 允许：
 
 ```text
-channels/api → core/agents/tools → services → db/filesystem/provider interfaces
+api / student routes → services
+api / student routes → agents → tools → services
+services → storage / external provider interfaces
 ```
 
 禁止：
@@ -176,13 +152,13 @@ channels/api → core/agents/tools → services → db/filesystem/provider inter
 
 批量文件先进入 SQLite 驱动的上传草稿和受控 `batch-uploads/` staging。每项独立推进身份、转换、命名与就绪状态，进程重启后从持久状态恢复；只有全部保留项就绪时，正式批次、job 预留和草稿 `committed` 状态才在同一 immediate 事务中提交。Markdown 共享附件由程序按实际引用筛选后复制到各自会话，Agent 仍只看到当前会话的受控路径。
 
-`GradingBatchService` 负责 30–120 份成员校验、全局会话预留、1–8 并发调度、暂停/恢复、教师问题、有限重试和租约恢复。队列任务开始时才在 SQLite 事务中领取 job；暂停只阻止新领取，正在运行的 job 会自然结束并释放并发槽。教师回答通过程序控制的 `waiting_for_teacher → queued` 转换，以“继续完成评分”的 grade 轮次恢复，而不是普通咨询 chat。租约 owner 与尝试次数共同构成 fencing 条件，过期执行不能发布或终结后来领取的 job；每次尝试写入独立结果路径，旧执行也不能覆盖新尝试文件。`GradingSummaryService` 为每个成功 job 原子写入带尝试版本的 JSON 事实快照及 Markdown 预览，并以串行写者从当前尝试快照重建班级 CSV。API 和页面只发出确定性命令、读取状态，不自行计算分数。
+`GradingBatchService` 负责 1–120 份成员校验、全局会话预留、1–8 并发调度、暂停/恢复、教师问题、有限重试和租约恢复。队列任务开始时才在 SQLite 事务中领取 job；暂停只阻止新领取，正在运行的 job 会自然结束并释放并发槽。教师回答使批次 job 从 `waiting_for_teacher` 进入 `pending`，重新领取后以继续评分的 grade 轮次执行。租约 owner 与尝试次数共同构成 fencing 条件，过期执行不能发布或终结后来领取的 job；每次尝试写入独立结果路径，旧执行也不能覆盖新尝试文件。`GradingSummaryService` 为每个成功 job 原子写入带尝试版本的 JSON 事实快照及 Markdown 预览，并以串行写者从当前尝试快照重建班级 CSV。API 和页面只发出确定性命令、读取状态，不自行计算分数。
 
 启动恢复按“有效结果快照、已持久化草稿、前一进程租约”顺序协调状态；已有有效结果时禁止再次调用模型，缺失的 Markdown 会从有效 JSON 补建。教师在 M4 修改或确认后，启动恢复和 CSV 导出都会刷新对应快照、job 状态与汇总。批次完成表示本轮没有可自动继续的 job，不等同于教师确认正式成绩。
 
 ## 独立学生端服务
 
-学生端以独立进程 `src/student-main.ts` 与独立前端产物 `dist/web-student/` 运行，支持跨平台部署在 Linux 或 Windows 服务器上，与本地教师工作台彻底隔离（不挂载批改、评分表、资料导入、Docling 或本地模型设置写入接口）。
+学生端以独立进程 `src/student-main.ts` 与独立前端产物 `dist/web-student/` 运行，可在具备 Node.js 和原生 SQLite 依赖的独立环境运行。学生端只挂载自身的账号、课程、答疑和同步接口。
 
 - **功能范围**：学生端仅提供课程选择、课程资料阅读（含受控搜索与图片资源读取）与课程答疑，并按 `userId + courseId` 隔离保存学生个人的答疑会话历史。
 - **资料共用**：支持同机共享 `workspace/knowledge/`，或由本地教师工作台在资料库页面将已验证的不可变 `active release` 打包并通过 `POST /api/sync/courses/:courseId/releases`（Bearer Sync Token + 整包及逐文件 SHA-256 校验）一键同步至学生端服务器。

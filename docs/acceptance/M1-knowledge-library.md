@@ -2,22 +2,12 @@
 
 ## 启动
 
-```powershell
-@'
-{
-  "deepseekApiKey": "<your-key>"
-}
-'@ | Set-Content -LiteralPath workspace/config/app.json -Encoding utf8
-npm run build
-npm run start
-```
-
-打开 <http://127.0.0.1:3000>。
+按[本地开发](../../.docs/development.md#启动教师工作台)或[发布包指引](../../.docs/operations-and-security.md#验证-windows-发布包)启动，在网页设置中配置模型后打开「课程资料库」。复测可使用 [2026-11-28 合成讲义](2026-11-28-teacher-workbench/inputs/materials/)。
 
 ## 验收步骤
 
 1. 创建一门测试课程。
-2. 选择`知识库原始markdown数据`目录，确认系统识别当前的 5 个 Markdown 文件（3 份 PPT、课程大纲和图片文字处理报告）。
+2. 导入合成讲义文件，确认出现相应的文件与章节。
 3. 等待草稿生成，确认页面自动进入“修订草稿”，左侧可搜索目录，右侧同时显示Markdown源文和实时渲染预览。
 4. 修改一篇Markdown正文并保存，再重命名该文件，确认修改后的正文仍然保留；刷新页面，确认草稿可以恢复。
 5. 点击“发布并启用”，确认页面自动回到“当前版本”，显示可读版本号、当前使用标记和只读资料预览。

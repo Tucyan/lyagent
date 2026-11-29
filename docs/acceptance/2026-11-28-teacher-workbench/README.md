@@ -1,8 +1,8 @@
 # 校园食堂减废实训｜教师工作台验收记录
 
-**执行日期** 2026-11-28（UTC+8）  
-**工作台** 0.1.0，当前源码提交 `dd0d6f2`  
-**服务入口** [教师工作台](http://127.0.0.1:38129/) · [当前课程资料库](http://127.0.0.1:38129/knowledge?course=6bb118f7-6bce-42e2-b8e3-4e15e5ba20b8)
+- **执行日期** 2026-11-28（UTC+8）
+- **工作台** 0.1.0，主要实测构建提交 `dd0d6f2`
+- **当次本地服务入口** [教师工作台](http://127.0.0.1:38129/) · [当前课程资料库](http://127.0.0.1:38129/knowledge?course=6bb118f7-6bce-42e2-b8e3-4e15e5ba20b8)
 
 ## 场景与结论
 
@@ -20,7 +20,7 @@
 ## 1. 启动 Docling 和工作台
 
 1. 先用本机已解压运行时启动 Docling Serve 1.28.0，使用 CPU 和本地模型资源，绑定 `127.0.0.1:5001`。浏览器访问 `/health` 返回 `{"status":"ok"}`。工作台运行时接口也返回 Docling `ready`。 [Docling 健康响应](screenshots/00-docling-health.png) · [工作台运行时状态](screenshots/00b-runtime-health.png)
-2. 初次启动报 `ERR_DLOPEN_FAILED`。本机依赖 `better-sqlite3` 使用 ABI 141，默认 PATH 中的 Node.js 24.11.1 使用 ABI 137。切换到已安装的 Node.js 25.5.0（ABI 141），用内存数据库成功执行 `SELECT 1` 后启动工作台。该记录已写入 [AGENTS.md](../../../AGENTS.md)。
+2. 初次启动报 `ERR_DLOPEN_FAILED`。本机依赖 `better-sqlite3` 使用 ABI 141，默认 PATH 中的 Node.js 24.11.1 使用 ABI 137。切换到已安装的 Node.js 25.5.0（ABI 141），用内存数据库成功执行 `SELECT 1` 后启动工作台。排查方法见[本地开发](../../../.docs/development.md#环境)，本次证据见[历史启动记录](../../archive/2026-10-trial/windows-release-verification-history.md#2026-11-28-本地启动)。
 3. 课程创建、导入操作与首轮联合国检索开始时使用 `27f4fe2` 构建。期间仓库更新至 `dd0d6f2`，该提交更改教师侧栏状态保持。在端口 38129 启动该提交的前端和当前服务端，沿用同一工作区，重新确认两篇讲义仍生效，并在该实例完成其余答疑、评分标准与全部批改。AI 助教使用本机已配置的 `openai` 兼容 Provider 和 `deepseek-flash` 模型。
 
 ## 2. 建课、导入和发布
@@ -131,4 +131,3 @@
 ## 用户结论
 
 - 状态为 pending，等待用户验收。
-

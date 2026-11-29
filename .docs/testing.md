@@ -1,18 +1,8 @@
 # 测试与验收
 
-## 当前基线
+## 当前覆盖
 
-当前`tests/core.test.ts`覆盖：
-
-- 普通Workspace路径越界；
-- Message Bus发布与取消订阅；
-- Tool Registry已注册工具调用；
-- 管理页面路由及默认答疑路由；
-- 可注入的Pi兼容Agent Runtime。
-
-这些测试只证明脚手架行为，不代表目标系统的安全边界已经完成。
-
-M1新增路径安全、知识发布、Pi资料规划器和资料导入API测试。M2新增 active release 检索、Pi 课程答疑工具/引用契约、会话/SSE API、前端 SSE 分帧，以及 DDGS 结果归一化、进程协议、网页证据和受控网页读取测试。M3新增三种评分制度Schema、草稿并发与冻结恢复、受控Agent工具、SSE与会话恢复、教师可读预览和页面状态测试；普通测试使用Pi faux provider，不调用DeepSeek或公网。
+Vitest 覆盖教师端与学生端。教师端重点是 Workspace 路径安全、知识发布和答疑引用、评分标准、单份与批次任务的状态和恢复、复核、导出及前端状态同步。学生端覆盖账户与课程访问隔离、课程知识同步、配额并发预占与退款、会话权限和答疑。运行方式见[本地验证](#本地验证)。
 
 ## 测试分层
 
@@ -99,9 +89,9 @@ Dashboard 测试不得依赖真实模型、网络搜索或本机已有课程资�
 
 ## 本地验证
 
-`npm run typecheck` 还会通过独立的 `tsconfig.tests.json` 检查 `tests/rubric-preview.test.tsx`；该配置不生成文件，生产构建仍只使用根 `tsconfig.json`。
+`npm run typecheck` 检查服务端、教师端、学生端及测试配置。`npm run build` 独立生成服务端和两套 SPA。
 
-M5 批量批改的定向回归覆盖状态机、会话预留与租约 fencing、并发暂停、教师回答、崩溃窗口、Review 刷新、汇总文件、异步转换等待、API、页面模型和 120 份验收：
+自动确认回归见 [grading-auto-confirm.test.ts](../tests/grading-auto-confirm.test.ts)。覆盖设置关闭、满足和不满足确认门槛、等待教师、批次设置优先、正式 JSON 落盘前后故障及人工确认回退。
 
 Windows Release 回归还覆盖持久化上传草稿、逐项失败隔离、刷新/重启恢复、身份补填、替换/移除、共享 `assets/` 引用筛选、事务性幂等提交，以及没有 active knowledge release 时提交完整批改草稿。ready项替换必须覆盖附件缺失时原会话和原文件保持不变，以及有效替换创建新会话并只携带被引用附件；受控并发测试确保处理中的旧会话结束前不会安装替换文件。确定性并发测试分别暂停 `createBatch` 和替换 staging 写入，覆盖提交/替换两种先后顺序，并断言创建批次的 session 集合与最终 committed item 相同；不同 item 的转换/命名仍可并行。替换故障注入还覆盖旧会话已 tombstone/部分删除后抛错：item 不得继续 ready 指向旧 session，清理记录在重启后可重试并继续处理新项；备份目录删除失败不得留下无记录目录；恶意 journal UUID/路径不得删除 Workspace 外哨兵；版本化迁移需能从旧上传库恢复。运行错误断言稳定安全码，并确认事件中不包含原始供应商错误。
 页面状态测试还验证恢复请求期间 rubric、列表和详情状态变更不会丢弃有效响应；若恢复到的草稿已提交，则清理草稿状态并选中对应正式批次。旧恢复请求失败时，仅当存储指针和当前请求归属仍是旧 ID 才清理；延迟错误不得删除新建草稿的恢复指针。
@@ -136,20 +126,16 @@ Windows 下 Vitest 固定最多使用 2 个 worker。集成测试会并行创建
 显式真实评分表Agent验收：
 
 ```powershell
-$env:RUN_REAL_AI='1'; npm test -- --run tests/rubric-real-provider.test.ts
+$env:RUN_REAL_AI = '1'
+try {
+    npm test -- --run tests/rubric-real-provider.test.ts
+} finally {
+    Remove-Item Env:RUN_REAL_AI
+}
 ```
 
 文档变更额外检查Markdown链接、JSON/SQL示例和代码围栏。原生依赖ABI错误属于环境失败，先修复环境再判断测试结果。
 
-## MVP验收摘要
+## 用户验收
 
-完整指标以`plan.md`第19.7节为事实来源，测试报告至少记录：
-
-- 固定问答集的引用路径及行号正确率；
-- 双教师共识样本的总分误差和逐项一致率；
-- 120份批处理的数量、一致性、耗时和模型调用量；
-- 崩溃注入后的重复结果和额外模型调用数；
-- 路径越权、跨任务访问和敏感信息泄漏次数；
-- 企业微信重复投递、无效签名、限流和长消息结果。
-
-未达到阻断级指标时不能只记录为“已知问题”后宣称里程碑完成。
+[验收入口](../docs/acceptance/README.md)指向 M4/M5 当前用例、Windows 发布包实机检查和阶段证据。[产品计划](../plan.md#统一可量化验收门槛)维护跨里程碑的量化验收门槛。[里程碑](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md)记录用户确认后的状态。
