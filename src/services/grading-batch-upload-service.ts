@@ -236,7 +236,10 @@ export class GradingBatchUploadService {
     for (const assignmentId of assignmentIds) {
       if (!isUuid(assignmentId)) continue;
       const recorded = relatedCourses.all(assignmentId, assignmentId) as string[];
-      const courseId = await resolveAssignmentCourse(assignmentId) ?? (recorded.length === 1 ? recorded[0] : undefined);
+      const assignmentCourse = await resolveAssignmentCourse(assignmentId);
+      const courseId = assignmentCourse && isUuid(assignmentCourse)
+        ? assignmentCourse
+        : recorded.length === 1 ? recorded[0] : undefined;
       if (courseId && isUuid(courseId)) bind.run(courseId, assignmentId);
     }
   }

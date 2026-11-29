@@ -185,6 +185,18 @@ export class RubricService {
     }
   }
 
+  // Recovery can fall back to grading records when legacy rubric metadata is unreadable.
+  async findCourseForLegacyUpload(assignmentId: string): Promise<string | undefined> {
+    try {
+      const assignment = await this.readJson<Partial<RubricAssignment> | null>(this.assignmentFile(assignmentId));
+      if (assignment?.id === assignmentId && typeof assignment.courseId === "string") return assignment.courseId;
+      return undefined;
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
   async renameAssignment(assignmentId: string, title: string): Promise<RubricAssignment> {
     return this.mutateAssignment(assignmentId, async () => {
       const assignment = await this.getAssignment(assignmentId);

@@ -101,6 +101,40 @@ describe("course lifecycle API", () => {
     }
   });
 
+  it("opens a workspace with legacy uploads that reference malformed rubric metadata", async () => {
+    const fixture = await setup();
+    const { root } = fixture;
+    const id = await createCourse(fixture.app, "正常课程");
+    await createCourse(fixture.app, "另一门课程");
+    await fixture.app.close();
+    const database = new Database(path.join(root, "grading.sqlite"));
+    const draftIds: string[] = [];
+    try {
+      const insertUpload = database.prepare(
+        `INSERT INTO grading_batch_uploads (id, title, assignment_id, rubric_version, concurrency, status, created_at, updated_at)
+         VALUES (?, '旧上传草稿', ?, 1, 1, 'draft', datetime('now'), datetime('now'))`,
+      );
+      for (const rawMetadata of ["{malformed JSON", "null"]) {
+        const assignmentId = randomUUID();
+        const uploadId = randomUUID();
+        const directory = path.join(root, "assignments", assignmentId);
+        await mkdir(directory, { recursive: true });
+        await writeFile(path.join(directory, "assignment.json"), rawMetadata);
+        insertUpload.run(uploadId, assignmentId);
+        draftIds.push(uploadId);
+      }
+
+      fixture.app = await createServer({ workspaceRoot: root });
+      expect((await fixture.app.inject("/api/courses")).json()).toContainEqual(expect.objectContaining({ id }));
+      for (const uploadId of draftIds) {
+        const ownership = database.prepare("SELECT course_id FROM grading_batch_uploads WHERE id = ?").get(uploadId);
+        expect(ownership).toEqual({ course_id: null });
+      }
+    } finally {
+      database.close();
+    }
+  });
+
   it("renames, archives idempotently, includes archives on demand, and restores data", async () => {
     const { app } = await setup();
     const id = await createCourse(app, "原课程");
