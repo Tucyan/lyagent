@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -68,12 +69,20 @@ describe("course lifecycle API", () => {
     };
     const toRemove = await createUpload(courseId);
     const toKeep = await createUpload(otherCourseId);
+    const unresolvedDrafts = [randomUUID(), randomUUID()];
     if (legacy) {
       await app.close();
       const database = new Database(path.join(root, "grading.sqlite"));
       try {
         const columns = database.prepare("PRAGMA table_info(grading_batch_uploads)").pluck().all();
         if (columns.includes("course_id")) database.exec("ALTER TABLE grading_batch_uploads DROP COLUMN course_id");
+        database.exec("DELETE FROM grading_batch_upload_schema_migrations WHERE version = 3");
+        const insertUnresolved = database.prepare(
+          `INSERT INTO grading_batch_uploads (id, title, assignment_id, rubric_version, concurrency, status, created_at, updated_at)
+           SELECT ?, title, ?, rubric_version, concurrency, status, created_at, updated_at FROM grading_batch_uploads WHERE id = ?`,
+        );
+        insertUnresolved.run(unresolvedDrafts[0], randomUUID(), toRemove.id);
+        insertUnresolved.run(unresolvedDrafts[1], "../unreadable-rubric", toRemove.id);
       } finally { database.close(); }
       app = await createServer({ workspaceRoot: root });
       fixture.app = app;
@@ -85,6 +94,11 @@ describe("course lifecycle API", () => {
     await expect(stat(toRemove.directory)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await app.inject(`/api/grading/batch-uploads/${toKeep.id}`)).statusCode).toBe(200);
     await expect(stat(toKeep.directory)).resolves.toBeDefined();
+    if (legacy) {
+      for (const id of unresolvedDrafts) {
+        expect((await app.inject(`/api/grading/batch-uploads/${id}`)).statusCode).toBe(200);
+      }
+    }
   });
 
   it("renames, archives idempotently, includes archives on demand, and restores data", async () => {

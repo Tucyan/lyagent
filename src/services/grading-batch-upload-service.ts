@@ -227,16 +227,17 @@ export class GradingBatchUploadService {
       "SELECT DISTINCT assignment_id FROM grading_batch_uploads WHERE course_id IS NULL",
     ).pluck().all() as string[];
     const relatedCourses = this.database.prepare(
-      `SELECT course_id FROM grading_sessions WHERE assignment_id = ?
+      `SELECT course_id FROM grading_sessions WHERE assignment_id = ? AND course_id IS NOT NULL
        UNION SELECT course_id FROM grading_batches WHERE assignment_id = ? AND course_id IS NOT NULL`,
     ).pluck();
     const bind = this.database.prepare(
       "UPDATE grading_batch_uploads SET course_id = ? WHERE assignment_id = ? AND course_id IS NULL",
     );
     for (const assignmentId of assignmentIds) {
+      if (!isUuid(assignmentId)) continue;
       const recorded = relatedCourses.all(assignmentId, assignmentId) as string[];
       const courseId = await resolveAssignmentCourse(assignmentId) ?? (recorded.length === 1 ? recorded[0] : undefined);
-      if (courseId) bind.run(courseId, assignmentId);
+      if (courseId && isUuid(courseId)) bind.run(courseId, assignmentId);
     }
   }
 
@@ -774,9 +775,13 @@ export class GradingBatchUploadService {
       ).run(this.now());
     }).immediate();
     this.database.transaction(() => {
+      if (this.database.prepare("SELECT 1 FROM grading_batch_upload_schema_migrations WHERE version = 3").get()) return;
       const columns = this.database.prepare("PRAGMA table_info(grading_batch_uploads)").all() as Array<{ name: string }>;
       if (!columns.some(({ name }) => name === "course_id"))
         this.database.exec("ALTER TABLE grading_batch_uploads ADD COLUMN course_id TEXT");
+      this.database.prepare(
+        "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (3, ?)",
+      ).run(this.now());
     }).immediate();
   }
 }
