@@ -213,6 +213,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     workspaceRoot: options.workspaceRoot,
     rubrics,
     listActiveCourseIds: async () => new Set((await materials.listCourses()).map(({ id }) => id)),
+    withBackgroundCourseWrite: (courseId, action) => courseWrites.writeBackground(courseId, action),
     withAssignmentWrite: (assignmentId, action) => courseWrites.write(async () => {
       const courseId = await assignmentCourseId(assignmentId);
       return courseId ? [courseId] : [];

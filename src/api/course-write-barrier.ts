@@ -8,7 +8,7 @@ export class CourseDeleteBlockedError extends Error {
 /** Keeps deletion exclusive against request handlers that may still create course data. */
 export class CourseWriteBarrier {
   private readonly writes = new Map<symbol, readonly string[] | undefined>();
-  private readonly deletions = new Set<string>();
+  private readonly deletions = new Map<string, Promise<void>>();
 
   constructor(private readonly deletionPending: (courseId: string) => Promise<boolean>) {}
 
@@ -28,12 +28,23 @@ export class CourseWriteBarrier {
     }
   }
 
+  async writeBackground<T>(courseId: string, action: () => Promise<T> | T): Promise<T> {
+    const key = courseId.toLowerCase();
+    let deletion: Promise<void> | undefined;
+    while ((deletion = this.deletions.get(key))) await deletion;
+    return this.write(async () => [key], action);
+  }
+
   async remove<T>(courseId: string, action: () => Promise<T>): Promise<T> {
     const key = courseId.toLowerCase();
     if (this.deletions.has(key) || Array.from(this.writes.values()).some((courses) => !courses || courses.includes(key)))
       throw new CourseDeleteBlockedError();
-    this.deletions.add(key);
+    let release!: () => void;
+    this.deletions.set(key, new Promise<void>((resolve) => { release = resolve; }));
     try { return await action(); }
-    finally { this.deletions.delete(key); }
+    finally {
+      this.deletions.delete(key);
+      release();
+    }
   }
 }

@@ -146,6 +146,7 @@ export interface GradingApiOptions {
   rubrics: RubricService;
   listActiveCourseIds?(): Promise<Set<string>>;
   withAssignmentWrite?<T>(assignmentId: string, action: () => Promise<T>): Promise<T>;
+  withBackgroundCourseWrite?<T>(courseId: string, action: () => Promise<T>): Promise<T>;
   identityClient?: StudentIdentityClient;
   conversionClient?: DocumentConversionClient;
   conversionOptions?: SubmissionConversionOptions;
@@ -634,7 +635,7 @@ export function registerGradingApi(
           });
           if (session.conversionStatus !== "ready") {
             void conversions?.process(session.id)
-              .then(() => finishReadySession(session.id))
+              .then(() => finishReadySessionInBackground(session.id))
               .catch(() => undefined);
           } else await finishReadySession(session.id);
           return reply.code(201).send(await sessions.getSession(session.id));
@@ -822,7 +823,7 @@ export function registerGradingApi(
         await sessions.retryConversion(id);
         void conversions
           .process(id)
-          .then(() => finishReadySession(id))
+          .then(() => finishReadySessionInBackground(id))
           .catch(() => undefined);
         return reply.code(202).send(await sessions.getSession(id));
       },
@@ -1029,9 +1030,15 @@ export function registerGradingApi(
       await startGrade(session.id);
   }
 
+  async function finishReadySessionInBackground(sessionId: string): Promise<void> {
+    if (!options.withBackgroundCourseWrite) return finishReadySession(sessionId);
+    const { courseId } = await sessions.getSession(sessionId);
+    return options.withBackgroundCourseWrite(courseId, () => finishReadySession(sessionId));
+  }
+
   // Wait only for recovery to admit background work, not for the work itself.
   const recoveringConversions = conversions ? sessions.listPendingConversions().then((pending) => {
-    for (const session of pending) void conversions.process(session.id).then(() => finishReadySession(session.id)).catch(() => undefined);
+    for (const session of pending) void conversions.process(session.id).then(() => finishReadySessionInBackground(session.id)).catch(() => undefined);
   }).catch(() => undefined) : undefined;
   if (titles) {
     void (async () => {
@@ -1041,7 +1048,7 @@ export function registerGradingApi(
           session.conversionStatus === "ready" &&
           session.submissionTitleStatus === "pending",
       );
-      for (const session of pending) await finishReadySession(session.id);
+      for (const session of pending) await finishReadySessionInBackground(session.id).catch(() => undefined);
     })().catch(() => undefined);
   }
   const recovery = Promise.all([
