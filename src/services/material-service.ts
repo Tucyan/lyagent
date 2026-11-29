@@ -100,7 +100,7 @@ interface StoredDraft extends DraftSummary {
 type DraftErrorCode = "DRAFT_EMPTY" | "DRAFT_PATH_INVALID" | "DRAFT_PATH_DUPLICATE" | "DRAFT_DOCUMENT_TOO_LARGE"
   | "DRAFT_DOCUMENT_NOT_FOUND" | "DRAFT_ALREADY_PUBLISHED";
 
-const draftLocks = new Map<string, Promise<unknown>>();
+const materialLocks = new Map<string, Promise<unknown>>();
 
 export class KnowledgeReleaseError extends Error {
   constructor(message: string, public readonly code?: DraftErrorCode) {
@@ -419,17 +419,40 @@ export class MaterialService {
         treeHash,
         createdAt: new Date().toISOString(),
       };
-      const releaseDirectory = this.releaseRelativeDirectory(courseId, release.id);
-      await this.filesystem.moveDirectory(staging, releaseDirectory);
-      await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/release.json"), this.stringify(release));
-      await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/manifest.json"), this.stringify({
-        manifestHash: release.manifestHash,
-        ...manifestIndex,
-        manifestIndexHash,
-      }));
-      await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId: release.id, manifestHash: release.manifestHash }));
-      await this.writeImport({ ...imported, status: "published", updatedAt: new Date().toISOString() });
-      return release;
+      return this.withMaterialLock(`releases:${courseId}`, async () => {
+        const releaseDirectory = this.releaseRelativeDirectory(courseId, release.id);
+        const releaseMetadataPath = `${staging}/index/release.json`;
+        const manifestPath = `${staging}/index/manifest.json`;
+        let writtenReleaseMetadata = false;
+        let writtenReleaseManifest = false;
+        let movedToRelease = false;
+        let markedImportPublished = false;
+        try {
+          await this.filesystem.writeText(releaseMetadataPath, this.stringify(release));
+          writtenReleaseMetadata = true;
+          await this.filesystem.writeText(manifestPath, this.stringify({
+            manifestHash: release.manifestHash,
+            ...manifestIndex,
+            manifestIndexHash,
+          }));
+          writtenReleaseManifest = true;
+          await this.filesystem.moveDirectory(staging, releaseDirectory);
+          movedToRelease = true;
+          await this.writeImport({ ...imported, status: "published", updatedAt: new Date().toISOString() });
+          markedImportPublished = true;
+          // The active pointer is the final commit. Until then the previous release remains active.
+          await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId: release.id, manifestHash: release.manifestHash }));
+          return release;
+        } catch (error) {
+          if (movedToRelease) await this.filesystem.moveDirectory(releaseDirectory, staging);
+          if (markedImportPublished) await this.writeImport(imported);
+          if (writtenReleaseManifest) {
+            await this.filesystem.writeText(manifestPath, this.stringify({ manifestHash: draft.manifestHash, files, entries: contentEntries }));
+          }
+          if (writtenReleaseMetadata) await this.filesystem.removeFile(releaseMetadataPath);
+          throw error;
+        }
+      });
     });
   }
 
@@ -453,14 +476,16 @@ export class MaterialService {
   }
 
   async listReleases(courseId: string): Promise<KnowledgeRelease[]> {
-    try {
-      const entries = await this.filesystem.listDirectories(`knowledge/${courseId}/releases`);
-      const releases = await Promise.all(entries.map((releaseId) => this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"))));
-      return releases.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
+    return this.withMaterialLock(`releases:${courseId}`, async () => {
+      try {
+        const entries = await this.filesystem.listDirectories(`knowledge/${courseId}/releases`);
+        const releases = await Promise.all(entries.map((releaseId) => this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"))));
+        return releases.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+    });
   }
 
   async getReleaseTree(courseId: string, releaseId: string): Promise<KnowledgeTreeEntry[]> {
@@ -489,11 +514,13 @@ export class MaterialService {
   }
 
   async activateRelease(courseId: string, releaseId: string): Promise<KnowledgeRelease> {
-    const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
-    if (release.courseId !== courseId) throw new KnowledgeReleaseError("Release belongs to another course");
-    await this.verifyReleaseIntegrity(courseId, release);
-    await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId, manifestHash: release.manifestHash }));
-    return release;
+    return this.withMaterialLock(`releases:${courseId}`, async () => {
+      const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
+      if (release.courseId !== courseId) throw new KnowledgeReleaseError("Release belongs to another course");
+      await this.verifyReleaseIntegrity(courseId, release);
+      await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId, manifestHash: release.manifestHash }));
+      return release;
+    });
   }
 
   async readReleaseContent(courseId: string, releaseId: string, relativePath: string): Promise<string> {
@@ -611,15 +638,19 @@ export class MaterialService {
     await this.filesystem.moveDirectory(backup, staging);
   }
 
-  private async withDraftLock<T>(importId: string, action: () => Promise<T>): Promise<T> {
-    const key = `${process.platform === "win32" ? this.root.toLowerCase() : this.root}:${importId.toLowerCase()}`;
-    const pending = (draftLocks.get(key) ?? Promise.resolve()).then(action);
+  private withDraftLock<T>(importId: string, action: () => Promise<T>): Promise<T> {
+    return this.withMaterialLock(`draft:${importId}`, action);
+  }
+
+  private async withMaterialLock<T>(scope: string, action: () => Promise<T>): Promise<T> {
+    const key = `${process.platform === "win32" ? this.root.toLowerCase() : this.root}:${scope.toLowerCase()}`;
+    const pending = (materialLocks.get(key) ?? Promise.resolve()).then(action);
     const tail = pending.catch(() => undefined);
-    draftLocks.set(key, tail);
+    materialLocks.set(key, tail);
     try {
       return await pending;
     } finally {
-      if (draftLocks.get(key) === tail) draftLocks.delete(key);
+      if (materialLocks.get(key) === tail) materialLocks.delete(key);
     }
   }
 

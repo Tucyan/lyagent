@@ -443,6 +443,39 @@ describe("knowledge release", () => {
     expect(await new MaterialService(service.root).getDraft(course.id, imported.id)).toEqual(draft);
   });
 
+  it.each(["release.json", "import.json", "active.json"])("preserves the active release and retryable draft after failing to publish %s", async (failedFile) => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("发布失败后重试");
+    const initial = await service.createManualDraft(course.id, { relativePath: "first.md", content: "# First" });
+    const initialRelease = await service.publish(course.id, initial.id, initial.draftVersion, initial.manifestHash!);
+    const pending = await service.createManualDraft(course.id, { relativePath: "second.md", content: "# Second" });
+    const originalWrite = SafeFilesystem.prototype.writeText;
+    let failOnce = true;
+    const write = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(function (this: SafeFilesystem, target, content) {
+      if (failOnce && target.endsWith(`/${failedFile}`)) {
+        failOnce = false;
+        return Promise.reject(new Error("transient publication error"));
+      }
+      return originalWrite.call(this, target, content);
+    });
+    try {
+      await expect(service.publish(course.id, pending.id, pending.draftVersion, pending.manifestHash!))
+        .rejects.toThrow("transient publication error");
+    } finally { write.mockRestore(); }
+
+    expect(await service.getActiveRelease(course.id)).toEqual(initialRelease);
+    expect(await service.listReleases(course.id)).toEqual([initialRelease]);
+    expect(await service.getImport(course.id, pending.id)).toMatchObject({ status: "ready" });
+    expect(await service.getDraft(course.id, pending.id)).toMatchObject({ version: pending.draftVersion, manifestHash: pending.manifestHash });
+    expect(await service.readDraftContent(course.id, pending.id, "second.md")).toBe("# Second");
+
+    const retried = await service.publish(course.id, pending.id, pending.draftVersion, pending.manifestHash!);
+    expect(await service.getActiveRelease(course.id)).toEqual(retried);
+    expect(await service.listReleases(course.id)).toHaveLength(2);
+    await expect(service.publish(course.id, pending.id, pending.draftVersion, pending.manifestHash!)).rejects.toThrow("Only ready imports can be published");
+    expect(await service.listReleases(course.id)).toHaveLength(2);
+  });
+
   it("removes an unpublished draft and its source without affecting other courses", async () => {
     const service = await serviceForTest();
     const course = await service.createCourse("删除草稿");
