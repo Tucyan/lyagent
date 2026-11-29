@@ -72,7 +72,7 @@ SQLite 表 `grading_batches` 保存批次绑定的唯一 Assignment、冻结 Rub
 
 `grading_batch_uploads` 与 `grading_batch_upload_items` 保存正式批次创建前的可恢复上传状态（包括 `auto_confirm_high_confidence` 开关，并在处理单项报告和提交批次时透传到成员会话与正式批次）。草稿项允许 `pending`、`identity_required`、`converting`、`naming`、`ready`、`failed`、`committed`；报告与筛选后的附件位于受控 staging。同一 item 的文件替换、处理、身份修改、重试和移除使用项级串行锁，避免旧转换/命名轮次把新文件状态写成 `ready`；不同 item 仍可并行处理。正式提交和取消会按 item ID 稳定顺序取得该上传草稿全部现有 item 锁，并在锁内重新读取草稿与 item 状态；因此提交等待正在进行的替换/处理，替换也不能在批次创建 await 窗口改写已提交 session 快照。批次仅从锁内复读的全部 `ready` 项创建；创建失败保持草稿可重试，成功后 item 状态与批次 session 集合一致。替换先验证报告、附件引用并将完整新文件集写入临时目录；`grading_batch_upload_replacements` 以版本迁移记录 prepare/cleanup 意图，文件切换与 item 变为 `pending`、清空旧 `session_id` 同事务提交，之后才删除旧会话。清理 journal 的 ID 必须是 UUID、路径必须落在受控 Workspace 并通过 `SafeFilesystem`；旧会话删除或备份目录清理失败时保留清理记录供启动恢复重试，不回滚到可能已 tombstone 或部分删除的旧会话；准备阶段中断则恢复原文件。无效替换不会覆盖原 `ready` 项。移除或取消草稿默认保留已创建会话；正式提交在创建 `grading_batches/grading_batch_jobs` 的同一事务内写入 `committed_batch_id`，因此重复请求只能得到同一正式批次。
 
-上传草稿中的 `ready` 项可更正姓名、学号和作业名称，身份变更同步到尚未开始批改且未被正式批次预留的关联会话，不重新执行转换或命名。
+上传草稿中的 `ready` 项可更正姓名、学号和作业名称，身份变更同步到尚未开始批改且未被正式批次预留的关联会话，无需重新转换或命名。SQLite v8 记录待补写的身份元数据。元数据补写完成后才允许提交批次或开始批改。
 
 批量结果的受控目录为：
 
