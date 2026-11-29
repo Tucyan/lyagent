@@ -693,10 +693,19 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     await sessions.delete(courseId, sessionId);
     return reply.code(204).send();
   });
-  app.get("/api/courses/:courseId/qa/active/content", async (request) => {
+  app.get("/api/courses/:courseId/qa/active/content", async (request, reply) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
-    const payload = z.object({ path: z.string().min(1).max(240), startLine: z.coerce.number().int().min(1), endLine: z.coerce.number().int().min(1) }).parse(request.query);
-    return (await knowledge.forCourse(courseId)).readLines(payload.path, payload.startLine, payload.endLine);
+    const payload = z.object({
+      path: z.string().min(1).max(240),
+      startLine: z.coerce.number().int().min(1),
+      endLine: z.coerce.number().int().min(1),
+      expectedReleaseId: z.string().uuid().optional(),
+    }).parse(request.query);
+    reply.header("cache-control", "no-store");
+    const active = await knowledge.forCourse(courseId);
+    if (payload.expectedReleaseId && active.release.id !== payload.expectedReleaseId)
+      return reply.code(409).send({ code: "QA_CITATION_RELEASE_CHANGED", message: "The citation belongs to a different knowledge release" });
+    return active.readLines(payload.path, payload.startLine, payload.endLine);
   });
   app.post("/api/courses/:courseId/qa/sessions/:sessionId/messages/stream", async (request, reply) => {
     const { courseId, sessionId } = z.object({ courseId: z.string().uuid(), sessionId: z.string().uuid() }).parse(request.params);

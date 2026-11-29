@@ -6,6 +6,7 @@ const errors: Record<string, string> = {
   GRADING_MODEL_NOT_CONFIGURED: "请打开“模型设置”，配置主模型后再开始批改。",
   SUBMISSION_TITLE_MODEL_NOT_CONFIGURED: "无法自动识别作业名称。请手动填写作业名称，或配置主模型后重试识别。",
   ACTIVE_RELEASE_NOT_FOUND: "当前课程没有可用的已发布资料。请到“课程资料库”导入资料并点击“发布并启用”，再新建答疑会话。",
+  QA_CITATION_RELEASE_CHANGED: "这条引用来自旧版课程资料，当前版本的内容无法用于核对这条引用。",
   SESSION_RELEASE_CHANGED: "课程资料已更新。请点击“新建会话”使用当前资料；原会话记录仍然保留。",
   KNOWLEDGE_ERROR: "课程资料未通过校验。请到“课程资料库”选择可用的历史版本，或重新导入并发布资料。",
   COURSE_DELETE_BLOCKED: "课程有任务正在进行或正在清理。请等待任务结束，或在课程总览重试永久删除。",

@@ -15,11 +15,12 @@ import { normalizeCjkMarkdownEmphasis } from "../lib/markdown-cjk-fix";
 import { appendProcessText, shouldOpenProcess } from "../lib/qa-presentation";
 import { courseQaComposerState, type KnowledgeStatus } from "./course-qa-page-model";
 
-type Citation = { type: "knowledge"; path: string; startLine: number; endLine: number } | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
-type QaMessage = { id: string; role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean; steps?: ToolStep[]; process?: string };
+type KnowledgeCitation = { type: "knowledge"; path: string; startLine: number; endLine: number };
+type Citation = KnowledgeCitation | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
+type QaMessage = { id: string; role: "user" | "assistant"; content: string; releaseId?: string; citations?: Citation[]; insufficient?: boolean; steps?: ToolStep[]; process?: string };
 type Session = { id: string; releaseId: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
 type ActiveKnowledge = { releaseId: string; versionLabel: string | null; releaseCreatedAt: string; documents: Array<{ path: string; title: string }> };
-type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string };
+type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; releaseId?: string; citations?: Citation[]; insufficient?: boolean; message?: string };
 type QaRequest = { courseId: string; sessionId: string; controller: AbortController; runId?: string | null; stopRequested: boolean; terminal?: "final" | "error" | "cancelled" };
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(url, withJsonHeaders(init));
@@ -45,7 +46,7 @@ export function CourseQaPage() {
   const [notice, setNotice] = useState("正在加载课程…");
   const [runNotice, setRunNotice] = useState<string>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [source, setSource] = useState<{ citation: Citation; content: string }>();
+  const [source, setSource] = useState<{ citation: KnowledgeCitation; content: string; releaseId: string }>();
   const [sessionToRename, setSessionToRename] = useState<QaSessionSummary>();
   const [renameTitle, setRenameTitle] = useState("");
   const [sessionToDelete, setSessionToDelete] = useState<QaSessionSummary>();
@@ -164,6 +165,7 @@ export function CourseQaPage() {
       currentRequest.current?.controller.abort();
       currentRequest.current = undefined;
       streamGate.current.invalidate();
+      sourceGate.current.invalidate();
     };
   }, []);
   useEffect(() => { refreshCourse(courseId).catch((error: Error) => {
@@ -197,7 +199,7 @@ export function CourseQaPage() {
     const readSession = async () => {
       const session = await api<Session>(`/api/courses/${courseId}/qa/sessions/${sessionId}`);
       if (!ownsSession()) return;
-      setMessages(session.messages.map((message, index) => ({ ...message, id: `${session.id}-${index}` })));
+      setMessages(session.messages.map((message, index) => ({ ...message, releaseId: session.releaseId, id: `${session.id}-${index}` })));
       setSessionTurnStatus(session.answerInProgress ? "pending" : "idle");
       if (session.answerInProgress) {
         stopPolling ??= startSerialPolling(readSession, {
@@ -332,7 +334,7 @@ export function CourseQaPage() {
           if (event.type === "tool_start" && event.id && event.label && event.summary) return { ...message, steps: [...(message.steps ?? []), { id: event.id, label: event.label, summary: event.summary, status: "running" }] };
           if (event.type === "tool_end" && event.id) return { ...message, steps: (message.steps ?? []).map((step) => step.id === event.id ? { ...step, status: event.status === "failed" ? "failed" : "completed" } : step) };
           if (event.type === "answer_delta" && event.delta) return { ...message, process: appendProcessText(message.process, event.delta) };
-          if (event.type === "final") return { ...message, content: event.answer ?? message.content, citations: event.citations, insufficient: event.insufficient };
+          if (event.type === "final") return { ...message, content: event.answer ?? message.content, releaseId: event.releaseId, citations: event.citations, insufficient: event.insufficient };
           if (event.type === "error") return { ...message, content: streamFailure ?? "答疑未能完成" };
           return message;
         }));
@@ -366,16 +368,29 @@ export function CourseQaPage() {
     setRunNotice("正在停止生成…");
     void cancelRequest(request);
   };
-  const openCitation = async (citation: Citation) => {
+  const openCitation = async (citation: Citation, releaseId?: string) => {
     if (citation.type === "web") { window.open(citation.url, "_blank", "noopener,noreferrer"); return; }
     if (!courseId) return;
     const requestCourseId = courseId;
     const lease = sourceGate.current.begin();
+    setSource(undefined);
+    if (!releaseId) {
+      setNotice("这条引用缺少资料版本，无法核对原文。");
+      return;
+    }
+    const query = new URLSearchParams({
+      path: citation.path,
+      startLine: String(citation.startLine),
+      endLine: String(citation.endLine),
+      expectedReleaseId: releaseId,
+    });
     try {
-      const result = await api<{ content: string }>(`/api/courses/${requestCourseId}/qa/active/content?path=${encodeURIComponent(citation.path)}&startLine=${citation.startLine}&endLine=${citation.endLine}`);
-      if (lease.isCurrent() && requestCourseId === courseIdRef.current) setSource({ citation, content: result.content });
+      const result = await api<{ content: string }>(`/api/courses/${requestCourseId}/qa/active/content?${query}`, { cache: "no-store" });
+      if (lease.isCurrent() && requestCourseId === courseIdRef.current) setSource({ citation, content: result.content, releaseId });
     } catch (error) {
-      if (lease.isCurrent()) setNotice((error as Error).message);
+      if (!lease.isCurrent()) return;
+      setNotice((error as Error).message);
+      toast.fromError(error);
     }
   };
 
@@ -420,7 +435,7 @@ export function CourseQaPage() {
           </>}
           {message.content && (message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm]}>{normalizeCjkMarkdownEmphasis(message.content)}</Markdown> : <p>{message.content}</p>)}
           {message.insufficient && <p className="insufficient">资料不足：当前可用资料无法支持这个问题。</p>}
-          {message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}
+          {message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation, message.releaseId)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}
         </article>)}
       </section>
       <ChatComposer value={input} onChange={editInput} onSend={() => void send()} onStop={stopCurrentRun} allowWebSearch={allowWebSearch} onAllowWebSearchChange={setAllowWebSearch} disabled={composerState.disabled || sessionTurnStatus !== "idle"} placeholder={composerPlaceholder} streaming={streaming} />
@@ -446,10 +461,10 @@ export function CourseQaPage() {
       onConfirm={() => void deleteSession()}
       onCancel={() => { setSessionToDelete(undefined); setSessionActionError(""); }}
     />
-    {source?.citation.type === "knowledge" && <aside className="source-drawer" aria-label="引用原文">
+    {source && <aside className="source-drawer" aria-label="引用原文">
       <button type="button" onClick={() => { sourceGate.current.invalidate(); setSource(undefined); }} aria-label="关闭原文">×</button>
       <h2>{source.citation.path.split("/").at(-1)}</h2>
-      <a href={`/knowledge?${new URLSearchParams({ course: courseId, path: source.citation.path })}`}>在资料库查看全文 →</a>
+      <a href={`/knowledge?${new URLSearchParams({ course: courseId, path: source.citation.path, release: source.releaseId })}`}>在资料库查看全文 →</a>
       <p>L{source.citation.startLine}–L{source.citation.endLine}</p>
       <pre>{source.content}</pre>
     </aside>}

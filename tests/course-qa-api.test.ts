@@ -263,6 +263,39 @@ describe("course QA API", () => {
     }
   });
 
+  it("does not show replacement text for a citation from a previous release at the same path and lines", async () => {
+    const app = await serverForTest();
+    try {
+      const course = await publishedCourse(app);
+      const url = `/api/courses/${course.id}/qa`;
+      const session = (await app.inject({ method: "POST", url: `${url}/sessions` })).json();
+      await app.inject({ method: "POST", url: `${url}/sessions/${session.id}/messages/stream`, payload: { question: "什么是进程？" } });
+      const saved = (await app.inject(`${url}/sessions/${session.id}`)).json();
+      const { path, startLine, endLine } = saved.messages[1].citations[0];
+      const lineQuery = new URLSearchParams({ path, startLine: String(startLine), endLine: String(endLine) });
+      const boundCitation = `${url}/active/content?${lineQuery}&expectedReleaseId=${saved.releaseId}`;
+      const original = await app.inject(boundCitation);
+      expect(original.statusCode).toBe(200);
+      expect(original.json().content).toContain("进程是正在执行的程序");
+      expect(original.headers["cache-control"]).toBe("no-store");
+
+      const draft = (await app.inject({ method: "POST", url: `/api/courses/${course.id}/imports`, payload: {
+        files: [{ relativePath: "source.md", content: "# 进程\n新版替代原文。\n" }],
+      } })).json();
+      const published = await app.inject({ method: "POST", url: `/api/courses/${course.id}/imports/${draft.id}/publish`, payload: {
+        expectedVersion: draft.draftVersion, expectedManifestHash: draft.manifestHash,
+      } });
+      expect(published.statusCode).toBe(201);
+      const stale = await app.inject(boundCitation);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toMatchObject({ code: "QA_CITATION_RELEASE_CHANGED" });
+      expect(stale.json()).not.toHaveProperty("content");
+      expect((await app.inject(`${url}/active/content?${lineQuery}`)).json().content).toContain("新版替代原文");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("rejects a stream without an active release or configured model", async () => {
     const app = await serverForTest(false);
     const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "空课程" } })).json() as { id: string };

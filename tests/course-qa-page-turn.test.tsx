@@ -46,6 +46,7 @@ async function mount(options: {
   refreshSessions?: () => Promise<Response>;
   readFirstSession?: () => Promise<Response> | Response;
   readModel?: () => Promise<Response> | Response;
+  readCitation?: (params: URLSearchParams) => Response;
 }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
@@ -56,7 +57,10 @@ async function mount(options: {
     if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
     if (url === "/api/system/model") return options.readModel?.() ?? Response.json({ configured: true });
     if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", versionLabel: "v2", releaseCreatedAt: "2026-11-01T00:00:00.000Z", documents: [] });
-    if (url === "/api/courses/course-one/qa/active/content?path=%E7%AC%AC1%E7%AB%A0%2F%E8%AE%B2%E4%B9%89.md&startLine=2&endLine=3") return Response.json({ content: "引用原文" });
+    if (url.startsWith("/api/courses/course-one/qa/active/content?")) {
+      const params = new URL(url, window.location.origin).searchParams;
+      return options.readCitation?.(params) ?? Response.json({ content: "引用原文" });
+    }
     if (url === "/api/courses/course-one/qa/sessions") {
       if (sessionListRequests++ > 0 && options.refreshSessions) return options.refreshSessions();
       return Response.json([{ id: "session-one", summary: "已有会话" }, { id: "session-two", summary: "另一会话" }]);
@@ -94,7 +98,7 @@ async function button(text: string) {
 
 it("uses a loading message through initialization, shows the active version and links citations to the full document", async () => {
   const model = pendingResponse();
-  await mount({
+  const fetchMock = await mount({
     getStream: () => { throw new Error("Unexpected stream"); },
     readModel: () => model.response,
     readFirstSession: () => Response.json({ id: "session-one", releaseId: "active", messages: [
@@ -113,7 +117,50 @@ it("uses a loading message through initialization, shows the active version and 
 
   await button("讲义.md · L2–L3");
   expect(container.querySelector(".source-drawer pre")?.textContent).toBe("引用原文");
-  expect(container.querySelector<HTMLAnchorElement>(".source-drawer a")?.getAttribute("href")).toBe("/knowledge?course=course-one&path=%E7%AC%AC1%E7%AB%A0%2F%E8%AE%B2%E4%B9%89.md");
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("expectedReleaseId=active"), expect.anything());
+  expect(container.querySelector<HTMLAnchorElement>(".source-drawer a")?.getAttribute("href")).toBe("/knowledge?course=course-one&path=%E7%AC%AC1%E7%AB%A0%2F%E8%AE%B2%E4%B9%89.md&release=active");
+});
+
+it("requests the session release for historical citations and explains an active-release mismatch", async () => {
+  const fetchMock = await mount({
+    getStream: () => { throw new Error("Unexpected stream"); },
+    readFirstSession: () => Response.json({ id: "session-one", releaseId: "earlier-release", messages: [
+      { role: "assistant", content: "历史回答", citations: [{ type: "knowledge", path: "第1章/讲义.md", startLine: 2, endLine: 3 }] },
+    ] }),
+    readCitation: (params) => params.get("expectedReleaseId") === "earlier-release"
+      ? Response.json({ code: "QA_CITATION_RELEASE_CHANGED" }, { status: 409 })
+      : Response.json({ content: "当前版本错误替代原文" }),
+  });
+
+  await button("讲义.md · L2–L3");
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("expectedReleaseId=earlier-release"), expect.anything());
+  expect(notice()).toBe(userErrorMessage("QA_CITATION_RELEASE_CHANGED"));
+  expect(container.querySelector(".source-drawer")).toBeNull();
+});
+
+it("binds a streamed citation to the release that answered the question", async () => {
+  const stream = sse("run-one");
+  const savedSession = pendingResponse();
+  let sessionReads = 0;
+  const fetchMock = await mount({
+    getStream: () => stream.response,
+    readFirstSession: () => sessionReads++
+      ? savedSession.response
+      : Response.json({ id: "session-one", releaseId: "active", messages: previousTurn }),
+  });
+  await typeQuestion("来源版本");
+  await button("发送");
+  await act(async () => stream.finish("final", {
+    releaseId: "answer-release", answer: "流式回答",
+    citations: [{ type: "knowledge", path: "第1章/讲义.md", startLine: 2, endLine: 3 }],
+  }));
+  await button("讲义.md · L2–L3");
+
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("expectedReleaseId=answer-release"), expect.anything());
+  expect(container.querySelector(".source-drawer pre")?.textContent).toBe("引用原文");
+  await act(async () => savedSession.resolve(Response.json({
+    id: "session-one", releaseId: "answer-release", messages: previousTurn,
+  })));
 });
 
 it("stops the backend after its run ID arrives and restores the unsubmitted question without a disconnection error", async () => {
