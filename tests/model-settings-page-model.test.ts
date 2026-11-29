@@ -135,8 +135,10 @@ it("presents Docling converter status and attribution without legacy MinerU word
   const source = await readFile(path.resolve("web", "src", "pages", "ModelSettingsPage.tsx"), "utf8");
   expect(source).toMatch(/Docling/);
   expect(source).not.toMatch(/MinerU|mineru|backend/);
-  expect(source).toMatch(/Qwen（Chat Completions）/);
-  expect(source).toMatch(/OpenAI（按 URL 自动识别）/);
+  expect(source).not.toMatch(/Chat Completions/);
+  expect(source).toContain("刷新状态");
+  expect(source).toMatch(/通义千问（Qwen）/);
+  expect(source).toMatch(/OpenAI 兼容接口/);
 });
 
 it("uses client-side navigation for internal links after the startup model check", async () => {

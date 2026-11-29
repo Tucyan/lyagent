@@ -142,4 +142,80 @@ describe("material import API", () => {
     expect(stale.body).not.toContain("course-agent-api-");
     await app.close();
   });
+
+  it("supports deleting a draft document (except the last one) and managing courses via API", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
+    roots.push(root);
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => {
+        const bySource = new Map<string, string[]>();
+        for (const section of sections) {
+          const list = bySource.get(section.sourcePath) ?? [];
+          list.push(section.id);
+          bySource.set(section.sourcePath, list);
+        }
+        return {
+          documents: [...bySource.entries()].map(([sourcePath, sectionIds]) => ({
+            path: sourcePath,
+            title: sourcePath,
+            sectionIds,
+          })),
+        };
+      },
+    });
+    const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "软件工程" } })).json() as { id: string };
+    const imported = (await app.inject({
+      method: "POST",
+      url: `/api/courses/${course.id}/imports`,
+      payload: {
+        files: [
+          { relativePath: "doc1.md", content: "# Doc 1\nOne" },
+          { relativePath: "doc2.md", content: "# Doc 2\nTwo" },
+        ],
+      },
+    })).json() as { id: string; draftVersion: number };
+
+    const deletedOne = await app.inject({
+      method: "PATCH",
+      url: `/api/courses/${course.id}/imports/${imported.id}/tree`,
+      payload: { expectedVersion: imported.draftVersion, operations: [{ type: "delete", path: "doc1.md" }] },
+    });
+    expect(deletedOne.statusCode).toBe(200);
+    const nextDraft = deletedOne.json() as { version: number; tree: Array<{ path: string }> };
+    expect(nextDraft.tree.map((entry) => entry.path)).toEqual(["doc2.md"]);
+
+    const deletedLast = await app.inject({
+      method: "PATCH",
+      url: `/api/courses/${course.id}/imports/${imported.id}/tree`,
+      payload: { expectedVersion: nextDraft.version, operations: [{ type: "delete", path: "doc2.md" }] },
+    });
+    expect(deletedLast.statusCode).toBe(422);
+
+    const renamedCourse = await app.inject({
+      method: "PATCH",
+      url: `/api/courses/${course.id}`,
+      payload: { name: "软件工程（新版）" },
+    });
+    expect(renamedCourse.statusCode).toBe(200);
+    expect(renamedCourse.json()).toMatchObject({ id: course.id, name: "软件工程（新版）" });
+
+    const archivedCourse = await app.inject({
+      method: "PATCH",
+      url: `/api/courses/${course.id}`,
+      payload: { archived: true },
+    });
+    expect(archivedCourse.statusCode).toBe(200);
+    expect(archivedCourse.json()).toMatchObject({ id: course.id, archived: true });
+
+    const activeCourses = await app.inject({ method: "GET", url: "/api/courses" });
+    expect(activeCourses.json()).toEqual([]);
+    const allCourses = await app.inject({ method: "GET", url: "/api/courses?includeArchived=true" });
+    expect(allCourses.json()).toHaveLength(1);
+
+    const deletedCourse = await app.inject({ method: "DELETE", url: `/api/courses/${course.id}` });
+    expect(deletedCourse.statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: "/api/courses?includeArchived=true" })).json()).toEqual([]);
+    await app.close();
+  });
 });

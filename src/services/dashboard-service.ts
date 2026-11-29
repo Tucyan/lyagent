@@ -29,6 +29,8 @@ export interface DashboardCourse {
   id: string;
   name: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
   knowledgeStatus: DashboardKnowledgeStatus;
   activeRelease: { id: string; createdAt: string } | null;
   releaseCount: number;
@@ -64,12 +66,13 @@ export class DashboardService {
   }
 
   async snapshot(): Promise<DashboardSnapshot> {
-    const courses = await this.materials.listCourses();
+    const courses = await this.materials.listCourses({ includeArchived: true });
     const gradingByCourse = this.dependencies.summarizeGradingByCourse?.() ?? {};
     const details = await Promise.all(
       courses.map((course) => this.courseSummary(course, gradingByCourse[course.id])),
     );
     const dashboardCourses = details.map((detail) => detail.course);
+    const activeDashboardCourses = dashboardCourses.filter((course) => !course.archived);
     const recentActivity = details
       .flatMap((detail) => detail.activity)
       .sort((left, right) => right.at.localeCompare(left.at))
@@ -79,10 +82,10 @@ export class DashboardService {
       generatedAt: new Date().toISOString(),
       model: this.model,
       totals: {
-        courses: dashboardCourses.length,
-        publishedCourses: dashboardCourses.filter((course) => course.knowledgeStatus === "published").length,
-        activeDocuments: dashboardCourses.reduce((total, course) => total + course.documentCount, 0),
-        qaSessions: dashboardCourses.reduce((total, course) => total + course.qaSessionCount, 0),
+        courses: activeDashboardCourses.length,
+        publishedCourses: activeDashboardCourses.filter((course) => course.knowledgeStatus === "published").length,
+        activeDocuments: activeDashboardCourses.reduce((total, course) => total + course.documentCount, 0),
+        qaSessions: activeDashboardCourses.reduce((total, course) => total + course.qaSessionCount, 0),
       },
       courses: dashboardCourses,
       recentActivity,
@@ -150,6 +153,7 @@ export class DashboardService {
         id: course.id,
         name: course.name,
         createdAt: course.createdAt,
+        ...(course.archived ? { archived: true, ...(course.archivedAt ? { archivedAt: course.archivedAt } : {}) } : {}),
         knowledgeStatus,
         activeRelease: activeRelease ? { id: activeRelease.id, createdAt: activeRelease.createdAt } : null,
         releaseCount: releases.length,

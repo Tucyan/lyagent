@@ -12,6 +12,7 @@ import { batchStatusLabel } from "./grading-batch-page-model";
 import { rubricSelectionKey } from "./grading-page-model";
 import {
   buildExportFilename,
+  computeExportDistributionStats,
   computeExportSummaryStats,
   countSelectedExportColumns,
   exportPresetOptions,
@@ -132,6 +133,8 @@ const COLUMN_FIELDS: Array<[keyof GradingExportOptions, string]> = [
   ["scoreRate", "得分率"],
   ["overallConfidence", "总置信度"],
   ["reviewStatus", "复核状态"],
+  ["reviewNote", "教师复核备注"],
+  ["feedbackSummary", "AI 评语摘要"],
 ];
 const TOTAL_EXPORT_COLUMNS = COLUMN_FIELDS.length + 1;
 
@@ -401,6 +404,10 @@ export function GradingExportPage() {
     () => computeExportSummaryStats(exportableRows),
     [exportableRows],
   );
+  const distribution = useMemo(
+    () => computeExportDistributionStats(exportableRows),
+    [exportableRows],
+  );
   const selectedColumnCount = useMemo(
     () => countSelectedExportColumns(activeExportOptions),
     [activeExportOptions],
@@ -639,7 +646,7 @@ export function GradingExportPage() {
           </section>
         </aside>
 
-        <main className="export-preview-pane">
+        <section className="export-preview-pane" aria-label="导出数据预览与配置">
           <section className="export-column-inline-panel" aria-label="导出列设置">
             <div className="export-column-inline-head">
               <div className="export-column-inline-title">
@@ -761,6 +768,13 @@ export function GradingExportPage() {
                   ) : (
                     <span>
                       平均分 {loadingOptions || previewLoading ? "—" : stats.averageScore !== null ? stats.averageScore : "—"} · 最高/最低 {loadingOptions || previewLoading ? "—" : stats.highestScore !== null && stats.lowestScore !== null ? `${stats.highestScore} / ${stats.lowestScore}` : "—"}
+                    </span>
+                  )}
+                  {stats.totalCount > 0 && !(loadingOptions || previewLoading) && distribution.passRate !== null && (
+                    <span
+                      title={`90+分：${distribution.bands.excellent} 人；80–89分：${distribution.bands.good} 人；70–79分：${distribution.bands.fair} 人；60–69分：${distribution.bands.pass} 人；<60分：${distribution.bands.fail} 人`}
+                    >
+                      及格率 {distribution.passRate}% · 90+:{distribution.bands.excellent} / 80-89:{distribution.bands.good} / 70-79:{distribution.bands.fair} / 60-69:{distribution.bands.pass} / &lt;60:{distribution.bands.fail}
                     </span>
                   )}
                 </div>
@@ -924,7 +938,7 @@ export function GradingExportPage() {
               </button>
             </div>
           </footer>
-        </main>
+        </section>
       </div>
     </div>
   );

@@ -2,6 +2,8 @@ export type DashboardCourse = {
   id: string;
   name: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
   knowledgeStatus: "published" | "unpublished" | "unavailable";
   activeRelease: { id: string; createdAt: string } | null;
   releaseCount: number;

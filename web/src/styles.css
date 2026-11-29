@@ -995,43 +995,68 @@ td small,
   align-items: center;
   border-radius: 7px;
 }
+.draft-tree-row.menu-open {
+  z-index: 25;
+}
 .draft-tree-row > button {
   margin: 0;
 }
-.draft-tree-row details {
+.draft-row-actions {
   position: relative;
 }
-.draft-tree-row summary {
+.draft-row-menu-trigger {
   display: grid;
   width: 28px;
   height: 28px;
+  margin: 0;
+  padding: 0;
   place-items: center;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
-  list-style: none;
 }
-.draft-tree-row summary::-webkit-details-marker {
-  display: none;
+.draft-row-menu-trigger:hover {
+  background: rgba(15, 23, 42, 0.08);
 }
-.draft-tree-row details > div {
-  position: absolute;
-  z-index: 3;
-  top: 28px;
-  right: 0;
+.draft-row-menu {
+  position: fixed;
+  z-index: 1200;
   display: grid;
-  width: 105px;
+  gap: 2px;
+  width: 118px;
   padding: 5px;
   border: 1px solid #dddde2;
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 8px 22px #1f293725;
 }
-.draft-tree-row details button {
+.draft-row-menu.open-up {
+  transform-origin: bottom right;
+}
+.draft-row-menu button {
   margin: 0;
+  padding: 6px 8px;
   border: 0;
+  border-radius: 6px;
   text-align: left;
   background: transparent;
   font-size: 12px;
+  cursor: pointer;
+}
+.draft-row-menu button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+.draft-row-menu button.danger {
+  color: #b42318;
+}
+.draft-row-menu button.danger:hover:not(:disabled) {
+  background: #fef3f2;
+}
+.draft-row-menu button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .document-workspace {
   min-width: 0;

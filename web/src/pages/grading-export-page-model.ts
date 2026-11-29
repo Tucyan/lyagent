@@ -13,6 +13,8 @@ export interface GradingExportOptions {
   scoreRate: boolean;
   overallConfidence: boolean;
   reviewStatus: boolean;
+  reviewNote: boolean;
+  feedbackSummary: boolean;
 }
 
 export const defaultGradingExportOptions: GradingExportOptions = {
@@ -27,6 +29,8 @@ export const defaultGradingExportOptions: GradingExportOptions = {
   scoreRate: false,
   overallConfidence: true,
   reviewStatus: false,
+  reviewNote: false,
+  feedbackSummary: false,
 };
 
 export type GradingExportPreset = "summary" | "detailed" | "full" | "all" | "student-summary";
@@ -140,6 +144,8 @@ export function exportPresetOptions(
       scoreRate: true,
       overallConfidence: true,
       reviewStatus: true,
+      reviewNote: true,
+      feedbackSummary: true,
     });
   }
   if (preset === "student-summary") {
@@ -155,6 +161,8 @@ export function exportPresetOptions(
       scoreRate: true,
       overallConfidence: true,
       reviewStatus,
+      reviewNote: false,
+      feedbackSummary: false,
     });
   }
   if (preset === "summary") {
@@ -170,6 +178,8 @@ export function exportPresetOptions(
       scoreRate: false,
       overallConfidence: false,
       reviewStatus,
+      reviewNote: false,
+      feedbackSummary: false,
     });
   }
   if (preset === "full") {
@@ -185,6 +195,8 @@ export function exportPresetOptions(
       scoreRate: false,
       overallConfidence: true,
       reviewStatus,
+      reviewNote: false,
+      feedbackSummary: false,
     });
   }
   return normalizeGradingExportOptions({
@@ -199,6 +211,8 @@ export function exportPresetOptions(
     scoreRate: false,
     overallConfidence: true,
     reviewStatus,
+    reviewNote: false,
+    feedbackSummary: false,
   });
 }
 
@@ -488,8 +502,44 @@ export function serializeExportCsv(
   return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
+export interface ExportDistributionStats {
+  passCount: number;
+  passRate: number | null;
+  bands: {
+    excellent: number;
+    good: number;
+    fair: number;
+    pass: number;
+    fail: number;
+  };
+}
+
+export function computeExportDistributionStats(
+  rows: readonly ExportPreviewRow[],
+): ExportDistributionStats {
+  const bands = { excellent: 0, good: 0, fair: 0, pass: 0, fail: 0 };
+  let validCount = 0;
+  let passCount = 0;
+  for (const row of rows) {
+    if (row.possibleScore <= 0) continue;
+    validCount += 1;
+    const rate = (row.earnedScore / row.possibleScore) * 100;
+    if (rate >= 60) passCount += 1;
+    if (rate >= 90) bands.excellent += 1;
+    else if (rate >= 80) bands.good += 1;
+    else if (rate >= 70) bands.fair += 1;
+    else if (rate >= 60) bands.pass += 1;
+    else bands.fail += 1;
+  }
+  return {
+    passCount,
+    passRate: validCount > 0 ? Number(((passCount / validCount) * 100).toFixed(1)) : null,
+    bands,
+  };
+}
+
 function sanitizeFilenamePart(value: string): string {
-  return value.trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/-+/g, "-") || "export";
+  return value.trim().replace(/[\\/:*?"<>|：·]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "export";
 }
 
 export function buildExportFilename(input: {

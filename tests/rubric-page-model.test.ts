@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { appendRubricProcess, appendRubricReply, assertRubricStreamSucceeded, assignmentIdFromSearch, clampPreviewPercent, loadRubricSession, resolveRubricPreviewPercent, rubricCompletionNotice, rubricDeleteWarning, rubricPreviewSections, shouldFollowRubricStream } from "../web/src/pages/rubric-page-model.js";
+import { appendRubricProcess, appendRubricReply, assertRubricStreamSucceeded, assignmentIdFromSearch, clampPreviewPercent, loadRubricSession, resolveRubricPreviewPercent, rubricCompletionNotice, rubricDeleteWarning, rubricManualSaveValidationError, rubricPreviewSections, shouldFollowRubricStream } from "../web/src/pages/rubric-page-model.js";
 
 describe("rubric page selection", () => {
   it("binds rubric sessions to the active course and submits the selected course", async () => {
@@ -137,5 +137,35 @@ describe("rubric page selection", () => {
     const source = await readFile(path.resolve("web", "src", "pages", "RubricPage.tsx"), "utf8");
     expect(source).not.toContain("Math.max(previewPercent");
     expect(source).toContain("resolveRubricPreviewPercent");
+  });
+
+  it("validates additive/hybrid total score before manual save", () => {
+    expect(rubricManualSaveValidationError({
+      schemaVersion: "1.0",
+      mode: "additive",
+      totalScore: 100,
+      partialCreditAllowed: true,
+      criteria: [
+        { id: "c1", name: "项1", description: "描述", maxScore: 62, scorePolicy: "continuous", evidenceRequired: true },
+        { id: "c2", name: "项2", description: "描述", maxScore: 40, scorePolicy: "continuous", evidenceRequired: true },
+      ],
+    })).toContain("102");
+    expect(rubricManualSaveValidationError({
+      schemaVersion: "1.0",
+      mode: "additive",
+      totalScore: 100,
+      partialCreditAllowed: true,
+      criteria: [
+        { id: "c1", name: "项1", description: "描述", maxScore: 60, scorePolicy: "continuous", evidenceRequired: true },
+        { id: "c2", name: "项2", description: "描述", maxScore: 40, scorePolicy: "continuous", evidenceRequired: true },
+      ],
+    })).toBeUndefined();
+    expect(rubricManualSaveValidationError({
+      schemaVersion: "1.0",
+      mode: "deductive",
+      totalScore: 100,
+      rules: [],
+      overlapGroups: [],
+    })).toBeUndefined();
   });
 });

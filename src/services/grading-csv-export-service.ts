@@ -15,6 +15,8 @@ export interface GradingCsvColumns {
   scoreRate?: boolean;
   overallConfidence?: boolean;
   reviewStatus?: boolean;
+  reviewNote?: boolean;
+  feedbackSummary?: boolean;
 }
 
 export type GradingCsvScope =
@@ -79,6 +81,7 @@ type ConfirmedOrDraftResult = NonNullable<Awaited<ReturnType<GradingResultServic
 interface ExportRow {
   session: GradingSession;
   reviewStatus: "confirmed" | "needs_review";
+  reviewNote?: string;
   result: ConfirmedOrDraftResult;
   rubricTitle: string;
   rubric: Awaited<ReturnType<RubricService["getVersion"]>>["rubric"];
@@ -140,9 +143,9 @@ export class GradingCsvExportService {
       const includeUnconfirmed = request.scope.includeUnconfirmed === true;
       for (const job of batch.jobs) {
         const confirmed = await this.results.readConfirmedResult(job.sessionId);
-        let entry: { reviewStatus: "confirmed" | "needs_review"; result: ConfirmedOrDraftResult } | undefined;
+        let entry: { reviewStatus: "confirmed" | "needs_review"; reviewNote?: string; result: ConfirmedOrDraftResult } | undefined;
         if (confirmed) {
-          entry = { reviewStatus: "confirmed", result: confirmed.result };
+          entry = { reviewStatus: "confirmed", ...(confirmed.reviewNote ? { reviewNote: confirmed.reviewNote } : {}), result: confirmed.result };
         } else if (includeUnconfirmed && ["needs_review", "completed"].includes(job.status)) {
           const draft = await this.results.readDraft(job.sessionId);
           if (draft) entry = { reviewStatus: "needs_review", result: draft.result };
@@ -150,7 +153,14 @@ export class GradingCsvExportService {
         if (!entry) continue;
         const session = await this.sessions.getSession(job.sessionId);
         const { rubricTitle, rubric } = await loadRubricMeta(session.assignmentId, session.rubricVersion);
-        rows.push({ session, reviewStatus: entry.reviewStatus, result: entry.result, rubricTitle, rubric });
+        rows.push({
+          session,
+          reviewStatus: entry.reviewStatus,
+          ...(entry.reviewNote ? { reviewNote: entry.reviewNote } : {}),
+          result: entry.result,
+          rubricTitle,
+          rubric,
+        });
       }
       rows.sort((left, right) => left.session.studentNumber.localeCompare(right.session.studentNumber, "zh-CN") || left.session.id.localeCompare(right.session.id));
     } else {
@@ -169,7 +179,14 @@ export class GradingCsvExportService {
         const confirmed = await this.results.readConfirmedResult(session.id);
         if (!confirmed) continue;
         const { rubricTitle, rubric } = await loadRubricMeta(session.assignmentId, session.rubricVersion);
-        rows.push({ session, reviewStatus: "confirmed", result: confirmed.result, rubricTitle, rubric });
+        rows.push({
+          session,
+          reviewStatus: "confirmed",
+          ...(confirmed.reviewNote ? { reviewNote: confirmed.reviewNote } : {}),
+          result: confirmed.result,
+          rubricTitle,
+          rubric,
+        });
       }
       if (request.scope.kind === "rubric") {
         rows.sort((left, right) => left.session.studentNumber.localeCompare(right.session.studentNumber, "zh-CN") || left.session.id.localeCompare(right.session.id));
@@ -198,6 +215,8 @@ export class GradingCsvExportService {
     if (columns.scoreRate) headings.push("得分率");
     if (columns.overallConfidence) headings.push("总置信度");
     if (columns.reviewStatus) headings.push("复核状态");
+    if (columns.reviewNote) headings.push("教师复核备注");
+    if (columns.feedbackSummary) headings.push("AI 评语摘要");
 
     const lines = [renderCsvRow(headings)];
     const previewRows: GradingCsvPreviewRow[] = [];
@@ -223,6 +242,8 @@ export class GradingCsvExportService {
       }
       if (columns.overallConfidence) cells.push(row.result.confidence.overall);
       if (columns.reviewStatus) cells.push(row.reviewStatus === "confirmed" ? "已确认" : "待复核");
+      if (columns.reviewNote) cells.push(row.reviewNote ?? "");
+      if (columns.feedbackSummary) cells.push(formatFeedbackSummary(row.result));
 
       lines.push(renderCsvRow(cells));
       previewRows.push({
@@ -308,7 +329,19 @@ function normalizeColumns(columns: GradingCsvColumns): Required<GradingCsvColumn
     scoreRate: columns.scoreRate === true,
     overallConfidence: columns.overallConfidence === true,
     reviewStatus: columns.reviewStatus === true,
+    reviewNote: columns.reviewNote === true,
+    feedbackSummary: columns.feedbackSummary === true,
   };
+}
+
+function formatFeedbackSummary(result: ConfirmedOrDraftResult): string {
+  const decisions = result.decisions as { strengths?: unknown; improvements?: unknown } | undefined;
+  const strengths = Array.isArray(decisions?.strengths) ? decisions.strengths.filter((s): s is string => typeof s === "string" && Boolean(s.trim())) : [];
+  const improvements = Array.isArray(decisions?.improvements) ? decisions.improvements.filter((s): s is string => typeof s === "string" && Boolean(s.trim())) : [];
+  const parts: string[] = [];
+  if (strengths.length > 0) parts.push(`优势：${strengths.join("；")}`);
+  if (improvements.length > 0) parts.push(`改进：${improvements.join("；")}`);
+  return parts.join(" | ");
 }
 
 function rubricDetailColumns(

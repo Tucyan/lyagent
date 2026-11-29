@@ -568,6 +568,48 @@ export class GradingBatchService {
     ).run(now, this.workerId).changes;
   }
 
+  hasActiveBatchesForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
+    const clauses = ["course_id = ?"];
+    const params: string[] = [courseId];
+    if (assignmentIds.length > 0) {
+      clauses.push(`assignment_id IN (${assignmentIds.map(() => "?").join(", ")})`);
+      params.push(...assignmentIds);
+    }
+    const rows = this.database.prepare(
+      `SELECT id, status FROM grading_batches WHERE ${clauses.join(" OR ")}`,
+    ).all(...params) as Array<{ id: string; status: string }>;
+    for (const row of rows) {
+      const queue = this.queues.get(row.id);
+      if (row.status === "running" || (queue && (queue.size > 0 || queue.pending > 0))) return true;
+      const runningJob = this.database.prepare(
+        "SELECT 1 FROM grading_batch_jobs WHERE batch_id = ? AND status = 'running' LIMIT 1",
+      ).get(row.id);
+      if (runningJob) return true;
+    }
+    return false;
+  }
+
+  deleteBatchesForCourse(courseId: string, assignmentIds: readonly string[]): void {
+    const clauses = ["course_id = ?"];
+    const params: string[] = [courseId];
+    if (assignmentIds.length > 0) {
+      clauses.push(`assignment_id IN (${assignmentIds.map(() => "?").join(", ")})`);
+      params.push(...assignmentIds);
+    }
+    const rows = this.database.prepare(
+      `SELECT id FROM grading_batches WHERE ${clauses.join(" OR ")}`,
+    ).all(...params) as Array<{ id: string }>;
+    for (const row of rows) {
+      const queue = this.queues.get(row.id);
+      if (queue) {
+        queue.pause();
+        queue.clear();
+        this.queues.delete(row.id);
+      }
+    }
+    this.database.prepare(`DELETE FROM grading_batches WHERE ${clauses.join(" OR ")}`).run(...params);
+  }
+
   close(): void {
     for (const queue of this.queues.values()) {
       queue.pause();

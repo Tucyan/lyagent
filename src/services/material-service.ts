@@ -8,6 +8,8 @@ export interface Course {
   id: string;
   name: string;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string;
 }
 
 export interface ImportRecord {
@@ -121,14 +123,63 @@ export class MaterialService {
     return course;
   }
 
-  async listCourses(): Promise<Course[]> {
+  async listCourses(options: { includeArchived?: boolean } = {}): Promise<Course[]> {
     try {
       const entries = await this.filesystem.listDirectories("knowledge");
       const courses = await Promise.all(entries.map(async (courseId) => this.getCourse(courseId)));
-      return courses.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      return courses
+        .filter((course) => options.includeArchived || !course.archived)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
+    }
+  }
+
+  async updateCourse(courseId: string, patch: { name?: string; archived?: boolean }): Promise<Course> {
+    const existing = await this.getCourse(courseId);
+    let nextName = existing.name;
+    if (patch.name !== undefined) {
+      const normalized = patch.name.trim();
+      if (normalized.length === 0 || normalized.length > 100) {
+        throw new KnowledgeReleaseError("Course name must be between 1 and 100 characters");
+      }
+      nextName = normalized;
+    }
+    const nextArchived = patch.archived !== undefined ? patch.archived : Boolean(existing.archived);
+    const updated: Course = {
+      id: existing.id,
+      name: nextName,
+      createdAt: existing.createdAt,
+      ...(nextArchived
+        ? {
+            archived: true,
+            archivedAt: patch.archived === true ? new Date().toISOString() : (existing.archivedAt ?? new Date().toISOString()),
+          }
+        : {}),
+    };
+    await this.filesystem.writeText(this.courseFile(courseId), this.stringify(updated));
+    return updated;
+  }
+
+  async deleteCourse(courseId: string): Promise<void> {
+    await this.getCourse(courseId);
+    const importEntries = await this.filesystem.listDirectories("inbox/materials").catch(() => []);
+    for (const importId of importEntries) {
+      try {
+        const imported = await this.readImport(importId);
+        if (imported.courseId === courseId) {
+          await this.filesystem.removeDirectory(`inbox/materials/${importId}`);
+        }
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    if (await this.filesystem.directoryExists(`sessions/web/${courseId}`)) {
+      await this.filesystem.removeDirectory(`sessions/web/${courseId}`);
+    }
+    if (await this.filesystem.directoryExists(`knowledge/${courseId}`)) {
+      await this.filesystem.removeDirectory(`knowledge/${courseId}`);
     }
   }
 
@@ -190,11 +241,17 @@ export class MaterialService {
     return imported.sections.map(({ content, ...section }) => ({ ...section, content }));
   }
 
-  async renderPlan(courseId: string, importId: string, plan: KnowledgePlan, documentContents?: readonly string[]): Promise<DraftSummary> {
+  async renderPlan(
+    courseId: string,
+    importId: string,
+    plan: KnowledgePlan,
+    documentContents?: readonly string[],
+    validationSections?: readonly SourceSection[],
+  ): Promise<DraftSummary> {
     const imported = await this.readImport(importId);
     this.assertImportCourse(imported, courseId);
     if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
-    const tree = validatePlan(imported.sections, plan);
+    const tree = validatePlan(validationSections ?? imported.sections, plan);
     const nextVersion = imported.draftVersion + 1;
     const staging = this.stagingRelativeDirectory(courseId, importId);
     const temporary = `${staging}.tmp-${randomUUID()}`;
@@ -232,7 +289,7 @@ export class MaterialService {
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
     if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
-    const currentContents = await Promise.all(draft.plan.documents.map((document) => this.readDraftContent(courseId, importId, document.path)));
+    const nextContents = await Promise.all(draft.plan.documents.map((document) => this.readDraftContent(courseId, importId, document.path)));
     const documents = draft.plan.documents.map((document) => ({ ...document, sectionIds: [...document.sectionIds] }));
     for (const operation of operations) {
       const index = documents.findIndex((document) => document.path === operation.path);
@@ -240,13 +297,20 @@ export class MaterialService {
       const document = documents[index];
       if (!document) throw new KnowledgeReleaseError("Draft document does not exist");
       if (operation.type === "delete") {
-        throw new KnowledgeReleaseError("Documents containing source sections cannot be deleted; use rerun to restore the source-complete draft");
+        if (documents.length <= 1) {
+          throw new KnowledgeReleaseError("草稿至少需保留一份资料，无法删除最后一份文件");
+        }
+        documents.splice(index, 1);
+        nextContents.splice(index, 1);
+        continue;
       }
       const directory = operation.type === "move" ? operation.directory : path.posix.dirname(document.path);
       const name = operation.type === "rename" ? operation.name : path.posix.basename(document.path);
       documents[index] = { ...document, path: directory === "." ? name : `${directory}/${name}` };
     }
-    return this.renderPlan(courseId, importId, { documents }, currentContents);
+    const survivingSectionIds = new Set(documents.flatMap((document) => document.sectionIds));
+    const survivingSections = imported.sections.filter((section) => survivingSectionIds.has(section.id));
+    return this.renderPlan(courseId, importId, { documents }, nextContents, survivingSections);
   }
 
   async updateDraftContent(courseId: string, importId: string, expectedVersion: number, relativePath: string, content: string): Promise<DraftSummary> {
@@ -565,7 +629,7 @@ function splitSections(sourcePath: string, content: string): SourceSection[] {
   });
 }
 
-function validatePlan(sections: SourceSection[], plan: KnowledgePlan): KnowledgeTreeEntry[] {
+function validatePlan(sections: readonly SourceSection[], plan: KnowledgePlan): KnowledgeTreeEntry[] {
   if (plan.documents.length === 0) throw new KnowledgeReleaseError("Knowledge plan must contain at least one document");
   const known = new Set(sections.map((section) => section.id));
   const assigned = new Set<string>();

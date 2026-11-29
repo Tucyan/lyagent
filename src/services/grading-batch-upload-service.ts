@@ -443,6 +443,42 @@ export class GradingBatchUploadService {
     for (const item of items) this.startProcessing(item.upload_id, item.id);
   }
 
+  hasActiveUploadsForAssignments(assignmentIds: readonly string[]): boolean {
+    if (assignmentIds.length === 0) return false;
+    const placeholders = assignmentIds.map(() => "?").join(", ");
+    const uploadRows = this.database.prepare(
+      `SELECT id FROM grading_batch_uploads WHERE assignment_id IN (${placeholders}) AND status = 'draft'`,
+    ).all(...assignmentIds) as Array<{ id: string }>;
+    for (const upload of uploadRows) {
+      for (const activeKey of this.active.keys()) {
+        if (activeKey.startsWith(`${upload.id}:`)) return true;
+      }
+    }
+    const row = this.database.prepare(
+      `SELECT 1 FROM grading_batch_upload_items i
+       JOIN grading_batch_uploads u ON u.id = i.upload_id
+       WHERE u.assignment_id IN (${placeholders})
+         AND u.status = 'draft'
+         AND i.report_path IS NOT NULL
+         AND i.status IN ('pending', 'converting', 'naming')
+       LIMIT 1`,
+    ).get(...assignmentIds);
+    return Boolean(row);
+  }
+
+  async deleteUploadsForAssignments(assignmentIds: readonly string[]): Promise<void> {
+    if (assignmentIds.length === 0) return;
+    const placeholders = assignmentIds.map(() => "?").join(", ");
+    const uploadRows = this.database.prepare(
+      `SELECT id FROM grading_batch_uploads WHERE assignment_id IN (${placeholders})`,
+    ).all(...assignmentIds) as Array<{ id: string }>;
+    this.database.prepare(`DELETE FROM grading_batch_uploads WHERE assignment_id IN (${placeholders})`).run(...assignmentIds);
+    for (const upload of uploadRows) {
+      try { await this.filesystem.removeDirectory(`batch-uploads/${upload.id}`); }
+      catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+  }
+
   close(): void { this.database.close(); }
 
   private async processItemUnlocked(uploadId: string, itemId: string): Promise<GradingBatchUploadItem> {

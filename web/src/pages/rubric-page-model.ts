@@ -1,5 +1,6 @@
 import {
   normalizeRubric,
+  toUnits,
   type AnyRubricLike,
   type NormalizedAdjustmentRule,
 } from "../../../src/schemas/rubric-engine.js";
@@ -255,4 +256,27 @@ function rulePreview(
     description: rule.condition,
     detail: `${policyText} · ${rule.evidenceRequired ? "需要评分分析依据" : "不强制分析依据"}${rule.overlapGroup ? ` · 重叠组：${rule.overlapGroup}` : ""}`,
   };
+}
+
+export function rubricManualSaveValidationError(rubric: AnyRubricLike | undefined): string | undefined {
+  if (!rubric) return undefined;
+  const normalized = normalizeRubric(rubric);
+  if (!Number.isFinite(normalized.totalScore) || normalized.totalScore <= 0) {
+    return "总分必须大于 0，请调整后再保存";
+  }
+  if (normalized.mode === "additive" || normalized.mode === "hybrid") {
+    for (const criterion of normalized.criteria) {
+      if (!Number.isFinite(criterion.maxScore) || criterion.maxScore <= 0) {
+        return `评分项“${criterion.name || "未命名"}”的最高分必须大于 0`;
+      }
+    }
+    const totalUnits = toUnits(normalized.totalScore);
+    const criteriaUnits = normalized.criteria.reduce((sum, item) => sum + toUnits(item.maxScore), 0);
+    if (criteriaUnits !== totalUnits) {
+      const currentTotal = Number((criteriaUnits / 100).toFixed(2));
+      const diff = Number(((criteriaUnits - totalUnits) / 100).toFixed(2));
+      return `当前评分项总分 ${currentTotal} / ${normalized.totalScore} 分（${diff > 0 ? `超出 ${diff}` : `还差 ${Math.abs(diff)}`} 分），请调整后再保存`;
+    }
+  }
+  return undefined;
 }

@@ -293,7 +293,7 @@ it("recovers from a temporary history read error without retaining the retry err
 
   await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
   expect(reads).toBe(3);
-  expect(notice()).toContain("课程资料优先");
+  expect(notice()).toContain("仅依据已发布课程资料回答");
   expect(conversation()).toContain("已有答案");
   expect(input().disabled).toBe(false);
 });

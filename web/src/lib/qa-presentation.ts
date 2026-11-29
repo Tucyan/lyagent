@@ -9,6 +9,7 @@ export interface CollapsibleToolStep {
   label: string;
   summary: string;
   status: "running" | "completed" | "failed";
+  retried?: boolean;
 }
 
 export interface CollapsedToolStep extends CollapsibleToolStep {
@@ -16,7 +17,19 @@ export interface CollapsedToolStep extends CollapsibleToolStep {
 }
 
 /**
- * Merges consecutive identical tool calls (same label, summary, and status)
+ * Marks failed tool calls as self-check retried when a subsequent call with the
+ * same label in the same turn completed successfully.
+ */
+export function annotateRetriedToolSteps<T extends CollapsibleToolStep>(steps: T[]): Array<T & { retried: boolean }> {
+  return steps.map((step, index) => {
+    if (step.status !== "failed") return { ...step, retried: false };
+    const recoveredLater = steps.slice(index + 1).some((later) => later.label === step.label && later.status === "completed");
+    return { ...step, retried: recoveredLater };
+  });
+}
+
+/**
+ * Merges consecutive identical tool calls (same label, summary, status, and retry state)
  * into a single step with an execution count badge, keeping chronological order.
  */
 export function collapseConsecutiveToolSteps<T extends CollapsibleToolStep>(steps: T[]): CollapsedToolStep[] {
@@ -27,7 +40,8 @@ export function collapseConsecutiveToolSteps<T extends CollapsibleToolStep>(step
       previous &&
       previous.label === step.label &&
       previous.summary === step.summary &&
-      previous.status === step.status
+      previous.status === step.status &&
+      Boolean(previous.retried) === Boolean(step.retried)
     ) {
       previous.count += 1;
       previous.id = step.id;
@@ -37,6 +51,7 @@ export function collapseConsecutiveToolSteps<T extends CollapsibleToolStep>(step
         label: step.label,
         summary: step.summary,
         status: step.status,
+        ...(step.retried ? { retried: true } : {}),
         count: 1,
       });
     }

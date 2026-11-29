@@ -86,6 +86,10 @@ const studentSyncInputSchema = z.object({
 }).strict();
 
 const createCourseSchema = z.object({ name: z.string().trim().min(1).max(100) });
+const updateCourseSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  archived: z.boolean().optional(),
+}).refine((value) => value.name !== undefined || value.archived !== undefined, "请提供要更新的课程字段");
 const importSchema = z.object({
   files: z.array(z.object({
     relativePath: z.string().min(1).max(240),
@@ -434,10 +438,36 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const previousDraft = await rubrics.getDraft(assignmentId);
     return streamRubricDesign(request, reply, options.rubricDesignerFactory(assignmentId, rubrics), message, (outcome) => persistRubricDesignOutcome(rubrics, assignmentId, outcome), (user, assistant) => rubrics.appendConversationTurn(assignmentId, user, assistant), activeAgentRuns, previousDraft?.rubric);
   });
-  app.get("/api/courses", async () => materials.listCourses());
+  app.get("/api/courses", async (request) => {
+    const query = z.object({ includeArchived: z.enum(["true", "false"]).optional() }).parse(request.query);
+    return materials.listCourses({ includeArchived: query.includeArchived === "true" });
+  });
   app.post("/api/courses", async (request, reply) => {
     const course = await materials.createCourse(createCourseSchema.parse(request.body).name);
     return reply.code(201).send(course);
+  });
+  app.patch("/api/courses/:courseId", async (request) => {
+    const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
+    const body = updateCourseSchema.parse(request.body);
+    return materials.updateCourse(courseId, {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.archived !== undefined ? { archived: body.archived } : {}),
+    });
+  });
+  app.delete("/api/courses/:courseId", async (request, reply) => {
+    const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
+    await materials.updateCourse(courseId, {});
+    if ([...activeQaTurns.keys()].some((key) => key.startsWith(`${courseId}:`))) {
+      throw new GradingConflictError("该课程存在正在进行中的答疑对话，请先停止后再删除");
+    }
+    const assignments = await rubrics.listAssignments({ courseId });
+    const assignmentIds = assignments.map((assignment) => assignment.id);
+    await gradingApi.deleteCourseData(courseId, assignmentIds);
+    for (const assignment of assignments) {
+      await rubrics.deleteAssignment(assignment.id);
+    }
+    await materials.deleteCourse(courseId);
+    return reply.code(204).send();
   });
 
   app.post("/api/courses/:courseId/imports", async (request, reply) => {
@@ -529,7 +559,14 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/courses/:courseId/qa/active", async (request) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const courseKnowledge = await knowledge.forCourse(courseId);
-    return { releaseId: courseKnowledge.release.id, documents: courseKnowledge.documents };
+    const releases = await materials.listReleases(courseId);
+    const releaseIndex = releases.findIndex((release) => release.id === courseKnowledge.release.id);
+    const versionNumber = releaseIndex >= 0 ? releases.length - releaseIndex : undefined;
+    return {
+      releaseId: courseKnowledge.release.id,
+      ...(versionNumber ? { versionNumber, versionLabel: `v${versionNumber}` } : {}),
+      documents: courseKnowledge.documents,
+    };
   });
   app.get("/api/courses/:courseId/qa/sessions/:sessionId", async (request, reply) => {
     const { courseId, sessionId } = z.object({ courseId: z.string().uuid(), sessionId: z.string().uuid() }).parse(request.params);

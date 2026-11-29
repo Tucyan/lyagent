@@ -79,6 +79,10 @@ const createBatchSchema = z.object({
   autoConfirmHighConfidence: z.boolean().default(false),
   sessionIds: z.array(z.string().uuid()).min(1).max(120),
 });
+const batchConfirmSchema = z.object({
+  jobIds: z.array(z.string().uuid()).min(1).max(120),
+  reviewNote: z.string().max(4_000).default("教师在批次列表批量确认成绩"),
+});
 const batchAnswerSchema = z.object({ answer: z.string().trim().min(1).max(8_000) });
 const renameBatchSchema = z.object({ title: z.string().trim().min(1).max(120) });
 const batchUploadParams = z.object({ id: z.string().uuid() });
@@ -125,6 +129,8 @@ const csvExportSchema = z.object({
     scoreRate: z.boolean().default(false),
     overallConfidence: z.boolean().default(false),
     reviewStatus: z.boolean().default(false),
+    reviewNote: z.boolean().default(false),
+    feedbackSummary: z.boolean().default(false),
   }).refine((value) => Object.values(value).some(Boolean), "请至少选择一列导出字段"),
 });
 
@@ -151,6 +157,8 @@ export type GradingAgentBuilder = (
 export interface GradingApiControl {
   cancel(runId: string): Promise<boolean | undefined>;
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number; batchCount: number }>;
+  hasActiveCourseWork(courseId: string, assignmentIds: readonly string[]): boolean;
+  deleteCourseData(courseId: string, assignmentIds: readonly string[]): Promise<void>;
   close(): void;
 }
 
@@ -429,6 +437,51 @@ export function registerGradingApi(
       await batches.refreshResultsAndRebuildSummary(batchId);
       return confirmed;
     });
+    scoped.post("/api/grading/batches/:batchId/jobs/batch-confirm", async (request) => {
+      const { batchId } = batchParams.parse(request.params);
+      const payload = batchConfirmSchema.parse(request.body);
+      const detail = await batches.getBatch(batchId);
+      const jobMap = new Map(detail.jobs.map((job) => [job.id, job]));
+      const confirmedJobIds: string[] = [];
+      const skipped: Array<{ jobId: string; reason: string }> = [];
+
+      for (const jobId of payload.jobIds) {
+        const job = jobMap.get(jobId);
+        if (!job) {
+          skipped.push({ jobId, reason: "JOB_NOT_FOUND" });
+          continue;
+        }
+        if (job.reviewStatus === "confirmed") {
+          skipped.push({ jobId, reason: "ALREADY_CONFIRMED" });
+          continue;
+        }
+        if (job.requiresReview !== false || (job.reviewReasons?.length ?? 0) > 0 || !Number.isInteger(job.resultVersion)) {
+          skipped.push({ jobId, reason: "REVIEW_REQUIRED" });
+          continue;
+        }
+        try {
+          await results.confirm(job.sessionId, {
+            expectedVersion: job.resultVersion!,
+            reviewNote: payload.reviewNote,
+            acknowledgedReasons: [],
+            confirmationMode: "manual",
+          });
+          confirmedJobIds.push(jobId);
+        } catch (error) {
+          skipped.push({ jobId, reason: error instanceof Error ? error.message : "CONFIRM_FAILED" });
+        }
+      }
+
+      if (confirmedJobIds.length > 0) {
+        await batches.refreshResultsAndRebuildSummary(batchId);
+      }
+      return {
+        confirmedCount: confirmedJobIds.length,
+        skippedCount: skipped.length,
+        confirmedJobIds,
+        skipped,
+      };
+    });
     scoped.post("/api/grading/batches/:batchId/jobs/:jobId/answer", async (request, reply) => {
       const { batchId, jobId } = batchJobParams.parse(request.params);
       const job = await batches.getJob(jobId);
@@ -697,6 +750,16 @@ export function registerGradingApi(
       return reply
         .type(contentType(assetPath))
         .send(Buffer.from(await sessions.readSubmissionAsset(id, assetPath)));
+    });
+    scoped.get("/api/grading/sessions/:id/original", async (request, reply) => {
+      const { id } = sessionParams.parse(request.params);
+      const original = await sessions.readOriginal(id);
+      const asciiFallback = original.filename.replace(/[^A-Za-z0-9._-]/g, "_") || "submission";
+      const encoded = encodeURIComponent(original.filename);
+      return reply
+        .header("content-disposition", `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`)
+        .type("application/octet-stream")
+        .send(Buffer.from(original.bytes));
     });
     scoped.put("/api/grading/sessions/:id/submission", async (request) => {
       const { id } = sessionParams.parse(request.params);
@@ -1014,6 +1077,27 @@ export function registerGradingApi(
         };
       }
       return result;
+    },
+    hasActiveCourseWork(courseId: string, assignmentIds: readonly string[]) {
+      return (
+        uploads.hasActiveUploadsForAssignments(assignmentIds)
+        || batches.hasActiveBatchesForCourse(courseId, assignmentIds)
+        || sessions.hasActiveSessionsForCourse(courseId)
+      );
+    },
+    async deleteCourseData(courseId: string, assignmentIds: readonly string[]) {
+      if (
+        uploads.hasActiveUploadsForAssignments(assignmentIds)
+        || batches.hasActiveBatchesForCourse(courseId, assignmentIds)
+        || sessions.hasActiveSessionsForCourse(courseId)
+      ) {
+        throw new GradingConflictError("该课程存在正在运行的批改或解析任务，请等待完成或取消后再删除");
+      }
+      await uploads.deleteUploadsForAssignments(assignmentIds);
+      batches.deleteBatchesForCourse(courseId, assignmentIds);
+      for (const sessionId of sessions.listSessionIdsForCourse(courseId)) {
+        await sessions.deleteSession(sessionId);
+      }
     },
     close() {
       uploads.close();

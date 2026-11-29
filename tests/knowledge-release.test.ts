@@ -330,4 +330,54 @@ describe("knowledge release", () => {
     expect(renamed.tree).toEqual([expect.objectContaining({ path: "renamed.md" })]);
     expect(await service.readDraftContent(course.id, imported.id, "renamed.md")).toContain("Teacher revision");
   });
+
+  it("deletes a draft document while preserving remaining edits and blocks deleting the last document", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("资料删除测试");
+    const imported = await service.createImport(course.id, [
+      { relativePath: "a.md", content: "# Doc A\nContent A\n" },
+      { relativePath: "b.md", content: "# Doc B\nContent B\n" },
+    ]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [
+        { path: "a.md", title: "Doc A", sectionIds: ["a.md#0"] },
+        { path: "b.md", title: "Doc B", sectionIds: ["b.md#0"] },
+      ],
+    });
+    const edited = await service.updateDraftContent(course.id, imported.id, draft.version, "b.md", "# Doc B\nEdited B\n");
+
+    const afterDelete = await service.editDraft(course.id, imported.id, edited.version, [{ type: "delete", path: "a.md" }]);
+    expect(afterDelete.tree.map((entry) => entry.path)).toEqual(["b.md"]);
+    await expect(service.readDraftContent(course.id, imported.id, "a.md")).rejects.toThrow();
+    expect(await service.readDraftContent(course.id, imported.id, "b.md")).toContain("Edited B");
+
+    const renamed = await service.editDraft(course.id, imported.id, afterDelete.version, [{ type: "rename", path: "b.md", name: "b-final.md" }]);
+    expect(renamed.tree.map((entry) => entry.path)).toEqual(["b-final.md"]);
+
+    await expect(service.editDraft(course.id, imported.id, renamed.version, [{ type: "delete", path: "b-final.md" }])).rejects.toBeInstanceOf(KnowledgeReleaseError);
+
+    const release = await service.publish(course.id, imported.id, renamed.version, renamed.manifestHash);
+    expect(await service.getReleaseTree(course.id, release.id)).toHaveLength(1);
+    expect(await service.readReleaseContent(course.id, release.id, "b-final.md")).toContain("Edited B");
+  });
+
+  it("renames, archives, unarchives, and deletes a course", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("旧课程名称");
+    const renamed = await service.updateCourse(course.id, { name: "新课程名称" });
+    expect(renamed.name).toBe("新课程名称");
+
+    const archived = await service.updateCourse(course.id, { archived: true });
+    expect(archived.archived).toBe(true);
+    expect(archived.archivedAt).toBeTruthy();
+    expect((await service.listCourses()).map((item) => item.id)).not.toContain(course.id);
+    expect((await service.listCourses({ includeArchived: true })).map((item) => item.id)).toContain(course.id);
+
+    const unarchived = await service.updateCourse(course.id, { archived: false });
+    expect(Boolean(unarchived.archived)).toBe(false);
+    expect((await service.listCourses()).map((item) => item.id)).toContain(course.id);
+
+    await service.deleteCourse(course.id);
+    expect((await service.listCourses({ includeArchived: true })).map((item) => item.id)).not.toContain(course.id);
+  });
 });

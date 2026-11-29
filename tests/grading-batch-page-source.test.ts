@@ -31,4 +31,11 @@ describe("batch grading table source", () => {
     expect(source).toContain("uploadDraftIdRef");
     expect(source).toContain("lease.isCurrent()");
   });
+
+  it("supports multi-select batch confirmation and Step 2 filename naming examples", () => {
+    const source = readFileSync(new URL("../web/src/pages/GradingBatchPage.tsx", import.meta.url), "utf8");
+    expect(source).toContain("batch-confirm");
+    expect(source).toContain("批量确认所选");
+    expect(source).toContain("20230105_陈七_需求分析报告.docx");
+  });
 });

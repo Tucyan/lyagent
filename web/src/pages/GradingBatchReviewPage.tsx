@@ -485,7 +485,7 @@ export function GradingBatchReviewPage() {
           );
         })}</nav>
       </aside>
-      <main className="batch-review-main">
+      <section className="batch-review-main" aria-label="批量复核详情">
         {!selectedJob ? <section className="batch-empty"><h2>本批次暂无会话</h2></section> : <>
           <div className="batch-review-student">
             <div>
@@ -726,7 +726,7 @@ export function GradingBatchReviewPage() {
             </section>
           </div>
         </>}
-      </main>
+      </section>
     </div>
     <ConfirmDialog
       open={Boolean(pendingSwitchSessionId)}

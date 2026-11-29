@@ -8,8 +8,8 @@ const sessions = [
 ] as any[];
 
 const confirmed = new Map<string, any>([
-  ["s1", { result: { score: { earned: 82, possible: 100 }, confidence: { overall: 0.8 }, decisions: { mode: "deductive", deductions: [{ ruleId: "D1", triggered: true, deduction: 18, confidence: 0.75 }] } } }],
-  ["s2", { result: { score: { earned: 9, possible: 10 }, confidence: { overall: 0.95 }, decisions: { mode: "additive", criteria: [{ criterionId: "C1", score: 9, confidence: 0.95 }] } } }],
+  ["s1", { reviewNote: "核对无误", result: { score: { earned: 82, possible: 100 }, confidence: { overall: 0.8 }, decisions: { mode: "deductive", strengths: ["逻辑严密"], improvements: ["补充案例"], deductions: [{ ruleId: "D1", triggered: true, deduction: 18, confidence: 0.75 }] } } }],
+  ["s2", { reviewNote: "优秀", result: { score: { earned: 9, possible: 10 }, confidence: { overall: 0.95 }, decisions: { mode: "additive", strengths: ["条理清晰"], improvements: [], criteria: [{ criterionId: "C1", score: 9, confidence: 0.95 }] } } }],
 ]);
 
 const rubrics = {
@@ -201,5 +201,15 @@ describe("GradingCsvExportService", () => {
     expect(withUnconfirmed.csvText).toContain("已确认");
     expect(withUnconfirmed.csvText).toContain("待复核");
     expect(withUnconfirmed.csvText).toContain("'=恶意姓名");
+  });
+
+  it("exports optional reviewNote and feedbackSummary columns", async () => {
+    const preview = await service.preview({
+      scope: { kind: "batch", batchId: "b1", includeUnconfirmed: true },
+      columns: { studentName: true, totalScore: true, reviewNote: true, feedbackSummary: true },
+    });
+    expect(preview.headers).toEqual(["学生姓名", "总分", "教师复核备注", "AI 评语摘要"]);
+    expect(preview.csvText).toContain("核对无误");
+    expect(preview.csvText).toContain("优势：逻辑严密 | 改进：补充案例");
   });
 });

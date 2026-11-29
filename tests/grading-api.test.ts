@@ -1191,6 +1191,80 @@ describe("grading API", () => {
     expect(invalid.statusCode).toBe(400);
     await app.close();
   });
+
+  it("downloads the original uploaded submission and supports batch-confirm for eligible jobs", async () => {
+    const grader: GradingAgentBuilder = (_sessionId, _runId, services) => ({
+      async run() {
+        const stored = await services.results.submitDraft(_sessionId, 0, {
+          schemaVersion: "1.0",
+          mode: "additive",
+          criteria: [{
+            criterionId: "C1",
+            selectedLevelId: "L1",
+            score: 8,
+            confidence: 0.95,
+            reason: "清晰",
+            evidence: [{ kind: "analysis", observation: "完整需求分析", rubricBasis: "对应C1标准", scoreJustification: "达到L1" }],
+          }],
+          strengths: ["结构清楚"],
+          improvements: [],
+          warnings: [],
+        }, { type: "agent", id: _runId });
+        return { kind: "draft", draft: stored };
+      },
+    });
+    const { app, assignmentId } = await setup(grader);
+    const createdSession = await app.inject({
+      method: "POST",
+      url: "/api/grading/sessions",
+      headers: { "content-type": "multipart/form-data; boundary=orig-dl" },
+      payload: multipart("orig-dl", {
+        assignmentId,
+        rubricVersion: "1",
+        studentName: "陈七",
+        studentNumber: "20230105",
+        submissionTitle: "需求分析报告",
+      }, "20230105_陈七_需求分析报告.md", "# 需求分析\n内容完整"),
+    });
+    expect(createdSession.statusCode).toBe(201);
+    const session = createdSession.json() as { id: string };
+
+    const original = await app.inject({ method: "GET", url: `/api/grading/sessions/${session.id}/original` });
+    expect(original.statusCode).toBe(200);
+    expect(original.headers["content-disposition"]).toContain("attachment;");
+    expect(original.body).toContain("# 需求分析");
+
+    const batchRes = await app.inject({
+      method: "POST",
+      url: "/api/grading/batches",
+      payload: { title: "批量确认测试", assignmentId, rubricVersion: 1, concurrency: 1, sessionIds: [session.id] },
+    });
+    expect(batchRes.statusCode).toBe(201);
+    const batch = batchRes.json() as { id: string };
+
+    await app.inject({ method: "POST", url: `/api/grading/batches/${batch.id}/start`, payload: {} });
+    let detail: { status: string; jobs: Array<{ id: string; reviewStatus?: string }> } = { status: "running", jobs: [] };
+    for (let i = 0; i < 40; i += 1) {
+      detail = (await app.inject({ method: "GET", url: `/api/grading/batches/${batch.id}` })).json();
+      if (detail.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(detail.jobs[0]?.reviewStatus).toBe("needs_review");
+
+    const batchConfirm = await app.inject({
+      method: "POST",
+      url: `/api/grading/batches/${batch.id}/jobs/batch-confirm`,
+      payload: { jobIds: [detail.jobs[0]!.id], reviewNote: "教师在批次列表批量确认" },
+    });
+    expect(batchConfirm.statusCode, batchConfirm.body).toBe(200);
+    expect(batchConfirm.json()).toMatchObject({ confirmedCount: 1, skippedCount: 0 });
+
+    const confirmedDetail = (await app.inject({ method: "GET", url: `/api/grading/batches/${batch.id}` })).json() as {
+      jobs: Array<{ reviewStatus?: string }>;
+    };
+    expect(confirmedDetail.jobs[0]?.reviewStatus).toBe("confirmed");
+    await app.close();
+  });
 });
 
 async function setup(

@@ -113,14 +113,18 @@ describe("dashboard teacher-friendly model", () => {
     });
   });
 
-  it("keeps DashboardPage free of developer-facing jargon and surfaces export entry and grading counts", () => {
+  it("keeps DashboardPage free of developer-facing jargon and verbose course detail counts while keeping title un-squeezed", () => {
     const source = readFileSync(new URL("../web/src/pages/DashboardPage.tsx", import.meta.url), "utf8");
     expect(source).not.toContain("active release");
     expect(source).not.toContain("不可变发布记录");
     expect(source).not.toContain("文档转换器");
     expect(source).not.toContain("activeRelease.id.slice");
+    expect(source).not.toContain("份生效讲义");
+    expect(source).not.toContain("次答疑对话");
+    expect(source).not.toContain("份评分标准");
+    expect(source).not.toContain("dashboard-course-meta");
     expect(source).toContain("3. 成绩导出");
     expect(source).toContain("pendingReviewCount");
-    expect(source).toContain("gradingSessionCount");
+    expect(source).toMatch(/className="dashboard-course-card-head">[\s\S]*?<h3[\s\S]*?className="dashboard-course-menu-wrap"[\s\S]*?<\/div>\s*<div className="dashboard-course-badges">/);
   });
 });

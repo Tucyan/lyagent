@@ -350,7 +350,7 @@ export function GradingPage() {
           navigateToSession(firstSession.id);
           return;
         }
-        setNotice("会话状态已恢复；不会自动重新调用模型。");
+        setNotice("");
       } catch (error) {
         if (lease.isCurrent()) setNotice((error as Error).message);
       }
@@ -686,7 +686,7 @@ export function GradingPage() {
         )}
         <div className="grading-header-title">
           <h1 title={detail ? detail.title : "单份作业批改"}>{detail ? detail.title : "单份作业批改"}</h1>
-          <span className="grading-header-notice">{notice}</span>
+          {notice && <span className="grading-header-notice">{notice}</span>}
         </div>
         <div className="grading-header-tools">
           <div className="grading-header-rubric">
@@ -957,7 +957,7 @@ export function GradingPage() {
           ref={splitRef}
           style={{ "--grading-preview": `${previewPercent}%` } as CSSProperties}
         >
-          <main className="grading-conversation">
+          <section className="grading-conversation">
             {creating ? (
               <NewSessionPanel
                 rubric={selectedRubric}
@@ -1042,6 +1042,8 @@ export function GradingPage() {
                 {detail.owningBatchId ? <div className="grading-composer grading-composer-help" role="status">
                   <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次 Review 核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
                   <a href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}>进入本批次 Review</a>
+                </div> : detail.gradingStatus === "confirmed" ? <div className="grading-composer grading-composer-help" role="status">
+                  <p>当前成绩已确认归档，已锁定草稿修改；如需调整提交内容或重新批改，请在右侧“学生作业”创建「提交修订」或另建批改会话。</p>
                 </div> : <form
                   className="grading-composer"
                   onSubmit={(event) => {
@@ -1082,10 +1084,10 @@ export function GradingPage() {
                     </button>
                   )}
                 </form>}
-                {!detail.owningBatchId && <p className="grading-send-help" id="grading-send-help">Enter 换行 · Ctrl＋Enter（Mac：⌘＋Enter）发送；发送后等待本轮完成。</p>}
+                {!detail.owningBatchId && detail.gradingStatus !== "confirmed" && <p className="grading-send-help" id="grading-send-help">Enter 换行 · Ctrl＋Enter（Mac：⌘＋Enter）发送；发送后等待本轮完成。</p>}
               </>
             )}
-          </main>
+          </section>
           <button
             className="grading-resizer"
             type="button"
@@ -1422,6 +1424,13 @@ function SubmissionPreview({
     <div className="submission-document">
       <div className="preview-actions">
         <span>提交版本 {detail.submissionVersion}</span>
+        <a
+          className="button-link"
+          href={`/api/grading/sessions/${encodeURIComponent(detail.id)}/original`}
+          download
+        >
+          下载原始文件
+        </a>
         {detail.submission.locked ? (
           <button
             type="button"
@@ -1611,6 +1620,15 @@ function ResultPreview({
                 + 添加复核备注（可选）
               </button>
             )}
+            {requiresReview && (!reviewNote.trim() || !allAcknowledged) && (
+              <small className="inline-requirement-hint">
+                {!allAcknowledged && !reviewNote.trim()
+                  ? "请先勾选上方全部复核原因，并填写复核备注后即可确认"
+                  : !allAcknowledged
+                    ? "请先勾选上方全部复核原因后即可确认"
+                    : "请填写复核备注后即可确认"}
+              </small>
+            )}
             <div className="confirm-panel-actions">
               <button
                 type="button"
@@ -1633,15 +1651,6 @@ function ResultPreview({
                 {operationBusy.confirm ? "正在确认…" : "确认并发布正式结果"}
               </button>
             </div>
-            {requiresReview && (!reviewNote.trim() || !allAcknowledged) && (
-              <small className="inline-requirement-hint">
-                {!allAcknowledged && !reviewNote.trim()
-                  ? "请先勾选上方全部复核原因，并填写复核备注后即可确认"
-                  : !allAcknowledged
-                    ? "请先勾选上方全部复核原因后即可确认"
-                    : "请填写复核备注后即可确认"}
-              </small>
-            )}
           </section>
         ) : undefined}
         editorSection={manual && !detail.confirmed ? (

@@ -3,6 +3,7 @@ import {
   buildBatchGradingExportHref,
   buildExportFilename,
   buildSingleGradingExportHref,
+  computeExportDistributionStats,
   computeExportSummaryStats,
   countSelectedExportColumns,
   exportPresetOptions,
@@ -210,8 +211,10 @@ describe("grading export page model", () => {
       scoreRate: true,
       overallConfidence: true,
       reviewStatus: true,
+      reviewNote: true,
+      feedbackSummary: true,
     });
-    expect(countSelectedExportColumns(allColumns)).toBe(11);
+    expect(countSelectedExportColumns(allColumns)).toBe(13);
 
     expect(
       pickPreferredExportRubric([
@@ -289,5 +292,21 @@ describe("grading export page model", () => {
       studentNumber: "20260001",
       studentName: "张晓明",
     })).toBe("20260001-张晓明-全部作业.csv");
+
+    expect(buildExportFilename({
+      scopeKind: "batch",
+      batchTitle: "第一次作业：需求分析报告",
+      includeUnconfirmed: false,
+    })).toBe("第一次作业-需求分析报告-已确认成绩.csv");
+
+    expect(computeExportDistributionStats([
+      { sessionId: "1", studentName: "A", studentNumber: "1", submissionTitle: "T", reviewStatus: "confirmed", earnedScore: 95, possibleScore: 100, overallConfidence: 0.9, cells: [] },
+      { sessionId: "2", studentName: "B", studentNumber: "2", submissionTitle: "T", reviewStatus: "confirmed", earnedScore: 82, possibleScore: 100, overallConfidence: 0.9, cells: [] },
+      { sessionId: "3", studentName: "C", studentNumber: "3", submissionTitle: "T", reviewStatus: "confirmed", earnedScore: 55, possibleScore: 100, overallConfidence: 0.9, cells: [] },
+    ])).toEqual({
+      passCount: 2,
+      passRate: 66.7,
+      bands: { excellent: 1, good: 1, fair: 0, pass: 0, fail: 1 },
+    });
   });
 });
