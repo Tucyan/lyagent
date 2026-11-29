@@ -27,7 +27,7 @@ import { StudentIdentityError, type StudentIdentityClient } from "../services/st
 import type { DocumentConversionClient } from "../services/document-conversion-client.js";
 import type { SubmissionConversionOptions } from "../services/submission-conversion-service.js";
 import type { GradingAgentBuilder } from "./grading-routes.js";
-import { GradingConflictError, GradingSessionError, GradingSessionNotFoundError, SubmissionAssetError, SubmissionContentMismatchError, SubmissionConverterNotConfiguredError, UnsupportedSubmissionTypeError } from "../services/grading-session-service.js";
+import { GradingConflictError, GradingIdentityMetadataPendingError, GradingSessionError, GradingSessionNotFoundError, SubmissionAssetError, SubmissionContentMismatchError, SubmissionConverterNotConfiguredError, UnsupportedSubmissionTypeError } from "../services/grading-session-service.js";
 import { GradingDraftConflictError, GradingResultServiceError, GradingReviewRequiredError } from "../services/grading-result-service.js";
 import { GradingResultValidationError } from "../schemas/grading.js";
 import { GradingBatchConflictError, GradingBatchError } from "../services/grading-batch-service.js";
@@ -281,6 +281,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       message: error.message,
     });
     if (error instanceof GradingSessionNotFoundError) return reply.code(404).send({ code: "GRADING_SESSION_NOT_FOUND", message: error.message });
+    if (error instanceof GradingIdentityMetadataPendingError) return reply.code(409).send({ code: "GRADING_IDENTITY_METADATA_PENDING", message: error.message });
     if (error instanceof GradingConflictError || error instanceof GradingDraftConflictError) return reply.code(409).send({ code: "GRADING_CONFLICT", message: error.message });
     if (error instanceof GradingBatchConflictError) return reply.code(409).send({ code: "GRADING_BATCH_CONFLICT", message: error.message });
     if (error instanceof GradingBatchError) return reply.code(422).send({ code: "GRADING_BATCH_ERROR", message: error.message });

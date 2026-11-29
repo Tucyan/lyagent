@@ -91,6 +91,7 @@ export class GradingRunService {
     const id = randomUUID();
     const now = this.now();
     const insert = this.database.transaction(() => {
+      this.sessions.assertIdentityMetadataReady(sessionId);
       if (!options.allowBatchReservation) {
         const hasBatchJobs = this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grading_batch_jobs'").get();
         if (hasBatchJobs && this.database.prepare("SELECT 1 FROM grading_batch_jobs WHERE session_id = ? LIMIT 1").get(sessionId))

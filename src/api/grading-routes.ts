@@ -454,7 +454,7 @@ export function registerGradingApi(
       const skipped: Array<{ jobId: string; code: string }> = [];
       for (const { jobId, expectedVersion } of items) {
         try {
-          await batches.confirmJobFromList(batchId, jobId, (job) => results.confirm(job.sessionId, {
+          await batches.confirmJob(batchId, jobId, (job) => results.confirm(job.sessionId, {
             expectedVersion,
             reviewNote: reviewNote || "教师在批次列表正式确认成绩",
             acknowledgedReasons: [],
@@ -475,17 +475,13 @@ export function registerGradingApi(
     });
     scoped.post("/api/grading/batches/:batchId/jobs/:jobId/confirm", async (request, reply) => {
       const { batchId, jobId } = batchJobParams.parse(request.params);
-      const job = await batches.getJob(jobId);
-      if (job.batchId !== batchId) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
       const payload = confirmSchema.parse(request.body);
-      const confirmed = await results.confirm(job.sessionId, {
-        expectedVersion: payload.expectedVersion,
-        reviewNote: payload.reviewNote,
-        acknowledgedReasons: payload.acknowledgedReasons as ReviewReason[],
-        confirmationMode: "manual",
-      });
-      await batches.refreshResultsAndRebuildSummary(batchId);
-      return confirmed;
+      try {
+        return await confirmBatchJob(batchId, jobId, payload);
+      } catch (error) {
+        if (error instanceof GradingBatchJobNotFoundError) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
+        throw error;
+      }
     });
     scoped.post("/api/grading/batches/:batchId/jobs/:jobId/answer", async (request, reply) => {
       const { batchId, jobId } = batchJobParams.parse(request.params);
@@ -957,14 +953,13 @@ export function registerGradingApi(
     scoped.post("/api/grading/sessions/:id/confirm", async (request) => {
       const { id } = sessionParams.parse(request.params);
       const payload = confirmSchema.parse(request.body);
-      const confirmed = await results.confirm(id, {
-        expectedVersion: payload.expectedVersion,
-        reviewNote: payload.reviewNote,
+      const job = batches.findSessionJob(id);
+      if (job) return confirmBatchJob(job.batchId, job.id, payload);
+      return results.confirm(id, {
+        ...payload,
         acknowledgedReasons: payload.acknowledgedReasons as ReviewReason[],
         confirmationMode: "manual",
       });
-      await batches.syncSessionResult(id);
-      return confirmed;
     });
     scoped.get(
       "/api/grading/sessions/:id/export.json",
@@ -985,6 +980,17 @@ export function registerGradingApi(
       ),
     );
   });
+
+  async function confirmBatchJob(batchId: string, jobId: string, payload: z.infer<typeof confirmSchema>) {
+    const confirmed = await batches.confirmJob(batchId, jobId, (job) => results.confirm(job.sessionId, {
+      ...payload,
+      acknowledgedReasons: payload.acknowledgedReasons as ReviewReason[],
+      confirmationMode: "manual",
+      requireReadyDraft: true,
+    }));
+    await batches.refreshResultsAndRebuildSummary(batchId);
+    return confirmed;
+  }
 
   async function startGrade(
     sessionId: string,

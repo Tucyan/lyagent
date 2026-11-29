@@ -198,6 +198,14 @@ export class GradingConflictError extends GradingSessionError {
   }
 }
 
+export class GradingIdentityMetadataPendingError extends GradingConflictError {
+  constructor() {
+    super("Identity metadata is still pending; retry saving the report identity");
+    this.name = "GradingIdentityMetadataPendingError";
+  }
+}
+
+
 export interface GradingSessionServiceOptions {
   now?: () => string;
   maxUploadBytes?: number;
@@ -679,9 +687,18 @@ export class GradingSessionService {
       update.immediate();
       const updated = await this.getSession(sessionId);
       // SQLite commits both control records. A pending flag allows recovery if the metadata write is interrupted.
-      await this.writeIdentityMetadata(updated).catch(() => undefined);
+      try {
+        await this.writeIdentityMetadata(updated);
+      } catch {
+        throw new GradingIdentityMetadataPendingError();
+      }
       return updated;
     });
+  }
+
+  assertIdentityMetadataReady(sessionId: string): void {
+    if (this.database.prepare("SELECT 1 FROM grading_sessions WHERE id = ? AND identity_metadata_pending = 1").get(sessionId))
+      throw new GradingIdentityMetadataPendingError();
   }
 
   async recoverIdentityMetadata(): Promise<void> {
@@ -1341,6 +1358,7 @@ export class GradingSessionService {
         "The submission cannot be queued in its current state",
       );
     const reserve = this.database.transaction(() => {
+      this.assertIdentityMetadataReady(sessionId);
       if (!options.allowBatchReservation) {
         const hasBatchJobs = this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grading_batch_jobs'").get();
         if (hasBatchJobs && this.database.prepare("SELECT 1 FROM grading_batch_jobs WHERE session_id = ? LIMIT 1").get(sessionId))

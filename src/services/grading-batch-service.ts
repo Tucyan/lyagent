@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import Database from "better-sqlite3";
 import PQueue from "p-queue";
+import { GradingIdentityMetadataPendingError } from "./grading-session-service.js";
 import { GradingSummaryService, renderBatchCsv, type BatchResultSnapshot } from "./grading-summary-service.js";
 
 export type GradingBatchStatus = "draft" | "running" | "paused" | "completed";
@@ -240,12 +241,14 @@ export class GradingBatchService {
           const current = this.database.prepare("SELECT * FROM grading_sessions WHERE id = ?").get(member.id) as {
             grading_status: string;
             deletion_pending?: number;
+            identity_metadata_pending?: number;
             student_name?: string;
             student_number?: string;
             submission_title?: string | null;
           } | undefined;
           if (!current || current.deletion_pending === 1 || !["not_started", "failed", "cancelled"].includes(current.grading_status))
             throw new GradingBatchConflictError("A report is already being graded or has a result");
+          if (current.identity_metadata_pending === 1) throw new GradingIdentityMetadataPendingError();
           if (current.student_name !== undefined
             && (current.student_name !== member.studentName || current.student_number !== member.studentNumber || current.submission_title !== member.submissionTitle))
             throw new GradingBatchConflictError("A report identity changed while the batch was being created");
@@ -425,7 +428,7 @@ export class GradingBatchService {
     return this.getJob(jobId);
   }
 
-  async confirmJobFromList<T>(batchId: string, jobId: string, confirm: (job: GradingBatchJob) => Promise<T>): Promise<T> {
+  async confirmJob<T>(batchId: string, jobId: string, confirm: (job: GradingBatchJob) => Promise<T>): Promise<T> {
     return this.withJobMutation(jobId, async () => {
       const row = this.database.prepare("SELECT * FROM grading_batch_jobs WHERE id = ? AND batch_id = ?").get(jobId, batchId) as JobRow | undefined;
       if (!row) throw new GradingBatchJobNotFoundError();
@@ -448,6 +451,8 @@ export class GradingBatchService {
     const job = await this.getJob(jobId);
     if (!["failed", "needs_review"].includes(job.status)) throw new GradingBatchConflictError("Only a failed or needs-review job can retry");
     if (job.attemptCount >= job.maxAttempts) throw new GradingBatchConflictError("The grading job retry limit has been reached");
+    if (job.status === "needs_review" && (await this.dependencies.readResult(job.sessionId))?.reviewStatus === "confirmed")
+      throw new GradingBatchConflictError("A confirmed grading result cannot be retried");
     this.database.prepare(
       `UPDATE grading_batch_jobs SET status = 'pending', run_id = NULL, lease_owner = NULL,
        lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = ?`,
@@ -509,8 +514,8 @@ export class GradingBatchService {
   }
 
   async syncSessionResult(sessionId: string): Promise<void> {
-    const row = this.database.prepare("SELECT id, batch_id FROM grading_batch_jobs WHERE session_id = ?").get(sessionId) as Pick<JobRow, "id" | "batch_id"> | undefined;
-    if (row && await this.syncJobSnapshot(row.id)) await this.rebuildSummary(row.batch_id);
+    const job = this.findSessionJob(sessionId);
+    if (job && await this.syncJobSnapshot(job.id)) await this.rebuildSummary(job.batchId);
   }
 
   private async syncJobSnapshot(jobId: string): Promise<boolean> {
@@ -551,9 +556,13 @@ export class GradingBatchService {
     return owner && owner.auto_confirm_high_confidence === 1;
   }
 
+  findSessionJob(sessionId: string): { id: string; batchId: string } | undefined {
+    const row = this.database.prepare("SELECT id, batch_id FROM grading_batch_jobs WHERE session_id = ?").get(sessionId) as Pick<JobRow, "id" | "batch_id"> | undefined;
+    return row && { id: row.id, batchId: row.batch_id };
+  }
+
   owningBatchId(sessionId: string): string | undefined {
-    const job = this.database.prepare("SELECT batch_id FROM grading_batch_jobs WHERE session_id = ? LIMIT 1").get(sessionId) as { batch_id: string } | undefined;
-    return job?.batch_id;
+    return this.findSessionJob(sessionId)?.batchId;
   }
 
   assertDirectRunAllowed(sessionId: string): void {

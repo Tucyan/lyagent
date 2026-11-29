@@ -1,13 +1,15 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PiAssignmentGrader } from "../src/agents/assignment-grader/agent.js";
 import type { GradingAgentBuilder } from "../src/api/grading-routes.js";
 import { createServer } from "../src/api/server.js";
 import type { Rubric } from "../src/schemas/rubric.js";
+import { GradingBatchService } from "../src/services/grading-batch-service.js";
+import { GradingResultService } from "../src/services/grading-result-service.js";
 import {
   ConversionUnavailableError,
   type ConversionTaskStatus,
@@ -136,12 +138,31 @@ describe("grading API", () => {
     const item = detail.items[0];
     const identityUrl = `/api/grading/batch-uploads/${draft.id}/items/${item.id}/identity`;
     const identity = { studentName: "李晓明", studentNumber: "20260002", submissionTitle: "修正作业名" };
+    const initialSession = (await app.inject({ method: "GET", url: `/api/grading/sessions/${item.sessionId}` })).json();
+    const metadataPath = path.join(root, "assignments", assignmentId, "submissions", initialSession.batchId, initialSession.studentKey, "metadata.json");
+    const backupPath = `${metadataPath}.backup`;
+    await rename(metadataPath, backupPath);
+    try {
+      const interrupted = await app.inject({ method: "PATCH", url: identityUrl, payload: identity });
+      expect(interrupted.statusCode, interrupted.body).toBe(409);
+      expect(interrupted.json().code).toBe("GRADING_IDENTITY_METADATA_PENDING");
+      const commitBlocked = await app.inject({ method: "POST", url: `/api/grading/batch-uploads/${draft.id}/commit` });
+      expect(commitBlocked.statusCode, commitBlocked.body).toBe(409);
+      expect(commitBlocked.json().code).toBe("GRADING_IDENTITY_METADATA_PENDING");
+      for (const endpoint of ["runs", "messages"]) {
+        const runBlocked = await app.inject({ method: "POST", url: `/api/grading/sessions/${item.sessionId}/${endpoint}`, payload: { message: "批改这份报告" } });
+        expect(runBlocked.statusCode, runBlocked.body).toBe(409);
+        expect(runBlocked.json().code).toBe("GRADING_IDENTITY_METADATA_PENDING");
+      }
+    } finally {
+      await rename(backupPath, metadataPath);
+    }
     const edited = await app.inject({ method: "PATCH", url: identityUrl, payload: identity });
     expect(edited.statusCode, edited.body).toBe(200);
     expect(edited.json()).toMatchObject({ ...identity, status: "ready", sessionId: item.sessionId });
     const session = (await app.inject({ method: "GET", url: `/api/grading/sessions/${item.sessionId}` })).json();
     expect(session).toMatchObject({ ...identity, title: "李晓明 · 修正作业名", submissionVersion: 1 });
-    const metadata = JSON.parse(await readFile(path.join(root, "assignments", assignmentId, "submissions", session.batchId, session.studentKey, "metadata.json"), "utf8"));
+    const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
     expect(metadata).toMatchObject({ ...identity, studentKey: session.studentKey });
     const refreshed = (await app.inject({ method: "GET", url: `/api/grading/batch-uploads/${draft.id}` })).json();
     expect(refreshed.items[0]).toMatchObject({ ...identity, status: "ready" });
@@ -662,6 +683,49 @@ describe("grading API", () => {
     expect(summary).toContain(`${lowConfidenceJob.studentNumber},${lowConfidenceJob.studentName},${lowConfidenceJob.submissionTitle},8,10,0.5,待复核`);
     const savedResult = (await app.inject({ method: "GET", url: `/api/grading/sessions/${first.sessionId}` })).json();
     expect(savedResult.confirmed).toMatchObject({ confirmationMode: "manual", reviewNote: "在列表批量核对" });
+
+    const otherJob = updated.jobs.find((job: { id: string; requiresReview: boolean; reviewStatus: string }) =>
+      job.id !== stale.id && !job.requiresReview && job.reviewStatus === "needs_review");
+    for (const [job, confirmUrl] of [
+      [lowConfidenceJob, `/api/grading/batches/${batch.id}/jobs/${lowConfidenceJob.id}/confirm`],
+      [otherJob, `/api/grading/sessions/${otherJob.sessionId}/confirm`],
+    ]) {
+      const confirm = GradingResultService.prototype.confirm;
+      const retryJob = GradingBatchService.prototype.retryJob;
+      let allowConfirmation!: () => void;
+      let confirmationStarted!: () => void;
+      let retryStarted!: () => void;
+      const confirmationHeld = new Promise<void>((resolve) => { allowConfirmation = resolve; });
+      const reachedConfirmation = new Promise<void>((resolve) => { confirmationStarted = resolve; });
+      const reachedRetry = new Promise<void>((resolve) => { retryStarted = resolve; });
+      const confirmSpy = vi.spyOn(GradingResultService.prototype, "confirm").mockImplementation(async function (this: GradingResultService, sessionId, payload) {
+        confirmationStarted();
+        await confirmationHeld;
+        return confirm.call(this, sessionId, payload);
+      });
+      const retrySpy = vi.spyOn(GradingBatchService.prototype, "retryJob").mockImplementation(function (this: GradingBatchService, jobId, options) {
+        retryStarted();
+        return retryJob.call(this, jobId, options);
+      });
+      try {
+        const payload = { expectedVersion: job.resultVersion, reviewNote: "已人工核对", acknowledgedReasons: job.reviewReasons };
+        const confirming = app.inject({ method: "POST", url: confirmUrl, payload });
+        await reachedConfirmation;
+        const retrying = app.inject({ method: "POST", url: `/api/grading/batches/${batch.id}/jobs/${job.id}/retry` });
+        await reachedRetry;
+        allowConfirmation();
+        const [confirmation, retry] = await Promise.all([confirming, retrying]);
+        expect(confirmation.statusCode, confirmation.body).toBe(200);
+        expect(retry.statusCode, retry.body).toBe(409);
+        const again = await app.inject({ method: "POST", url: confirmUrl, payload });
+        expect(again.statusCode, again.body).toBe(200);
+        expect(again.json().resultHash).toBe(confirmation.json().resultHash);
+      } finally {
+        allowConfirmation();
+        confirmSpy.mockRestore();
+        retrySpy.mockRestore();
+      }
+    }
     await app.close();
   }, 30_000);
 

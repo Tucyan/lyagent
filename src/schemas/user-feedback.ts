@@ -23,6 +23,7 @@ const errors: Record<string, string> = {
   RUBRIC_STATE_ERROR: "当前评分标准暂不能执行此操作。请重新打开会话查看状态；要修改定稿版本，请先点击“创建修订”。",
   RUBRIC_NOT_FOUND: "评分标准会话已不存在。请选择其他会话，或创建新的评分标准。",
   BATCH_JOB_NOT_FOUND: "该作业已不在当前批次，请刷新批次详情。",
+  GRADING_IDENTITY_METADATA_PENDING: "身份与作业名称暂未同步到报告。请在上传草稿中重新保存该报告的身份后，再创建批次或开始批改。",
   GRADING_REVIEW_REQUIRED: "有作业存在复核提示，请进入复核工作台逐份确认。",
   GRADING_CONFLICT: "当前会话状态已变化或仍有任务在处理。请等待任务结束并重新打开会话；已确认内容需要通过“创建修订”修改，批次成员请在批量工作台操作。",
   GRADING_BATCH_CONFLICT: "批次状态已变化。请刷新详情并查看当前状态；运行中的任务请先暂停，再进行修改。",
