@@ -68,17 +68,21 @@ export class CourseKnowledgeService {
     const normalizedQuery = this.parse(searchQuerySchema, query).toLocaleLowerCase();
     const page = this.parse(paginationSchema, { offset, maxResults });
     const results: KnowledgeSearchResult[] = [];
+    let skipped = 0;
     for (const document of this.documentsByPath.values()) {
       const content = await this.readDocument(document.path);
       const lines = content.split(/\r?\n/);
-      for (let index = 0; index < lines.length; index += 1) {
+      for (let index = 0; index < lines.length && results.length < page.maxResults; index += 1) {
         const line = lines[index] ?? "";
-        if (`${document.path}\n${document.title}\n${line}`.toLocaleLowerCase().includes(normalizedQuery)) {
-          results.push({ path: document.path, title: document.title, startLine: index + 1, endLine: index + 1, excerpt: line.slice(0, 300) });
+        if (!`${document.path}\n${document.title}\n${line}`.toLocaleLowerCase().includes(normalizedQuery)) continue;
+        if (skipped < page.offset) {
+          skipped += 1;
+          continue;
         }
+        results.push({ path: document.path, title: document.title, startLine: index + 1, endLine: index + 1, excerpt: line.slice(0, 300) });
       }
     }
-    return results.slice(page.offset, page.offset + page.maxResults);
+    return results;
   }
 
   async readLines(documentPath: string, startLine: number, endLine: number): Promise<KnowledgeLineRange> {

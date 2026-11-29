@@ -86,7 +86,8 @@ interface StoredReleaseManifest {
 export type DraftOperation =
   | { type: "rename"; path: string; name: string }
   | { type: "move"; path: string; directory: string }
-  | { type: "delete"; path: string };
+  | { type: "delete"; path: string }
+  | { type: "create"; path: string; title?: string | undefined; content?: string | undefined };
 
 interface StoredImport extends ImportRecord {
   sections: SourceSection[];
@@ -96,8 +97,13 @@ interface StoredDraft extends DraftSummary {
   plan: KnowledgePlan;
 }
 
+type DraftErrorCode = "DRAFT_EMPTY" | "DRAFT_PATH_INVALID" | "DRAFT_PATH_DUPLICATE" | "DRAFT_DOCUMENT_TOO_LARGE"
+  | "DRAFT_DOCUMENT_NOT_FOUND" | "DRAFT_ALREADY_PUBLISHED";
+
+const draftLocks = new Map<string, Promise<unknown>>();
+
 export class KnowledgeReleaseError extends Error {
-  constructor(message: string) {
+  constructor(message: string, public readonly code?: DraftErrorCode) {
     super(message);
     this.name = "KnowledgeReleaseError";
   }
@@ -208,7 +214,7 @@ export class MaterialService {
     }
   }
 
-  async createImport(courseId: string, files: Array<{ relativePath: string; content: string }>): Promise<ImportRecord> {
+  async createImport(courseId: string, files: Array<{ relativePath: string; content: string }>, baseReleaseId?: string): Promise<ImportRecord> {
     await this.getCourse(courseId);
     if (files.length === 0 || files.length > 200) throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
     const sourceFiles = [...new Set(files.map((file) => file.relativePath))].sort();
@@ -232,6 +238,7 @@ export class MaterialService {
       sourceFiles,
       sections,
       draftVersion: 0,
+      ...(baseReleaseId ? { baseReleaseId } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -247,17 +254,18 @@ export class MaterialService {
 
   async listDrafts(courseId: string): Promise<ImportRecord[]> {
     await this.getCourse(courseId);
-    try {
-      const entries = await this.filesystem.listDirectories("inbox/materials");
-      const drafts = await Promise.all(entries.map(async (importId) => this.readImport(importId)));
-      return drafts
-        .filter((imported) => imported.courseId === courseId && imported.status === "ready")
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-        .map(({ sections: _sections, ...imported }) => imported);
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
+    const entries = await this.filesystem.listDirectories("inbox/materials");
+    const drafts = await Promise.all(entries.map(async (importId) => {
+      try {
+        const { sections: _sections, ...imported } = await this.readImport(importId);
+        return imported.courseId === courseId && imported.status === "ready" ? imported : undefined;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        return undefined;
+      }
+    }));
+    return drafts.filter((imported) => imported !== undefined)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   }
 
   async getSourceSections(courseId: string, importId: string): Promise<SourceSection[]> {
@@ -266,132 +274,160 @@ export class MaterialService {
     return imported.sections.map(({ content, ...section }) => ({ ...section, content }));
   }
 
-  async renderPlan(courseId: string, importId: string, plan: KnowledgePlan, documentContents?: readonly string[]): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
-    const tree = validatePlan(imported.sections, plan);
-    const nextVersion = imported.draftVersion + 1;
-    const staging = this.stagingRelativeDirectory(courseId, importId);
-    const temporary = `${staging}.tmp-${randomUUID()}`;
-    if (await this.filesystem.directoryExists(temporary)) await this.filesystem.removeDirectory(temporary);
-    await this.filesystem.ensureDirectory(temporary);
-    for (const [index, document] of plan.documents.entries()) {
-      const content = documentContents?.[index]
-        ?? document.sectionIds.map((id) => imported.sections.find((section) => section.id === id)?.content ?? "").join("\n");
-      await this.filesystem.writeText(`${temporary}/${document.path}`, content);
-    }
-    const contentEntries = await this.calculateManifestEntries(temporary, tree);
-    const manifestHash = hashJson(contentEntries);
-    const draft: StoredDraft = { version: nextVersion, manifestHash, tree, plan };
-    await this.filesystem.writeText(`${temporary}/index/tree.json`, this.stringify(tree));
-    await this.filesystem.writeText(`${temporary}/index/manifest.json`, this.stringify({ manifestHash, files: tree.map((entry) => entry.path), entries: contentEntries }));
-    await this.filesystem.writeText(`${temporary}/index/draft.json`, this.stringify(draft));
-    if (await this.filesystem.directoryExists(staging)) await this.filesystem.removeDirectory(staging);
-    await this.filesystem.moveDirectory(temporary, staging);
+  async createManualDraft(courseId: string, file: { relativePath: string; content: string }): Promise<ImportRecord> {
+    const relativePath = file.relativePath.replaceAll("\\", "/");
+    validateDocumentPath(relativePath);
+    const created = await this.createImport(courseId, [{ ...file, relativePath }]);
+    return this.withDraftLock(created.id, async () => {
+      const imported = await this.readImport(created.id);
+      const documents = [{
+        path: relativePath,
+        title: handoutTitle(relativePath, file.content),
+        sectionIds: imported.sections.map(({ id }) => id),
+      }];
+      const draft = await this.commitManualDraft(courseId, imported, documents, [file.content]);
+      const { sections: _sections, ...summary } = imported;
+      return { ...summary, status: "ready", draftVersion: draft.version, manifestHash: draft.manifestHash };
+    });
+  }
 
-    const updated: StoredImport = { ...imported, status: "ready", draftVersion: nextVersion, manifestHash, updatedAt: new Date().toISOString() };
-    await this.writeImport(updated);
-    return draft;
+  async renderPlan(courseId: string, importId: string, plan: KnowledgePlan, documentContents?: readonly string[], expectedVersion?: number): Promise<DraftSummary> {
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited", "DRAFT_ALREADY_PUBLISHED");
+      if (expectedVersion !== undefined && imported.draftVersion !== expectedVersion)
+        throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+      const tree = validatePlan(imported.sections, plan);
+      const sections = new Map(imported.sections.map((section) => [section.id, section.content]));
+      const contents = plan.documents.map((document, index) => documentContents?.[index]
+        ?? document.sectionIds.map((id) => sections.get(id) ?? "").join("\n"));
+      return this.commitDraft(courseId, imported, plan, tree, contents);
+    });
   }
 
   async getDraft(courseId: string, importId: string): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
-    return this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      return this.readReadyDraft(courseId, imported);
+    });
   }
 
   async editDraft(courseId: string, importId: string, expectedVersion: number, operations: DraftOperation[]): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
-    const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
-    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
-    const currentContents = await Promise.all(draft.plan.documents.map((document) => this.readDraftContent(courseId, importId, document.path)));
-    const documents = draft.plan.documents.map((document) => ({ ...document, sectionIds: [...document.sectionIds] }));
-    for (const operation of operations) {
-      const index = documents.findIndex((document) => document.path === operation.path);
-      if (index < 0) throw new KnowledgeReleaseError(`Draft document does not exist: ${operation.path}`);
-      const document = documents[index];
-      if (!document) throw new KnowledgeReleaseError("Draft document does not exist");
-      if (operation.type === "delete") {
-        throw new KnowledgeReleaseError("Documents containing source sections cannot be deleted; use rerun to restore the source-complete draft");
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      const draft = await this.readReadyDraft(courseId, imported);
+      if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+      const currentContents = await Promise.all(draft.plan.documents.map(({ path: documentPath }) =>
+        this.filesystem.readText(this.stagingFile(courseId, importId, documentPath))));
+      const documents = draft.plan.documents.map((document) => ({ ...document }));
+      for (const operation of operations) {
+        if (operation.type === "create") {
+          const content = operation.content ?? "";
+          documents.push({ path: operation.path, title: operation.title ?? handoutTitle(operation.path, content), sectionIds: [] });
+          currentContents.push(content);
+          continue;
+        }
+        const index = documents.findIndex((document) => document.path === operation.path);
+        const document = documents[index];
+        if (!document) throw new KnowledgeReleaseError("Draft document does not exist", "DRAFT_DOCUMENT_NOT_FOUND");
+        if (operation.type === "delete") {
+          documents.splice(index, 1);
+          currentContents.splice(index, 1);
+          continue;
+        }
+        const directory = operation.type === "move" ? operation.directory : path.posix.dirname(document.path);
+        const name = operation.type === "rename" ? operation.name : path.posix.basename(document.path);
+        if (/[\\/]/.test(name)) throw new KnowledgeReleaseError("Invalid knowledge document path", "DRAFT_PATH_INVALID");
+        documents[index] = { ...document, path: directory === "." ? name : `${directory}/${name}` };
       }
-      const directory = operation.type === "move" ? operation.directory : path.posix.dirname(document.path);
-      const name = operation.type === "rename" ? operation.name : path.posix.basename(document.path);
-      documents[index] = { ...document, path: directory === "." ? name : `${directory}/${name}` };
-    }
-    return this.renderPlan(courseId, importId, { documents }, currentContents);
+      return this.commitManualDraft(courseId, imported, documents, currentContents);
+    });
   }
 
   async updateDraftContent(courseId: string, importId: string, expectedVersion: number, relativePath: string, content: string): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
-    if (Buffer.byteLength(content) > 10 * 1024 * 1024) throw new KnowledgeReleaseError(`File is too large: ${relativePath}`);
-    const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
-    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
-    if (!draft.tree.some((entry) => entry.path === relativePath)) {
-      throw new KnowledgeReleaseError(`Draft document does not exist: ${relativePath}`);
-    }
-
-    const staging = this.stagingRelativeDirectory(courseId, importId);
-    await this.filesystem.writeText(`${staging}/${relativePath}`, content);
-    const nextVersion = draft.version + 1;
-    const contentEntries = await this.calculateManifestEntries(staging, draft.tree);
-    const manifestHash = hashJson(contentEntries);
-    const updatedDraft: StoredDraft = { ...draft, version: nextVersion, manifestHash };
-    await this.filesystem.writeText(`${staging}/index/manifest.json`, this.stringify({ manifestHash, files: draft.tree.map((entry) => entry.path), entries: contentEntries }));
-    await this.filesystem.writeText(`${staging}/index/draft.json`, this.stringify(updatedDraft));
-    await this.writeImport({
-      ...imported,
-      draftVersion: nextVersion,
-      manifestHash,
-      updatedAt: new Date().toISOString(),
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      const draft = await this.readReadyDraft(courseId, imported);
+      if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+      if (!draft.tree.some((entry) => entry.path === relativePath))
+        throw new KnowledgeReleaseError("Draft document does not exist", "DRAFT_DOCUMENT_NOT_FOUND");
+      const contents = await Promise.all(draft.plan.documents.map(({ path: documentPath }) => documentPath.replaceAll("\\", "/") === relativePath
+        ? content
+        : this.filesystem.readText(this.stagingFile(courseId, importId, documentPath))));
+      return this.commitManualDraft(courseId, imported, draft.plan.documents, contents);
     });
-    return updatedDraft;
+  }
+
+  async deleteDraft(courseId: string, importId: string): Promise<void> {
+    return this.withDraftLock(importId, async () => {
+      const source = `inbox/materials/${importId}`;
+      const sourceTrash = `inbox/removed-materials/${importId}`;
+      const staging = this.stagingRelativeDirectory(courseId, importId);
+      const stagingTrash = this.removedDraftDirectory(courseId, importId);
+      const hasSource = await this.filesystem.directoryExists(source);
+      const imported = hasSource ? await this.readImport(importId) : await this.readJson<StoredImport>(`${sourceTrash}/import.json`);
+      this.assertImportCourse(imported, courseId);
+      if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be deleted", "DRAFT_ALREADY_PUBLISHED");
+
+      if (hasSource) {
+        await this.recoverDraftStaging(courseId, imported);
+        const hasStaging = await this.filesystem.directoryExists(staging);
+        if (hasStaging) await this.filesystem.moveDirectory(staging, stagingTrash);
+        try {
+          await this.filesystem.moveDirectory(source, sourceTrash);
+        } catch (error) {
+          if (hasStaging) await this.filesystem.moveDirectory(stagingTrash, staging);
+          throw error;
+        }
+      }
+      await this.removeDirectoryIfPresent(`${staging}.next`);
+      await this.removeDirectoryIfPresent(stagingTrash);
+      await this.removeDirectoryIfPresent(sourceTrash);
+    });
   }
 
   async publish(courseId: string, importId: string, expectedVersion: number, expectedManifestHash: string): Promise<KnowledgeRelease> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    if (imported.status !== "ready") throw new KnowledgeReleaseError("Only ready imports can be published");
-    const draft = await this.getDraft(courseId, importId);
-    if (draft.version !== expectedVersion || draft.manifestHash !== expectedManifestHash) {
-      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
-    }
-    await this.validateDraftLinks(courseId, importId, draft.tree);
-    const staging = this.stagingRelativeDirectory(courseId, importId);
-    const draftManifest = await this.readJson<StoredReleaseManifest>(this.stagingFile(courseId, importId, "index/manifest.json"));
-    const contentEntries = isContentManifest(draftManifest.entries, draft.tree)
-      ? draftManifest.entries
-      : await this.calculateManifestEntries(staging, draft.tree);
-    if (hashJson(contentEntries) !== draft.manifestHash)
-      throw new KnowledgeReleaseError("Draft content manifest does not match its content");
-    const treeHash = hashJson(draft.tree);
-    const files = draft.tree.map(({ path: targetPath }) => targetPath);
-    const manifestIndex = { contentManifestHash: draft.manifestHash, treeHash, files, entries: contentEntries };
-    const manifestIndexHash = hashJson(manifestIndex);
-    const release: KnowledgeRelease = {
-      id: randomUUID(),
-      courseId,
-      importId,
-      manifestHash: hashJson({ manifestIndexHash, treeHash }),
-      treeHash,
-      createdAt: new Date().toISOString(),
-    };
-    const releaseDirectory = this.releaseRelativeDirectory(courseId, release.id);
-    await this.filesystem.moveDirectory(staging, releaseDirectory);
-    await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/release.json"), this.stringify(release));
-    await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/manifest.json"), this.stringify({
-      manifestHash: release.manifestHash,
-      ...manifestIndex,
-      manifestIndexHash,
-    }));
-    await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId: release.id, manifestHash: release.manifestHash }));
-    await this.writeImport({ ...imported, status: "published", updatedAt: new Date().toISOString() });
-    return release;
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      if (imported.status !== "ready") throw new KnowledgeReleaseError("Only ready imports can be published");
+      const draft = await this.readReadyDraft(courseId, imported);
+      if (draft.version !== expectedVersion || draft.manifestHash !== expectedManifestHash) {
+        throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
+      }
+      await this.validateDraftLinks(courseId, importId, draft.tree);
+      const staging = this.stagingRelativeDirectory(courseId, importId);
+      const contentEntries = await this.calculateManifestEntries(staging, draft.tree);
+      if (hashJson(contentEntries) !== draft.manifestHash)
+        throw new KnowledgeReleaseError("Draft content manifest does not match its content");
+      const treeHash = hashJson(draft.tree);
+      const files = draft.tree.map(({ path: targetPath }) => targetPath);
+      const manifestIndex = { contentManifestHash: draft.manifestHash, treeHash, files, entries: contentEntries };
+      const manifestIndexHash = hashJson(manifestIndex);
+      const release: KnowledgeRelease = {
+        id: randomUUID(),
+        courseId,
+        importId,
+        manifestHash: hashJson({ manifestIndexHash, treeHash }),
+        treeHash,
+        createdAt: new Date().toISOString(),
+      };
+      const releaseDirectory = this.releaseRelativeDirectory(courseId, release.id);
+      await this.filesystem.moveDirectory(staging, releaseDirectory);
+      await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/release.json"), this.stringify(release));
+      await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/manifest.json"), this.stringify({
+        manifestHash: release.manifestHash,
+        ...manifestIndex,
+        manifestIndexHash,
+      }));
+      await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId: release.id, manifestHash: release.manifestHash }));
+      await this.writeImport({ ...imported, status: "published", updatedAt: new Date().toISOString() });
+      return release;
+    });
   }
 
   async getActiveRelease(courseId: string): Promise<KnowledgeRelease | undefined> {
@@ -436,7 +472,7 @@ export class MaterialService {
       relativePath: entry.path,
       content: await this.readReleaseContent(courseId, releaseId, entry.path),
     })));
-    const created = await this.createImport(courseId, files);
+    const created = await this.createImport(courseId, files, releaseId);
     const sections = await this.getSourceSections(courseId, created.id);
     const draft = await this.renderPlan(courseId, created.id, {
       documents: tree.map((entry) => ({
@@ -444,11 +480,8 @@ export class MaterialService {
         title: entry.title,
         sectionIds: sections.filter((section) => section.sourcePath === entry.path).map((section) => section.id),
       })),
-    });
-    const stored = await this.readImport(created.id);
-    const updated: StoredImport = { ...stored, baseReleaseId: releaseId };
-    await this.writeImport(updated);
-    const { sections: _sections, ...imported } = updated;
+    }, files.map(({ content }) => content));
+    const { sections: _sections, ...imported } = await this.readImport(created.id);
     return { imported, draft };
   }
 
@@ -540,15 +573,119 @@ export class MaterialService {
   }
 
   async readDraftContent(courseId: string, importId: string, relativePath: string): Promise<string> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
-    return this.filesystem.readText(this.stagingFile(courseId, importId, relativePath));
+    return this.withDraftLock(importId, async () => {
+      const imported = await this.readImport(importId);
+      this.assertImportCourse(imported, courseId);
+      const draft = await this.readReadyDraft(courseId, imported);
+      if (!draft.tree.some((entry) => entry.path === relativePath))
+        throw new KnowledgeReleaseError("Draft document does not exist", "DRAFT_DOCUMENT_NOT_FOUND");
+      return this.filesystem.readText(this.stagingFile(courseId, importId, relativePath));
+    });
+  }
+
+  private async readReadyDraft(courseId: string, imported: StoredImport): Promise<StoredDraft> {
+    if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
+    await this.recoverDraftStaging(courseId, imported);
+    return this.readJson<StoredDraft>(this.stagingFile(courseId, imported.id, "index/draft.json"));
+  }
+
+  private async recoverDraftStaging(courseId: string, imported: StoredImport): Promise<void> {
+    const staging = this.stagingRelativeDirectory(courseId, imported.id);
+    const backup = `${staging}.previous`;
+    const interruptedDelete = this.removedDraftDirectory(courseId, imported.id);
+    if (await this.filesystem.directoryExists(interruptedDelete) && !await this.filesystem.directoryExists(staging))
+      await this.filesystem.moveDirectory(interruptedDelete, staging);
+    if (!await this.filesystem.directoryExists(backup)) return;
+    const hasStaging = await this.filesystem.directoryExists(staging);
+    if (hasStaging) {
+      const draft = await this.readJson<StoredDraft>(`${staging}/index/draft.json`);
+      if (draft.version === imported.draftVersion && draft.manifestHash === imported.manifestHash) {
+        await this.filesystem.removeDirectory(backup);
+        return;
+      }
+      await this.filesystem.removeDirectory(staging);
+    }
+    await this.filesystem.moveDirectory(backup, staging);
+  }
+
+  private async withDraftLock<T>(importId: string, action: () => Promise<T>): Promise<T> {
+    const key = `${process.platform === "win32" ? this.root.toLowerCase() : this.root}:${importId.toLowerCase()}`;
+    const pending = (draftLocks.get(key) ?? Promise.resolve()).then(action);
+    const tail = pending.catch(() => undefined);
+    draftLocks.set(key, tail);
+    try {
+      return await pending;
+    } finally {
+      if (draftLocks.get(key) === tail) draftLocks.delete(key);
+    }
+  }
+
+  private async commitManualDraft(courseId: string, imported: StoredImport, documents: KnowledgePlan["documents"], contents: string[]): Promise<DraftSummary> {
+    if (documents.length === 0) throw new KnowledgeReleaseError("Draft must keep at least one document", "DRAFT_EMPTY");
+    const plan = { documents: documents.map((document) => ({ ...document, path: document.path.replaceAll("\\", "/") })) };
+    const paths = new Set<string>();
+    const tree: KnowledgeTreeEntry[] = plan.documents.map((document) => {
+      if (!document.title.trim()) throw new KnowledgeReleaseError("Document title is required");
+      validateDocumentPath(document.path);
+      const key = document.path.toLowerCase();
+      if (paths.has(key)) throw new KnowledgeReleaseError(`Duplicate target path: ${document.path}`, "DRAFT_PATH_DUPLICATE");
+      paths.add(key);
+      return { path: document.path, type: "file", title: document.title.trim(), sourceSectionIds: [...document.sectionIds] };
+    });
+    return this.commitDraft(courseId, imported, plan, tree.sort((left, right) => left.path.localeCompare(right.path)), contents);
+  }
+
+  private async commitDraft(courseId: string, imported: StoredImport, plan: KnowledgePlan, tree: KnowledgeTreeEntry[], contents: string[]): Promise<DraftSummary> {
+    const nextVersion = imported.draftVersion + 1;
+    const staging = this.stagingRelativeDirectory(courseId, imported.id);
+    await this.recoverDraftStaging(courseId, imported);
+    const temporary = `${staging}.next`;
+    const backup = `${staging}.previous`;
+    let previousMoved = false;
+    let replacementInstalled = false;
+    let committed = false;
+    try {
+      await this.removeDirectoryIfPresent(temporary);
+      await this.filesystem.ensureDirectory(temporary);
+      for (const [index, document] of plan.documents.entries()) {
+        const content = contents[index]!;
+        if (Buffer.byteLength(content) > 10 * 1024 * 1024)
+          throw new KnowledgeReleaseError(`File is too large: ${document.path}`, "DRAFT_DOCUMENT_TOO_LARGE");
+        await this.filesystem.writeText(`${temporary}/${document.path}`, content);
+      }
+      const entries = await this.calculateManifestEntries(temporary, tree);
+      const manifestHash = hashJson(entries);
+      const draft: StoredDraft = { version: nextVersion, manifestHash, tree, plan };
+      await this.filesystem.writeText(`${temporary}/index/tree.json`, this.stringify(tree));
+      await this.filesystem.writeText(`${temporary}/index/manifest.json`, this.stringify({ manifestHash, files: tree.map((entry) => entry.path), entries }));
+      await this.filesystem.writeText(`${temporary}/index/draft.json`, this.stringify(draft));
+      if (await this.filesystem.directoryExists(staging)) {
+        await this.filesystem.moveDirectory(staging, backup);
+        previousMoved = true;
+      }
+      await this.filesystem.moveDirectory(temporary, staging);
+      replacementInstalled = true;
+      await this.writeImport({ ...imported, status: "ready", draftVersion: nextVersion, manifestHash, updatedAt: new Date().toISOString() });
+      committed = true;
+      return draft;
+    } catch (error) {
+      if (replacementInstalled) await this.filesystem.moveDirectory(staging, temporary);
+      if (previousMoved) await this.filesystem.moveDirectory(backup, staging);
+      throw error;
+    } finally {
+      if (committed && previousMoved) await this.removeDirectoryIfPresent(backup).catch(() => undefined);
+      await this.removeDirectoryIfPresent(temporary).catch(() => undefined);
+    }
+  }
+
+  private async removeDirectoryIfPresent(relativePath: string): Promise<void> {
+    if (await this.filesystem.directoryExists(relativePath)) await this.filesystem.removeDirectory(relativePath);
   }
 
   private async validateDraftLinks(courseId: string, importId: string, tree: KnowledgeTreeEntry[]): Promise<void> {
     const paths = new Set(tree.map((entry) => entry.path.replaceAll("\\", "/")));
     for (const entry of tree) {
-      const text = await this.readDraftContent(courseId, importId, entry.path);
+      const text = await this.filesystem.readText(this.stagingFile(courseId, importId, entry.path));
       for (const target of markdownTargets(text)) {
         if (target.startsWith("#") || /^[a-z]+:\/\//i.test(target) || target.startsWith("mailto:")) continue;
         const decodedTarget = decodeURIComponent(target.split("#", 1)[0] ?? "");
@@ -605,6 +742,10 @@ export class MaterialService {
 
   private stagingRelativeDirectory(courseId: string, importId: string): string {
     return `knowledge/${courseId}/staging/${importId}`;
+  }
+
+  private removedDraftDirectory(courseId: string, importId: string): string {
+    return `knowledge/${courseId}/removed-drafts/${importId}`;
   }
 
   private stagingFile(courseId: string, importId: string, relativePath: string): string {
@@ -673,15 +814,21 @@ function markdownTargets(content: string): string[] {
   return [...content.matchAll(/!?(?:\[[^\]]*\])\(([^)\s]+)(?:\s+[^)]*)?\)/g)].map((match) => match[1] ?? "");
 }
 
+function handoutTitle(documentPath: string, content: string): string {
+  return /^#{1,6}[^\S\r\n]+(.+)$/m.exec(content)?.[1]?.trim() || path.posix.basename(documentPath);
+}
+
 function validateDocumentPath(documentPath: string): void {
   const segments = documentPath.split("/");
   if (
-    path.posix.isAbsolute(documentPath)
+    documentPath.length > 240
+    || path.posix.isAbsolute(documentPath)
     || path.win32.isAbsolute(documentPath)
-    || segments.some((segment) => segment.length === 0 || segment === "." || segment === ".." || segment.includes(":"))
+    || segments.some((segment) => !segment || /[<>:"|?*\x00-\x1f]/.test(segment) || /[ .]$/.test(segment)
+      || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(segment))
     || ![".md", ".markdown"].includes(path.posix.extname(documentPath).toLowerCase())
   ) {
-    throw new KnowledgeReleaseError(`Invalid knowledge document path: ${documentPath}`);
+    throw new KnowledgeReleaseError(`Invalid knowledge document path: ${documentPath}`, "DRAFT_PATH_INVALID");
   }
 }
 

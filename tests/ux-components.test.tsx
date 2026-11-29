@@ -61,7 +61,10 @@ describe("UX resilience and restrained feedback components", () => {
       }));
     });
 
-    const cancelButton = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent === "取消");
+    const backdrop = document.querySelector(".modal-backdrop");
+    expect(backdrop?.parentElement).toBe(document.body);
+    expect(container.querySelector("[role=dialog]")).toBeNull();
+    const cancelButton = Array.from(backdrop?.querySelectorAll("button") ?? []).find((btn) => btn.textContent === "取消");
     expect(document.activeElement).toBe(cancelButton);
 
     await act(async () => {

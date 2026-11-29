@@ -7,7 +7,7 @@ export const knowledgePathSchema = z.string().max(240).refine((value) => value =
 ), "Invalid knowledge path");
 
 export const searchQuerySchema = z.string().trim().min(1).max(120);
-export const paginationSchema = z.object({ offset: z.number().int().min(0).max(10_000), maxResults: z.number().int().min(1).max(10) });
+export const paginationSchema = z.object({ offset: z.number().int().min(0).max(10_000), maxResults: z.number().int().min(1).max(20) });
 export const lineRangeSchema = z.object({ startLine: z.number().int().min(1), endLine: z.number().int().min(1) }).refine((range) => range.endLine >= range.startLine, "Invalid line range");
 
 export interface KnowledgeDocument {

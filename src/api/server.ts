@@ -6,6 +6,7 @@ import { ZodError, z } from "zod";
 import { sseComment, sseFrame } from "./streaming/sse.js";
 import type { PiCourseQaAgent } from "../agents/course-qa/agent.js";
 import { type CourseQaEvent } from "../schemas/qa-stream.js";
+import { paginationSchema, searchQuerySchema } from "../schemas/knowledge.js";
 import { KnowledgeAccessError, KnowledgeService } from "../services/knowledge-service.js";
 import { DashboardService } from "../services/dashboard-service.js";
 import { SessionNotFoundError, SessionService } from "../services/session-service.js";
@@ -93,11 +94,13 @@ const updateCourseSchema = createCourseSchema.partial().extend({ archived: z.boo
 const courseParamsSchema = z.object({ courseId: z.string().uuid().toLowerCase() });
 const courseListSchema = z.object({ includeArchived: z.enum(["true", "false"]).optional() });
 const importSchema = z.object({
+  manual: z.boolean().default(false),
   files: z.array(z.object({
     relativePath: z.string().min(1).max(240),
     content: z.string().max(10 * 1024 * 1024),
   })).min(1).max(200),
-});
+}).refine(({ manual, files }) => !manual || files.length === 1, { path: ["files"], message: "Manual drafts take one file" });
+const draftBodyLimit = 12 * 1024 * 1024;
 const publishSchema = z.object({ expectedVersion: z.number().int().nonnegative(), expectedManifestHash: z.string().regex(/^[a-f0-9]{64}$/) });
 const activateSchema = z.object({ releaseId: z.string().uuid() });
 const questionSchema = z.object({ question: z.string().trim().min(1).max(4_000), allowWebSearch: z.boolean().optional().default(false) });
@@ -108,6 +111,10 @@ const editSchema = z.object({
     z.object({ type: z.literal("rename"), path: z.string().min(1), name: z.string().min(1).max(160) }),
     z.object({ type: z.literal("move"), path: z.string().min(1), directory: z.string().min(1).max(200) }),
     z.object({ type: z.literal("delete"), path: z.string().min(1) }),
+    z.object({
+      type: z.literal("create"), path: z.string().min(1).max(240),
+      title: z.string().trim().min(1).max(240).optional(), content: z.string().max(10 * 1024 * 1024).optional(),
+    }),
   ])).min(1).max(20),
 });
 const contentEditSchema = z.object({
@@ -237,7 +244,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     if (error instanceof ZodError) return reply.code(400).send({ code: "VALIDATION_ERROR", message: "请求参数无效，请检查标出的字段", issues: error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) });
     if (error instanceof KnowledgeAccessError) return reply.code(error.code === "ACTIVE_RELEASE_NOT_FOUND" ? 409 : 422).send({ code: error.code, message: error.message });
     if (error instanceof SessionNotFoundError) return reply.code(404).send({ code: "SESSION_NOT_FOUND", message: error.message });
-    if (error instanceof KnowledgeReleaseError) return reply.code(error.message.includes("changed") ? 409 : 422).send({ code: error.message.includes("changed") ? "CONFLICT" : "KNOWLEDGE_ERROR", message: error.message });
+    if (error instanceof KnowledgeReleaseError) {
+      const conflict = error.message.includes("changed") || error.code === "DRAFT_ALREADY_PUBLISHED";
+      return reply.code(conflict ? 409 : 422).send({ code: error.code ?? (conflict ? "CONFLICT" : "KNOWLEDGE_ERROR"), message: error.message });
+    }
     if (error instanceof RubricConflictError) return reply.code(409).send({ code: "RUBRIC_CONFLICT", message: "The rubric draft has changed; refresh and try again" });
     if (error instanceof RubricCourseBindingError) return reply.code(422).send({ code: "RUBRIC_COURSE_BINDING_ERROR", message: error.message });
     if (error instanceof RubricValidationError) return reply.code(422).send({ code: "RUBRIC_VALIDATION_FAILED", errors: error.validation.errors, warnings: error.validation.warnings });
@@ -547,9 +557,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     });
   });
 
-  app.post("/api/courses/:courseId/imports", async (request, reply) => {
+  app.post("/api/courses/:courseId/imports", { bodyLimit: 110 * 1024 * 1024 }, async (request, reply) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const payload = importSchema.parse(request.body);
+    if (payload.manual) return reply.code(201).send(await materials.createManualDraft(courseId, payload.files[0]!));
     const imported = await materials.createImport(courseId, payload.files);
     const draft = await materials.renderPlan(courseId, imported.id, await planner(await materials.getSourceSections(courseId, imported.id)));
     return reply.code(201).send({ ...imported, draftVersion: draft.version, manifestHash: draft.manifestHash, status: "ready" });
@@ -558,6 +569,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/courses/:courseId/imports/:importId", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
     return materials.getImport(courseId, importId);
+  });
+  app.delete("/api/courses/:courseId/imports/:importId", async (request, reply) => {
+    const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
+    await materials.deleteDraft(courseId, importId);
+    return reply.code(204).send();
   });
   app.get("/api/courses/:courseId/imports/:importId/tree", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
@@ -568,19 +584,21 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { path: relativePath } = z.object({ path: z.string().min(1).max(240) }).parse(request.query);
     return { content: await materials.readDraftContent(courseId, importId, relativePath) };
   });
-  app.patch("/api/courses/:courseId/imports/:importId/content", async (request) => {
+  app.patch("/api/courses/:courseId/imports/:importId/content", { bodyLimit: draftBodyLimit }, async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
     const payload = contentEditSchema.parse(request.body);
     return materials.updateDraftContent(courseId, importId, payload.expectedVersion, payload.path, payload.content);
   });
-  app.patch("/api/courses/:courseId/imports/:importId/tree", async (request) => {
+  app.patch("/api/courses/:courseId/imports/:importId/tree", { bodyLimit: draftBodyLimit }, async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
     const payload = editSchema.parse(request.body);
     return materials.editDraft(courseId, importId, payload.expectedVersion, payload.operations);
   });
   app.post("/api/courses/:courseId/imports/:importId/rerun", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
-    return materials.renderPlan(courseId, importId, await planner(await materials.getSourceSections(courseId, importId)));
+    const imported = await materials.getImport(courseId, importId);
+    const plan = await planner(await materials.getSourceSections(courseId, importId));
+    return materials.renderPlan(courseId, importId, plan, undefined, imported.draftVersion);
   });
   app.post("/api/courses/:courseId/imports/:importId/publish", async (request, reply) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
@@ -599,6 +617,17 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/courses/:courseId/active", async (request) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     return materials.getActiveRelease(courseId);
+  });
+  app.get("/api/courses/:courseId/active/search", async (request) => {
+    const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
+    const { q, offset, maxResults } = z.object({
+      q: searchQuerySchema,
+      offset: z.coerce.number().pipe(paginationSchema.shape.offset).default(0),
+      maxResults: z.coerce.number().pipe(paginationSchema.shape.maxResults).default(20),
+    }).parse(request.query);
+    const courseKnowledge = await knowledge.forCourse(courseId);
+    const results = await courseKnowledge.search(q, offset, maxResults);
+    return { releaseId: courseKnowledge.release.id, query: q, totalDocuments: courseKnowledge.documents.length, results };
   });
   app.post("/api/courses/:courseId/active", async (request) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);

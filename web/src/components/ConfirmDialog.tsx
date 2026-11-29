@@ -1,4 +1,45 @@
 import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+export function ModalDialog({
+  open,
+  title,
+  busy = false,
+  onCancel,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  busy?: boolean;
+  onCancel(): void;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, busy, onCancel]);
+
+  if (!open) return null;
+  const dialog = <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
+    <section className="session-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="modal-header">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="modal-close" aria-label="关闭弹窗" disabled={busy} onClick={onCancel}>×</button>
+      </div>
+      {children}
+    </section>
+  </div>;
+  return typeof document !== "undefined" && document.body ? createPortal(dialog, document.body) : dialog;
+}
 
 export function ConfirmDialog({
   open,
@@ -27,32 +68,16 @@ export function ConfirmDialog({
   onConfirm(): void;
   onCancel(): void;
 }) {
-  const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || busy) return;
     const target = tone === "danger" ? cancelRef.current : confirmRef.current;
     target?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, tone, busy, onCancel]);
+  }, [open, tone, busy]);
 
-  if (!open) return null;
-
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
-    <section className="session-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <div className="modal-header">
-        <h2 id={titleId}>{title}</h2>
-        <button type="button" className="modal-close" aria-label="关闭弹窗" disabled={busy} onClick={onCancel}>×</button>
-      </div>
+  return <ModalDialog open={open} title={title} busy={busy} onCancel={onCancel}>
       <div className="modal-description">{typeof description === "string" ? <p>{description}</p> : description}</div>
       {details && details.length > 0 && <ul className="modal-detail-list">{details.map((item, index) => <li key={index}>{item}</li>)}</ul>}
       {error && <p className="modal-error" role="alert">{error}</p>}
@@ -62,8 +87,7 @@ export function ConfirmDialog({
           {busy ? "处理中…" : confirmLabel}
         </button>
       </div>
-    </section>
-  </div>;
+  </ModalDialog>;
 }
 
 export function PromptDialog({
@@ -99,35 +123,15 @@ export function PromptDialog({
   onConfirm(): void;
   onCancel(): void;
 }) {
-  const titleId = useId();
   const listId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onCancel]);
-
-  if (!open) return null;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!busy && value.trim()) onConfirm();
   };
 
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
-    <section className="session-modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+  return <ModalDialog open={open} title={title} busy={busy} onCancel={onCancel}>
       <form onSubmit={handleSubmit}>
-        <div className="modal-header">
-          <h2 id={titleId}>{title}</h2>
-          <button type="button" className="modal-close" aria-label="关闭弹窗" disabled={busy} onClick={onCancel}>×</button>
-        </div>
         {description && <p className="modal-hint">{description}</p>}
         <label>
           {label}
@@ -150,6 +154,5 @@ export function PromptDialog({
           <button type="submit" className="primary-button" disabled={busy || !value.trim()}>{busy ? "保存中…" : confirmLabel}</button>
         </div>
       </form>
-    </section>
-  </div>;
+  </ModalDialog>;
 }

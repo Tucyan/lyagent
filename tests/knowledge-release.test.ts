@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KnowledgeReleaseError, MaterialService } from "../src/services/material-service.js";
+import { SafeFilesystem } from "../src/core/safe-filesystem.js";
 import { KnowledgeService } from "../src/services/knowledge-service.js";
 
 const roots: string[] = [];
@@ -330,4 +331,132 @@ describe("knowledge release", () => {
     expect(renamed.tree).toEqual([expect.objectContaining({ path: "renamed.md" })]);
     expect(await service.readDraftContent(course.id, imported.id, "renamed.md")).toContain("Teacher revision");
   });
+  it("commits manual document creation and removal without changing the import sources", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("资料编辑");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First\nOriginal.\n" }]);
+    const plan = { documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }] };
+    const draft = await service.renderPlan(course.id, imported.id, plan);
+    await expect(service.editDraft(course.id, imported.id, draft.version, [
+      { type: "delete", path: "first.md" },
+    ])).rejects.toThrow("Draft must keep at least one document");
+    await expect(service.editDraft(course.id, imported.id, draft.version, [
+      { type: "create", path: "FIRST.md" },
+    ])).rejects.toThrow("Duplicate target path");
+    await expect(service.editDraft(course.id, imported.id, draft.version, [
+      { type: "create", path: "../escape.md" },
+    ])).rejects.toThrow("Invalid knowledge document path");
+
+    const edited = await service.editDraft(course.id, imported.id, draft.version, [
+      { type: "delete", path: "first.md" },
+      { type: "create", path: "work/week02.md", content: "# Week 2\nTeacher notes.\n" },
+    ]);
+    expect(edited).toMatchObject({
+      version: draft.version + 1,
+      tree: [{ path: "work/week02.md", title: "Week 2", sourceSectionIds: [] }],
+    });
+    expect(edited.manifestHash).not.toBe(draft.manifestHash);
+    expect(await service.getSourceSections(course.id, imported.id)).toMatchObject([{ id: "first.md#0" }]);
+    expect(await service.readDraftContent(course.id, imported.id, "work/week02.md")).toContain("Teacher notes");
+
+    const rerun = await service.renderPlan(course.id, imported.id, plan);
+    expect(rerun.tree).toEqual(draft.tree);
+    const ready = await service.editDraft(course.id, imported.id, rerun.version, [
+      { type: "create", path: "blank.md", title: "Blank" },
+    ]);
+    expect(await service.readDraftContent(course.id, imported.id, "blank.md")).toBe("");
+    const release = await service.publish(course.id, imported.id, ready.version, ready.manifestHash);
+    await expect(service.deleteDraft(course.id, imported.id)).rejects.toThrow("Published imports");
+    expect(await service.getReleaseTree(course.id, release.id)).toEqual(ready.tree);
+    expect(await service.readReleaseContent(course.id, release.id, "blank.md")).toBe("");
+  });
+
+  it("serializes edits against the same draft version across material service instances", async () => {
+    const service = await serviceForTest();
+    const other = new MaterialService(service.root);
+    const course = await service.createCourse("并发编辑");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+    const results = await Promise.allSettled([
+      service.editDraft(course.id, imported.id, draft.version, [{ type: "rename", path: "first.md", name: "renamed.md" }]),
+      other.updateDraftContent(course.id, imported.id, draft.version, "first.md", "# Edited"),
+    ]);
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(results.find(({ status }) => status === "rejected")).toMatchObject({
+      reason: { message: expect.stringContaining("Draft has changed") },
+    });
+    expect((await service.getDraft(course.id, imported.id)).version).toBe(draft.version + 1);
+  });
+
+  it("preserves the ready draft if updating import metadata fails during a manual change", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("回退草稿");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+    const original = SafeFilesystem.prototype.writeText;
+    const write = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(function (this: SafeFilesystem, relativePath, content) {
+      if (relativePath.endsWith("/import.json")) return Promise.reject(new Error("metadata unavailable"));
+      return original.call(this, relativePath, content);
+    });
+    try {
+      await expect(service.editDraft(course.id, imported.id, draft.version, [
+        { type: "rename", path: "first.md", name: "renamed.md" },
+      ])).rejects.toThrow("metadata unavailable");
+    } finally { write.mockRestore(); }
+
+    expect(await service.getDraft(course.id, imported.id)).toEqual(draft);
+    expect(await service.readDraftContent(course.id, imported.id, "first.md")).toBe("# First");
+    expect(await service.listDrafts(course.id)).toMatchObject([{ id: imported.id, draftVersion: draft.version }]);
+  });
+
+  it("recovers the last committed staging directory if an edit was interrupted between renames", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("恢复草稿");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+    const staging = path.join(service.root, "knowledge", course.id, "staging", imported.id);
+    await rename(staging, `${staging}.previous`);
+
+    const restarted = new MaterialService(service.root);
+    expect(await restarted.getDraft(course.id, imported.id)).toEqual(draft);
+    expect(await restarted.readDraftContent(course.id, imported.id, "first.md")).toBe("# First");
+  });
+
+  it("restores a ready draft if an interrupted deletion did not move its source", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("恢复删除");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+    const coursePath = path.join(service.root, "knowledge", course.id);
+    const removed = path.join(coursePath, "removed-drafts");
+    await mkdir(removed);
+    await rename(path.join(coursePath, "staging", imported.id), path.join(removed, imported.id));
+
+    expect(await new MaterialService(service.root).getDraft(course.id, imported.id)).toEqual(draft);
+  });
+
+  it("removes an unpublished draft and its source without affecting other courses", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("删除草稿");
+    const other = await service.createCourse("另一门课");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First" }]);
+    await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+    await expect(service.deleteDraft(other.id, imported.id)).rejects.toThrow("Import belongs to another course");
+    await service.deleteDraft(course.id, imported.id);
+    expect(await service.listDrafts(course.id)).toEqual([]);
+    await expect(service.getImport(course.id, imported.id)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(path.join(service.root, "inbox", "materials"))).toEqual([]);
+    expect(await readdir(path.join(service.root, "knowledge", course.id, "staging"))).toEqual([]);
+  });
+
 });
