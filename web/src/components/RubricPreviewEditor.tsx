@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  inferCriterionStep,
   normalizeRubric,
   toUnits,
   validateStepAligned,
@@ -173,14 +172,13 @@ export function toEditableV2(rubric: AnyRubricLike): RubricV2Value {
         })),
       };
     }
-    const step = inferCriterionStep(criterion.maxScore, criterion.levels);
     return {
       id: criterion.id,
       name: criterion.name,
       description: criterion.description,
       maxScore: criterion.maxScore,
       scoringType: "scored",
-      step,
+      step: criterion.step,
       evidenceRequired: criterion.evidenceRequired,
       ...(criterion.levels.length > 0 ? { levels: criterion.levels } : {}),
     };

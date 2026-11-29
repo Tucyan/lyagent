@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderRubricMarkdown, RubricConflictError, RubricService, RubricValidationError } from "../src/services/rubric-service.js";
 import { upgradeRubricV1ToV2, type Rubric } from "../src/schemas/rubric.js";
+import { validateDecisionDraftLocally } from "../src/schemas/rubric-engine.js";
 
 const roots: string[] = [];
 
@@ -69,6 +70,31 @@ describe("rubric versioning", () => {
     });
     await expect(service.getVersion(assignment.id, frozen.version)).resolves.toEqual(frozen);
     await expect(service.getDraft(assignment.id)).resolves.toBeUndefined();
+  });
+
+  it.each(["continuous", "range"] as const)("preserves hundredth-point scoring when cloning a legacy %s criterion", async (scorePolicy) => {
+    const service = await serviceForTest();
+    const assignment = await service.createAssignment({
+      title: "历史评分标准", totalScore: 100, requirements: "评价报告", sources: [],
+    });
+    const original: Rubric = {
+      ...rubric,
+      criteria: [{
+        ...rubric.criteria[0]!,
+        scorePolicy,
+        levels: [{ id: "all", minScore: 0, maxScore: 100, condition: "按完成度打分" }],
+      }],
+    };
+    await service.selectMode(assignment.id, "additive");
+    const draft = await service.createDraft(assignment.id, original);
+    const frozen = await service.freeze(assignment.id, draft.version, []);
+    const cloned = await service.cloneFrozenVersion({ sourceAssignmentId: assignment.id, version: frozen.version, targetCourseId: "target" });
+
+    const decisions = { criteria: [{ criterionId: "analysis", score: 82.25, reason: "符合四项要求" }] };
+    expect(validateDecisionDraftLocally(original, decisions)).toEqual({});
+    expect(validateDecisionDraftLocally(cloned.draft.rubric, decisions)).toEqual({});
+    expect(cloned.draft.rubric).toMatchObject({ schemaVersion: "2.0", criteria: [{ step: 0.01 }] });
+    await expect(service.getVersion(assignment.id, 1)).resolves.toEqual(frozen);
   });
 
   it("preserves historical scoring anchors in a cloned draft that must be corrected before freezing", async () => {

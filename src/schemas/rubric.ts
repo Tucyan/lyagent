@@ -1,12 +1,10 @@
 import { z } from "zod";
 import {
   calculateNormalizedRubricScore,
-  inferCriterionStep,
   normalizeRubric,
   toUnits,
   validateStepAligned,
   type RubricScoreInput,
-  type ScoreStep,
 } from "./rubric-engine.js";
 import {
   additiveRubricV1Schema,
@@ -374,7 +372,6 @@ export function upgradeRubricV1ToV2(rubric: RubricV1): RubricV2 {
         })),
       };
     }
-    const step: ScoreStep = inferCriterionStep(criterion.maxScore, criterion.levels);
     const levels = criterion.levels?.map((level) => ({
       id: level.id,
       minScore: level.minScore,
@@ -387,7 +384,8 @@ export function upgradeRubricV1ToV2(rubric: RubricV1): RubricV2 {
       description: criterion.description,
       maxScore: criterion.maxScore,
       scoringType: "scored",
-      step,
+      // v1 always allowed hundredth-point scores, even when anchor bounds were integers.
+      step: 0.01,
       evidenceRequired: criterion.evidenceRequired,
       ...(levels && levels.length > 0 ? { levels } : {}),
     };

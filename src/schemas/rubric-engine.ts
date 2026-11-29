@@ -443,14 +443,3 @@ export function validateDecisionDraftLocally(
 
   return errors;
 }
-
-export function inferCriterionStep(
-  maxScore: number,
-  levels?: ReadonlyArray<{ minScore?: number; maxScore?: number }>,
-): ScoreStep {
-  const values = [maxScore, ...(levels ?? []).flatMap((level) => [level.minScore ?? 0, level.maxScore ?? 0])];
-  if (values.every((value) => validateStepAligned(value, 1))) return 1;
-  if (values.every((value) => validateStepAligned(value, 0.5))) return 0.5;
-  if (values.every((value) => validateStepAligned(value, 0.1))) return 0.1;
-  return 0.01;
-}
