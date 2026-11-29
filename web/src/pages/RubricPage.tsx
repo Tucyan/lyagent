@@ -128,14 +128,14 @@ function RubricCloneDialog({ source, courses, courseId, onCopied, onCancel }: {
       {selectingSource ? <>
         <label>搜索定稿评分标准<input type="search" value={query} disabled={loading || copying} onChange={(event) => setQuery(event.target.value)} placeholder="输入评分标准或课程名称" /></label>
         {loading ? <p role="status">正在加载定稿评分标准…</p> : matching.length === 0 ? <p>没有可复制的评分标准。</p> : <label>来源评分标准
-          <select value={selected ? selectedId : ""} disabled={copying} onChange={(event) => setSelectedId(event.target.value)}>
+          <select aria-label="来源评分标准" value={selected ? selectedId : ""} disabled={copying} onChange={(event) => setSelectedId(event.target.value)}>
             <option value="">请选择定稿评分标准</option>
             {matching.map((item) => <option value={item.id} key={item.id}>{courseNames.get(item.courseId) ?? ""} · {item.title} · v{item.latestFrozenVersion}</option>)}
           </select>
         </label>}
       </> : <p>来源为「{source.title}」定稿版本 v{source.version}。</p>}
       <label>目标课程
-        <select value={targetCourseId} disabled={selectingSource || copying} onChange={(event) => setTargetCourseId(event.target.value)}>
+        <select aria-label="目标课程" value={targetCourseId} disabled={selectingSource || copying} onChange={(event) => setTargetCourseId(event.target.value)}>
           {courses.map((course) => <option value={course.id} key={course.id}>{course.name}</option>)}
         </select>
       </label>
