@@ -893,7 +893,9 @@ export class GradingBatchService {
         `);
       }
     }
-    this.database.pragma("user_version = 7");
+    // Grading sessions and batches migrate the same SQLite database.
+    if (Number(this.database.pragma("user_version", { simple: true })) < 7)
+      this.database.pragma("user_version = 7");
   }
 }
 

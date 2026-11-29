@@ -1407,6 +1407,7 @@ export class GradingSessionService {
         grading_status TEXT NOT NULL,
         active_run_id TEXT,
         deletion_pending INTEGER NOT NULL DEFAULT 0 CHECK (deletion_pending IN (0, 1)),
+        identity_metadata_pending INTEGER NOT NULL DEFAULT 0 CHECK (identity_metadata_pending IN (0, 1)),
         submission_version INTEGER,
         submission_hash TEXT,
         created_at TEXT NOT NULL,
@@ -1532,7 +1533,8 @@ export class GradingSessionService {
       this.database.exec(
         "ALTER TABLE grading_sessions ADD COLUMN auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1))",
       );
-    this.database.pragma("user_version = 6");
+    if (Number(this.database.pragma("user_version", { simple: true })) < 8)
+      this.database.pragma("user_version = 8");
   }
 
   private insertSession(session: GradingSession): void {

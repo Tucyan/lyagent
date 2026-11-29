@@ -177,6 +177,9 @@ describe("grading API", () => {
     await app.close();
 
     const reopened = await createServer({ workspaceRoot: root });
+    const migrated = new Database(path.join(root, "grading.sqlite"));
+    expect(migrated.pragma("user_version", { simple: true })).toBe(8);
+    migrated.close();
     const restored = await reopened.inject({ method: "GET", url: `/api/grading/batch-uploads/${draft.id}` });
     expect(restored.statusCode, restored.body).toBe(200);
     expect(restored.json()).toMatchObject({ status: "committed", committedBatchId: committed.json().id });

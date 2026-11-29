@@ -784,6 +784,7 @@ describe("GradingSessionService", () => {
     roots.push(root);
     const rubrics = new RubricService(root);
     const database = new Database(path.join(root, "grading.sqlite"));
+    database.pragma("user_version = 7");
     database.exec(`CREATE TABLE grading_sessions (
       id TEXT PRIMARY KEY, course_id TEXT NOT NULL, assignment_id TEXT NOT NULL, rubric_version INTEGER NOT NULL, rubric_hash TEXT NOT NULL,
       batch_id TEXT NOT NULL UNIQUE, student_key TEXT NOT NULL UNIQUE, student_name TEXT NOT NULL, student_number TEXT NOT NULL, title TEXT NOT NULL,
@@ -824,5 +825,10 @@ describe("GradingSessionService", () => {
       submissionTitleStatus: "pending",
     });
     service.close();
+    const migrated = new Database(path.join(root, "grading.sqlite"));
+    expect(migrated.pragma("user_version", { simple: true })).toBe(8);
+    expect(migrated.prepare("SELECT identity_metadata_pending FROM grading_sessions").get())
+      .toEqual({ identity_metadata_pending: 0 });
+    migrated.close();
   });
 });
