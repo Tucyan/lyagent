@@ -19,6 +19,10 @@ export class SubmissionTitleService {
 
   constructor(private readonly sessions: GradingSessionService, private readonly createAgent: SubmissionTitleAgentFactory) {}
 
+  isProcessing(sessionId: string): boolean {
+    return this.active.has(sessionId);
+  }
+
   async start(sessionId: string): Promise<GradingSession> {
     const session = await this.sessions.getSession(sessionId);
     if (

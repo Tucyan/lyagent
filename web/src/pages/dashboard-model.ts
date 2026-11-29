@@ -2,6 +2,9 @@ export type DashboardCourse = {
   id: string;
   name: string;
   createdAt: string;
+  archived: boolean;
+  archivedAt: string | null;
+  deletionPending?: true;
   knowledgeStatus: "published" | "unpublished" | "unavailable";
   activeRelease: { id: string; createdAt: string } | null;
   releaseCount: number;
@@ -40,6 +43,7 @@ export type DashboardSnapshot = {
   model: DashboardModelStatus;
   totals: {
     courses: number;
+    archivedCourses?: number;
     publishedCourses: number;
     activeDocuments: number;
     qaSessions: number;
@@ -190,12 +194,16 @@ export function systemReadinessSummary(
   };
 }
 
+export function activeDashboardCourses(courses: readonly DashboardCourse[]): DashboardCourse[] {
+  return courses.filter((course) => !course.archived && !course.deletionPending);
+}
+
 export function courseStatusPresentation(
   status: DashboardCourse["knowledgeStatus"],
-): { label: string; tone: DashboardCourse["knowledgeStatus"] } {
-  if (status === "published") return { label: "答疑已开启", tone: "published" };
-  if (status === "unpublished") return { label: "待发布资料", tone: "unpublished" };
-  return { label: "资料需重新发布", tone: "unavailable" };
+): { label: string; tone: DashboardCourse["knowledgeStatus"]; tooltip: string } {
+  if (status === "published") return { label: "答疑已开启", tone: "published", tooltip: "课程答疑已在使用当前发布的讲义" };
+  if (status === "unpublished") return { label: "待发布资料", tone: "unpublished", tooltip: "导入并发布第一份讲义后即可使用课程答疑" };
+  return { label: "资料需重新发布", tone: "unavailable", tooltip: "当前讲义未通过校验，请到资料库重新发布" };
 }
 
 export function activityPresentation(activity: DashboardActivity): {

@@ -8,6 +8,8 @@ export interface Course {
   id: string;
   name: string;
   createdAt: string;
+  archivedAt?: string;
+  deletionPending?: true;
 }
 
 export interface ImportRecord {
@@ -104,6 +106,7 @@ export class KnowledgeReleaseError extends Error {
 export class MaterialService {
   public readonly root: string;
   private readonly filesystem: SafeFilesystem;
+  private readonly courseUpdates = new Map<string, Promise<Course>>();
   private readonly verifiedLegacyContentHashes = new Map<string, ReadonlyMap<string, string>>();
 
   constructor(root: string) {
@@ -121,13 +124,86 @@ export class MaterialService {
     return course;
   }
 
-  async listCourses(): Promise<Course[]> {
-    try {
-      const entries = await this.filesystem.listDirectories("knowledge");
-      const courses = await Promise.all(entries.map(async (courseId) => this.getCourse(courseId)));
-      return courses.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+  async listCourses({ includeArchived = false }: { includeArchived?: boolean } = {}): Promise<Course[]> {
+    const [directories, deletionMarkers] = await Promise.all([
+      this.filesystem.listDirectories("knowledge"),
+      this.filesystem.listFiles("course-deletions"),
+    ]);
+    const ids = new Set([...directories, ...deletionMarkers.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5))]);
+    const courses = await Promise.all(Array.from(ids, async (id) => {
+      try { return await this.getCourse(id); }
+      catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      }
+    }));
+    return courses
+      .filter((course): course is Course => course !== undefined && (includeArchived || (!course.archivedAt && !course.deletionPending)))
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
+  async updateCourse(courseId: string, patch: { name?: string; archived?: boolean }): Promise<Course> {
+    const update = (this.courseUpdates.get(courseId) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const course = await this.getCourse(courseId);
+      if (patch.name !== undefined) {
+        const name = patch.name.trim();
+        if (!name || name.length > 100)
+          throw new KnowledgeReleaseError("Course name must be between 1 and 100 characters");
+        course.name = name;
+      }
+      if (patch.archived === true) course.archivedAt ??= new Date().toISOString();
+      if (patch.archived === false) delete course.archivedAt;
+      await this.filesystem.writeText(this.courseFile(courseId), this.stringify(course));
+      return course;
+    });
+    this.courseUpdates.set(courseId, update);
+    try { return await update; }
+    finally {
+      if (this.courseUpdates.get(courseId) === update) this.courseUpdates.delete(courseId);
+    }
+  }
+
+  async beginCourseDeletion(course: Course): Promise<void> {
+    if (!course.deletionPending)
+      await this.filesystem.writeText(this.deletionMarker(course.id), this.stringify({ ...course, deletionPending: true }));
+  }
+
+  async isCourseDeletionPending(courseId: string): Promise<boolean> {
+    return (await this.readDeletionMarker(courseId))?.deletionPending === true;
+  }
+
+  async deleteCourseKnowledge(courseId: string): Promise<void> {
+    const course = await this.getCourse(courseId);
+    for (const importId of await this.filesystem.listDirectories("inbox/materials")) {
+      let imported: StoredImport;
+      try { imported = await this.readImport(importId); }
+      catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      if (imported.courseId === course.id && imported.id === importId)
+        await this.filesystem.moveDirectory(`inbox/materials/${importId}`, `course-deletions/imports/${course.id}/${importId}`);
+    }
+    await this.removeCourseDirectory(`course-deletions/imports/${course.id}`);
+    await this.removeCourseDirectory(`knowledge/${course.id}`);
+    if (course.deletionPending) await this.filesystem.removeFile(this.deletionMarker(course.id));
+  }
+
+  private async removeCourseDirectory(directory: string): Promise<void> {
+    try { await this.filesystem.removeDirectory(directory); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+
+  private deletionMarker(courseId: string): string {
+    return `course-deletions/${courseId}.json`;
+  }
+
+  private async readDeletionMarker(courseId: string): Promise<Course | undefined> {
+    try { return await this.readJson<Course>(this.deletionMarker(courseId)); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
   }
@@ -493,8 +569,10 @@ export class MaterialService {
     })));
   }
 
-  private async getCourse(courseId: string): Promise<Course> {
-    return this.readJson<Course>(this.courseFile(courseId));
+  async getCourse(courseId: string): Promise<Course> {
+    const course = (await this.readDeletionMarker(courseId)) ?? await this.readJson<Course>(this.courseFile(courseId));
+    if (course.id !== courseId) throw new KnowledgeReleaseError("Course metadata does not match its directory");
+    return course;
   }
 
   private async readImport(importId: string): Promise<StoredImport> {

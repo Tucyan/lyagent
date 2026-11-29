@@ -8,6 +8,7 @@ const errors: Record<string, string> = {
   ACTIVE_RELEASE_NOT_FOUND: "当前课程没有可用的已发布资料。请到“课程资料库”导入资料并点击“发布并启用”，再新建答疑会话。",
   SESSION_RELEASE_CHANGED: "课程资料已更新。请点击“新建会话”使用当前资料；原会话记录仍然保留。",
   KNOWLEDGE_ERROR: "课程资料未通过校验。请到“课程资料库”选择可用的历史版本，或重新导入并发布资料。",
+  COURSE_DELETE_BLOCKED: "课程有任务正在进行或正在清理。请等待任务结束，或在课程总览重试永久删除。",
   CONFLICT: "资料草稿已更新。请先保留当前编辑内容，再重新打开草稿核对最新版本后保存。",
   RUBRIC_CONFLICT: "评分标准草稿已更新。请先保留当前编辑内容，再重新打开会话核对最新版本后保存。",
   RUBRIC_COURSE_BINDING_ERROR: "请先选择课程；如果列表为空，请先创建课程，再创建评分标准会话。",

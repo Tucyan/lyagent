@@ -707,6 +707,72 @@ export class GradingSessionService {
     this.database.prepare("UPDATE grading_sessions SET identity_metadata_pending = 0 WHERE id = ?").run(session.id);
   }
 
+  gradingResourceBinding(resource: string, id: string): { courseId?: string; assignmentId: string } | undefined {
+    const queryByResource = {
+      sessions: "SELECT course_id AS courseId, assignment_id AS assignmentId FROM grading_sessions WHERE id = ?",
+      batches: "SELECT course_id AS courseId, assignment_id AS assignmentId FROM grading_batches WHERE id = ?",
+      "batch-uploads": "SELECT assignment_id AS assignmentId FROM grading_batch_uploads WHERE id = ?",
+    };
+    if (!Object.hasOwn(queryByResource, resource)) return undefined;
+    const query = queryByResource[resource as keyof typeof queryByResource];
+    return query ? this.database.prepare(query).get(id) as { courseId?: string; assignmentId: string } | undefined : undefined;
+  }
+
+  courseDeletionTargets(courseId: string, assignmentIds: string[]): {
+    sessionIds: string[];
+    batchIds: string[];
+    uploadIds: string[];
+    active: boolean;
+  } {
+    const assignments = JSON.stringify(assignmentIds);
+    const sessionIds = this.database.prepare("SELECT id FROM grading_sessions WHERE course_id = ?").pluck().all(courseId) as string[];
+    const batchIds = this.database.prepare(
+      "SELECT id FROM grading_batches WHERE course_id = ? OR (course_id IS NULL AND assignment_id IN (SELECT value FROM json_each(?)))",
+    ).pluck().all(courseId, assignments) as string[];
+    const uploadIds = this.database.prepare(
+      "SELECT id FROM grading_batch_uploads WHERE assignment_id IN (SELECT value FROM json_each(?))",
+    ).pluck().all(assignments) as string[];
+    const activeSession = this.database.prepare(
+      `SELECT 1 FROM grading_sessions s WHERE s.course_id = ? AND s.deletion_pending = 0 AND (
+        s.conversion_status IN ('queued', 'running')
+        OR s.submission_title_status = 'resolving'
+        OR s.grading_status IN ('queued', 'running')
+        OR EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = s.id AND r.status IN ('queued', 'running'))
+      ) LIMIT 1`,
+    ).get(courseId);
+    const activeBatch = this.database.prepare(
+      `SELECT 1 FROM grading_batches b WHERE b.id IN (SELECT value FROM json_each(?)) AND (
+        b.status = 'running'
+        OR EXISTS (SELECT 1 FROM grading_batch_jobs j WHERE j.batch_id = b.id AND j.status = 'running')
+      ) LIMIT 1`,
+    ).get(JSON.stringify(batchIds));
+    const activeUpload = this.database.prepare(
+      "SELECT 1 FROM grading_batch_upload_items WHERE upload_id IN (SELECT value FROM json_each(?)) AND status IN ('converting', 'naming') LIMIT 1",
+    ).get(JSON.stringify(uploadIds));
+    return { sessionIds, batchIds, uploadIds, active: Boolean(activeSession || activeBatch || activeUpload) };
+  }
+
+  async deleteCourseData(courseId: string, targets: ReturnType<GradingSessionService["courseDeletionTargets"]>): Promise<void> {
+    this.database.prepare("UPDATE grading_sessions SET deletion_pending = 1 WHERE course_id = ?").run(courseId);
+    const directories = [
+      ...targets.uploadIds.map((id) => `batch-uploads/${id}`),
+      ...targets.batchIds.map((id) => `batch-grading/${id}`),
+    ];
+    for (const directory of directories) {
+      try { await this.filesystem.removeDirectory(directory); }
+      catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    this.database.transaction(() => {
+      const uploads = JSON.stringify(targets.uploadIds);
+      this.database.prepare("DELETE FROM grading_batch_upload_replacements WHERE upload_id IN (SELECT value FROM json_each(?))").run(uploads);
+      this.database.prepare("DELETE FROM grading_batch_uploads WHERE id IN (SELECT value FROM json_each(?))").run(uploads);
+      this.database.prepare("DELETE FROM grading_batches WHERE id IN (SELECT value FROM json_each(?))").run(JSON.stringify(targets.batchIds));
+    }).immediate();
+    for (const sessionId of targets.sessionIds) await this.deleteSession(sessionId);
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     return this.withSessionMutation(sessionId, () =>
       this.deleteSessionUnlocked(sessionId),

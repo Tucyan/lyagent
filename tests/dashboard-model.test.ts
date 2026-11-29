@@ -72,9 +72,9 @@ describe("dashboard teacher-friendly model", () => {
   });
 
   it("maps course status, headline summary, onboarding steps, and clickable activities into teacher language", () => {
-    expect(courseStatusPresentation("published")).toEqual({ label: "答疑已开启", tone: "published" });
-    expect(courseStatusPresentation("unpublished")).toEqual({ label: "待发布资料", tone: "unpublished" });
-    expect(courseStatusPresentation("unavailable")).toEqual({ label: "资料需重新发布", tone: "unavailable" });
+    expect(courseStatusPresentation("published")).toEqual({ label: "答疑已开启", tone: "published", tooltip: expect.any(String) });
+    expect(courseStatusPresentation("unpublished")).toEqual({ label: "待发布资料", tone: "unpublished", tooltip: expect.any(String) });
+    expect(courseStatusPresentation("unavailable")).toEqual({ label: "资料需重新发布", tone: "unavailable", tooltip: expect.any(String) });
 
     expect(dashboardHeadlineSummary({ courses: 0, publishedCourses: 0, activeDocuments: 0, qaSessions: 0 })).toContain("还没有创建课程");
     expect(dashboardHeadlineSummary({ courses: 3, publishedCourses: 2, activeDocuments: 12, qaSessions: 5 })).toBe("当前共有 3 门课程，其中 2 门已开启课程答疑。");

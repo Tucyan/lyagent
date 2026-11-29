@@ -20,7 +20,7 @@ export interface DashboardServiceDependencies {
 export interface DashboardSnapshot {
   generatedAt: string;
   model: { provider: string; model: string; configured: boolean };
-  totals: { courses: number; publishedCourses: number; activeDocuments: number; qaSessions: number };
+  totals: { courses: number; archivedCourses: number; publishedCourses: number; activeDocuments: number; qaSessions: number };
   courses: DashboardCourse[];
   recentActivity: DashboardActivity[];
 }
@@ -29,6 +29,9 @@ export interface DashboardCourse {
   id: string;
   name: string;
   createdAt: string;
+  archived: boolean;
+  archivedAt: string | null;
+  deletionPending?: true;
   knowledgeStatus: DashboardKnowledgeStatus;
   activeRelease: { id: string; createdAt: string } | null;
   releaseCount: number;
@@ -64,13 +67,15 @@ export class DashboardService {
   }
 
   async snapshot(): Promise<DashboardSnapshot> {
-    const courses = await this.materials.listCourses();
+    const courses = await this.materials.listCourses({ includeArchived: true });
     const gradingByCourse = this.dependencies.summarizeGradingByCourse?.() ?? {};
     const details = await Promise.all(
       courses.map((course) => this.courseSummary(course, gradingByCourse[course.id])),
     );
     const dashboardCourses = details.map((detail) => detail.course);
-    const recentActivity = details
+    const activeDetails = details.filter(({ course }) => !course.archived && !course.deletionPending);
+    const activeCourses = activeDetails.map(({ course }) => course);
+    const recentActivity = activeDetails
       .flatMap((detail) => detail.activity)
       .sort((left, right) => right.at.localeCompare(left.at))
       .slice(0, 8);
@@ -79,10 +84,11 @@ export class DashboardService {
       generatedAt: new Date().toISOString(),
       model: this.model,
       totals: {
-        courses: dashboardCourses.length,
-        publishedCourses: dashboardCourses.filter((course) => course.knowledgeStatus === "published").length,
-        activeDocuments: dashboardCourses.reduce((total, course) => total + course.documentCount, 0),
-        qaSessions: dashboardCourses.reduce((total, course) => total + course.qaSessionCount, 0),
+        courses: activeCourses.length,
+        archivedCourses: dashboardCourses.filter((course) => course.archived).length,
+        publishedCourses: activeCourses.filter((course) => course.knowledgeStatus === "published").length,
+        activeDocuments: activeCourses.reduce((total, course) => total + course.documentCount, 0),
+        qaSessions: activeCourses.reduce((total, course) => total + course.qaSessionCount, 0),
       },
       courses: dashboardCourses,
       recentActivity,
@@ -150,6 +156,9 @@ export class DashboardService {
         id: course.id,
         name: course.name,
         createdAt: course.createdAt,
+        archived: Boolean(course.archivedAt),
+        archivedAt: course.archivedAt ?? null,
+        ...(course.deletionPending ? { deletionPending: true } : {}),
         knowledgeStatus,
         activeRelease: activeRelease ? { id: activeRelease.id, createdAt: activeRelease.createdAt } : null,
         releaseCount: releases.length,

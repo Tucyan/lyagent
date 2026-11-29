@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
+import { useToast } from "../components/ToastProvider";
 import { withJsonHeaders, apiFetch, apiErrorFromResponse } from "../lib/api";
 import {
   COURSE_CHANGED_EVENT,
@@ -9,9 +11,11 @@ import {
   withCourseQuery,
 } from "../lib/course-context";
 import {
+  activeDashboardCourses,
   courseStatusPresentation,
   dashboardSystemAlerts,
   systemReadinessSummary,
+  type DashboardCourse,
   type DashboardRuntime,
   type DashboardSnapshot,
 } from "./dashboard-model";
@@ -95,7 +99,96 @@ function FlowArrow() {
   );
 }
 
+type CourseAction = "rename" | "archive" | "restore" | "delete";
+
+function DashboardCourseCard({ course, current, busy, onAction }: {
+  course: DashboardCourse;
+  current: boolean;
+  busy: boolean;
+  onAction(course: DashboardCourse, action: CourseAction): void;
+}) {
+  const status = courseStatusPresentation(course.knowledgeStatus);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const active = !course.archived && !course.deletionPending;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) setMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      if (event.target instanceof Node && menu.current?.contains(event.target)) menu.current.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [menuOpen]);
+
+  const choose = (action: CourseAction) => {
+    setMenuOpen(false);
+    onAction(course, action);
+  };
+
+  return <article className={`dashboard-course-card ${current ? "is-active" : ""} ${active ? "" : "is-archived"}`}>
+    <div className="dashboard-course-card-head">
+      <div className="dashboard-course-title">
+        <h3>{course.name}</h3>
+        <div className="dashboard-course-badges">
+          {current && <span className="status published">当前课程</span>}
+          {course.deletionPending ? <span className="status unavailable">等待完成删除</span>
+            : course.archived ? <span className="status unpublished" title={course.archivedAt ? dateTime(course.archivedAt) : undefined}>已归档</span>
+              : <span className={`status ${status.tone}`} title={status.tooltip}>{status.label}</span>}
+        </div>
+      </div>
+      {active && <div className="dashboard-course-menu" ref={menu}>
+        <button type="button" className="dashboard-course-menu-trigger" aria-label={`管理「${course.name}」`} aria-expanded={menuOpen} disabled={busy} onClick={() => setMenuOpen(!menuOpen)}>···</button>
+        {menuOpen && <div className="dashboard-course-menu-panel">
+          <button type="button" onClick={() => choose("rename")}>重命名</button>
+          <button type="button" onClick={() => choose("archive")}>归档课程</button>
+          <button type="button" className="danger-text" onClick={() => choose("delete")}>永久删除</button>
+        </div>}
+      </div>}
+    </div>
+    <p className="dashboard-course-meta">
+      <span>{course.documentCount} 份生效讲义</span>
+      <span aria-hidden="true">·</span>
+      <span>{course.qaSessionCount} 次答疑对话</span>
+      <span aria-hidden="true">·</span>
+      <span>{course.rubricCount ?? 0} 份评分标准</span>
+      <span aria-hidden="true">·</span>
+      <span>{course.gradingSessionCount ?? 0} 份批改</span>
+      {active && (course.pendingReviewCount ?? 0) > 0 && <>
+        <span aria-hidden="true">·</span>
+        <a className="dashboard-course-pending-link" href={withCourseQuery("/grading/batches", course.id)}>待复核 {course.pendingReviewCount} 份</a>
+      </>}
+    </p>
+    <div className="dashboard-course-actions">
+      {active ? <>
+        <button
+          type="button"
+          className={`dashboard-course-btn ${current ? "secondary" : "primary"}`}
+          disabled={current || busy}
+          onClick={() => selectActiveCourse(course.id, "/")}
+        >{current ? "当前使用中" : "设为当前课程"}</button>
+        {course.documentCount === 0 && <a className="dashboard-course-btn secondary" href={withCourseQuery("/knowledge", course.id)}>导入首份讲义 →</a>}
+      </> : <>
+        {!course.deletionPending && <button type="button" className="dashboard-course-btn secondary" disabled={busy} onClick={() => choose("restore")}>恢复课程</button>}
+        <button type="button" className="dashboard-course-btn secondary danger-text" disabled={busy} onClick={() => choose("delete")}>
+          {course.deletionPending ? "重试永久删除" : "永久删除"}
+        </button>
+      </>}
+    </div>
+  </article>;
+}
+
 export function DashboardPage() {
+  const toast = useToast();
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>();
   const [runtime, setRuntime] = useState<DashboardRuntime>();
   const [errorMessage, setErrorMessage] = useState<string>();
@@ -103,8 +196,17 @@ export function DashboardPage() {
   const [activeCourseId, setActiveCourseId] = useState(() => readCourseFromUrl());
   const [newCourseName, setNewCourseName] = useState("");
   const [creatingCourse, setCreatingCourse] = useState(false);
+  const [courseDialog, setCourseDialog] = useState<{ action: "rename" | "delete"; course: DashboardCourse }>();
+  const [editedCourseName, setEditedCourseName] = useState("");
+  const [courseChangeBusy, setCourseChangeBusy] = useState(false);
+  const [courseChangeError, setCourseChangeError] = useState<string>();
 
-  const refresh = async () => {
+  const closeCourseDialog = () => {
+    setCourseDialog(undefined);
+    setCourseChangeError(undefined);
+  };
+
+  const refresh = async (preferredCourseId?: string) => {
     setRefreshing(true);
     setErrorMessage(undefined);
     try {
@@ -114,7 +216,8 @@ export function DashboardPage() {
       ]);
       setSnapshot(next);
       setRuntime(nextRuntime);
-      setActiveCourseId(resolveActiveCourseId(next.courses, readCourseFromUrl()));
+      setActiveCourseId(resolveActiveCourseId(activeDashboardCourses(next.courses), preferredCourseId ?? readCourseFromUrl()));
+      return next;
     } catch (error) {
       setErrorMessage((error as Error).message);
     } finally {
@@ -127,7 +230,7 @@ export function DashboardPage() {
     const syncCourse = () => {
       setErrorMessage(undefined);
       setSnapshot((current) => {
-        if (current) setActiveCourseId(resolveActiveCourseId(current.courses, readCourseFromUrl()));
+        if (current) setActiveCourseId(resolveActiveCourseId(activeDashboardCourses(current.courses), readCourseFromUrl()));
         return current;
       });
     };
@@ -154,11 +257,11 @@ export function DashboardPage() {
         }),
       );
       if (!response.ok) throw await apiErrorFromResponse(response, "创建课程失败");
-      const created = (await response.json()) as { id: string };
+      const created = (await response.json()) as { id: string; name: string };
       setNewCourseName("");
-      notifyCoursesUpdated(created.id);
+      await refresh(created.id);
       selectActiveCourse(created.id, "/");
-      await refresh();
+      toast.success(`已创建课程「${created.name}」`);
     } catch (error) {
       setErrorMessage((error as Error).message);
     } finally {
@@ -166,10 +269,62 @@ export function DashboardPage() {
     }
   };
 
+  const changeCourse = async (course: DashboardCourse, action: CourseAction) => {
+    if (courseChangeBusy) return;
+    setCourseChangeBusy(true);
+    setCourseChangeError(undefined);
+    try {
+      const url = `/api/courses/${course.id}`;
+      const response = await apiFetch(url, action === "delete" ? { method: "DELETE" } : withJsonHeaders({
+        method: "PATCH",
+        body: JSON.stringify(action === "rename" ? { name: editedCourseName.trim() } : { archived: action === "archive" }),
+      }));
+      if (!response.ok) throw await apiErrorFromResponse(response, "课程操作失败");
+      const preferred = readCourseFromUrl() || activeCourseId;
+      const next = await refresh();
+      if (next && (action === "archive" || action === "delete") && preferred === course.id) {
+        const nextCourses = activeDashboardCourses(next.courses);
+        const index = snapshot?.courses.findIndex(({ id }) => id === course.id) ?? -1;
+        const followingId = snapshot?.courses.slice(index + 1).find((item) => nextCourses.some(({ id }) => id === item.id))?.id;
+        selectActiveCourse(followingId ?? nextCourses[0]?.id ?? "", "/");
+      } else {
+        notifyCoursesUpdated();
+      }
+      closeCourseDialog();
+      const messages: Record<CourseAction, string> = { rename: "已重命名课程", archive: "已归档课程", restore: "已恢复课程", delete: "已永久删除课程" };
+      toast.success(messages[action]);
+    } catch (error) {
+      if (action === "rename" || action === "delete")
+        setCourseChangeError(error instanceof Error ? error.message : "课程操作失败");
+      else
+        toast.fromError(error);
+      if (action === "delete") {
+        const current = await refresh();
+        if (current && !activeDashboardCourses(current.courses).some(({ id }) => id === readCourseFromUrl()))
+          notifyCoursesUpdated();
+      }
+    } finally {
+      setCourseChangeBusy(false);
+    }
+  };
+
+  const openCourseAction = (course: DashboardCourse, action: CourseAction) => {
+    if (action === "rename" || action === "delete") {
+      setEditedCourseName(course.name);
+      setCourseChangeError(undefined);
+      setCourseDialog({ course, action });
+    } else {
+      void changeCourse(course, action);
+    }
+  };
+
   const alerts = snapshot ? dashboardSystemAlerts(snapshot.model, runtime) : [];
   const readiness = snapshot ? systemReadinessSummary(snapshot.model, runtime) : undefined;
-  const activeCourse = snapshot?.courses.find((course) => course.id === activeCourseId) ?? snapshot?.courses[0];
-  const hasCourses = (snapshot?.courses.length ?? 0) > 0;
+  const activeCourses = activeDashboardCourses(snapshot?.courses ?? []);
+  const archivedCourses = snapshot?.courses.filter((course) => course.archived && !course.deletionPending) ?? [];
+  const deletingCourses = snapshot?.courses.filter((course) => course.deletionPending) ?? [];
+  const activeCourse = activeCourses.find((course) => course.id === activeCourseId) ?? activeCourses[0];
+  const dialogCourse = courseDialog?.course;
 
   return (
     <div className="dashboard-page">
@@ -251,57 +406,22 @@ export function DashboardPage() {
               </form>
             </div>
 
-            {hasCourses ? (
+            {activeCourses.length > 0 ? (
               <div className="dashboard-course-grid">
-                {snapshot.courses.map((course) => {
-                  const status = courseStatusPresentation(course.knowledgeStatus);
-                  const isCurrent = course.id === activeCourse?.id;
-                  return (
-                    <article key={course.id} className={`dashboard-course-card ${isCurrent ? "is-active" : ""}`}>
-                      <div className="dashboard-course-card-head">
-                        <h3>{course.name}</h3>
-                        <div className="dashboard-course-badges">
-                          {isCurrent && <span className="status published">当前课程</span>}
-                          <span className={`status ${status.tone}`}>{status.label}</span>
-                        </div>
-                      </div>
-                      <p className="dashboard-course-meta">
-                        <span>{course.documentCount} 份生效讲义</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{course.qaSessionCount} 次答疑对话</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{course.rubricCount ?? 0} 份评分标准</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{course.gradingSessionCount ?? 0} 份批改</span>
-                        {(course.pendingReviewCount ?? 0) > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <a
-                              className="dashboard-course-pending-link"
-                              href={withCourseQuery("/grading/batches", course.id)}
-                            >
-                              待复核 {course.pendingReviewCount} 份
-                            </a>
-                          </>
-                        )}
-                      </p>
-                      <div className="dashboard-course-actions">
-                        <button
-                          type="button"
-                          className={`dashboard-course-btn ${isCurrent ? "secondary" : "primary"}`}
-                          disabled={isCurrent}
-                          onClick={() => selectActiveCourse(course.id, "/")}
-                        >
-                          {isCurrent ? "当前使用中" : "设为当前课程"}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+                {activeCourses.map((course) => <DashboardCourseCard key={course.id} course={course} current={course.id === activeCourse?.id} onAction={openCourseAction} busy={courseChangeBusy} />)}
               </div>
             ) : (
-              <p className="dashboard-empty-hint">还没有课程，先在右上角输入课程名称创建第一门课吧。</p>
+              <p className="dashboard-empty-hint">{archivedCourses.length > 0 ? "恢复一门已归档课程或创建新课程，即可开始工作。" : "还没有课程，先在上方输入课程名称创建第一门课。"}</p>
             )}
+            {deletingCourses.length > 0 && <div className="dashboard-course-grid dashboard-course-deleting">
+              {deletingCourses.map((course) => <DashboardCourseCard key={course.id} course={course} current={false} onAction={openCourseAction} busy={courseChangeBusy} />)}
+            </div>}
+            {archivedCourses.length > 0 && <details className="dashboard-course-archives">
+              <summary>已归档课程（{archivedCourses.length}）</summary>
+              <div className="dashboard-course-grid">
+                {archivedCourses.map((course) => <DashboardCourseCard key={course.id} course={course} current={false} onAction={openCourseAction} busy={courseChangeBusy} />)}
+              </div>
+            </details>}
           </section>
 
           {/* 2. 课程与知识：资料 → 答疑 */}
@@ -376,6 +496,35 @@ export function DashboardPage() {
           </section>
         </>
       )}
+      <PromptDialog
+        open={courseDialog?.action === "rename"}
+        title="重命名课程"
+        label="课程名称"
+        value={editedCourseName}
+        maxLength={100}
+        busy={courseChangeBusy}
+        {...(courseChangeError ? { error: courseChangeError } : {})}
+        onChange={setEditedCourseName}
+        onConfirm={() => { if (dialogCourse) void changeCourse(dialogCourse, "rename"); }}
+        onCancel={closeCourseDialog}
+      />
+      <ConfirmDialog
+        open={courseDialog?.action === "delete"}
+        title="永久删除课程"
+        description={`永久删除「${dialogCourse?.name ?? ""}」及其关联数据。删除后无法恢复。`}
+        details={dialogCourse ? [
+          `${dialogCourse.releaseCount} 个讲义版本`,
+          `${dialogCourse.qaSessionCount} 个答疑会话`,
+          `${dialogCourse.rubricCount ?? 0} 份评分标准`,
+          `${dialogCourse.gradingSessionCount ?? 0} 份批改记录`,
+        ] : []}
+        confirmLabel="永久删除"
+        tone="danger"
+        busy={courseChangeBusy}
+        {...(courseChangeError ? { error: courseChangeError } : {})}
+        onConfirm={() => { if (dialogCourse) void changeCourse(dialogCourse, "delete"); }}
+        onCancel={closeCourseDialog}
+      />
     </div>
   );
 }

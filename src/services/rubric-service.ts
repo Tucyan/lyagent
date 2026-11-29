@@ -158,10 +158,15 @@ export class RubricService {
   async listAssignments(filter: { courseId?: string } = {}): Promise<RubricAssignment[]> {
     try {
       const entries = await readdir(path.join(this.root, "assignments"), { withFileTypes: true });
-      const assignments = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => this.getAssignment(entry.name)));
-      const filtered = filter.courseId
-        ? assignments.filter((item) => item.courseId === filter.courseId)
-        : assignments;
+      const assignments = await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
+        try { return await this.getAssignment(entry.name); }
+        catch (error: unknown) {
+          if (error instanceof RubricServiceError && error.message === "Assignment was not found") return undefined;
+          throw error;
+        }
+      }));
+      const filtered = assignments.filter((item): item is RubricAssignment => item !== undefined
+        && (!filter.courseId || item.courseId === filter.courseId));
       return filtered.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -213,6 +218,21 @@ export class RubricService {
       await this.getAssignment(assignmentId);
       await this.filesystem.removeDirectory(`assignments/${assignmentId}`);
     });
+  }
+
+  async deleteCourseAssignments(courseId: string, assignmentIds: string[]): Promise<void> {
+    const detached = `course-deletions/assignments/${courseId}`;
+    for (const id of assignmentIds) {
+      await this.mutateAssignment(id, async () => {
+        const assignment = await this.getAssignment(id);
+        if (assignment.courseId !== courseId) throw new RubricServiceError("Assignment does not belong to the course");
+        await this.filesystem.moveDirectory(`assignments/${id}`, `${detached}/${id}`);
+      });
+    }
+    try { await this.filesystem.removeDirectory(detached); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
 
   async readSource(assignmentId: string, sourceId: string): Promise<string> {

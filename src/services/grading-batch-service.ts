@@ -600,6 +600,19 @@ export class GradingBatchService {
     ).run(now, this.workerId).changes;
   }
 
+  isBatchExecuting(batchId: string): boolean {
+    return (this.queues.get(batchId)?.pending ?? 0) > 0;
+  }
+
+  discardIdleQueue(batchId: string): void {
+    const queue = this.queues.get(batchId);
+    if (!queue) return;
+    queue.pause();
+    queue.clear();
+    this.queues.delete(batchId);
+    for (const job of this.listJobs(batchId)) this.scheduledJobs.delete(job.id);
+  }
+
   close(): void {
     for (const queue of this.queues.values()) {
       queue.pause();

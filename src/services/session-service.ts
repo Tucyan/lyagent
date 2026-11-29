@@ -89,6 +89,13 @@ export class SessionService {
     });
   }
 
+  async deleteCourseSessions(courseId: string): Promise<void> {
+    try { await this.filesystem.removeDirectory(`sessions/web/${courseId}`); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+
   async list(courseId: string): Promise<CourseQaSessionSummary[]> {
     const entries = await this.filesystem.listFiles(`sessions/web/${courseId}`);
     const sessions = await Promise.all(entries.filter((entry) => entry.endsWith(".json")).map(async (entry) => {

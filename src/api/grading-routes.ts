@@ -29,6 +29,7 @@ import {
 } from "../services/student-identity-service.js";
 import type { RubricService } from "../services/rubric-service.js";
 import { GradingBatchConflictError, GradingBatchJobNotFoundError, GradingBatchService } from "../services/grading-batch-service.js";
+import { CourseDeleteBlockedError } from "./course-write-barrier.js";
 import { GradingBatchUploadService } from "../services/grading-batch-upload-service.js";
 
 const sessionParams = z.object({ id: z.string().uuid() });
@@ -143,6 +144,8 @@ const csvExportSchema = z.object({
 export interface GradingApiOptions {
   workspaceRoot: string;
   rubrics: RubricService;
+  listActiveCourseIds?(): Promise<Set<string>>;
+  withAssignmentWrite?<T>(assignmentId: string, action: () => Promise<T>): Promise<T>;
   identityClient?: StudentIdentityClient;
   conversionClient?: DocumentConversionClient;
   conversionOptions?: SubmissionConversionOptions;
@@ -161,6 +164,8 @@ export type GradingAgentBuilder = (
 ) => PiAssignmentGrader;
 
 export interface GradingApiControl {
+  courseIdForResource(resource: string, id: string): Promise<string | undefined>;
+  deleteCourseData(courseId: string, assignmentIds: string[], beginDeletion: () => Promise<void>): Promise<void>;
   cancel(runId: string): Promise<boolean | undefined>;
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number; batchCount: number }>;
   close(): void;
@@ -285,6 +290,12 @@ export function registerGradingApi(
     getBatch: (id) => batches.getBatch(id),
   });
 
+  async function visibleByCourse<T extends { courseId?: string | undefined }>(rows: T[], explicitCourse?: string): Promise<T[]> {
+    if (explicitCourse || !options.listActiveCourseIds) return rows;
+    const active = await options.listActiveCourseIds();
+    return rows.filter(({ courseId }) => !courseId || active.has(courseId));
+  }
+
   app.register(async (scoped) => {
     await scoped.register(multipart, {
       limits: {
@@ -297,9 +308,7 @@ export function registerGradingApi(
 
     scoped.get("/api/grading/rubrics", async (request) => {
       const query = courseFilterSchema.parse(request.query);
-      const assignments = (await options.rubrics.listAssignments()).filter((assignment) =>
-        query.courseId ? assignment.courseId === query.courseId : true,
-      );
+      const assignments = await visibleByCourse(await options.rubrics.listAssignments(query.courseId ? { courseId: query.courseId } : {}), query.courseId);
       const countsByRubric = sessions.countByRubric(query.courseId);
       const available = [];
       for (const assignment of assignments) {
@@ -317,9 +326,11 @@ export function registerGradingApi(
       return available;
     });
 
-    scoped.post("/api/grading/batch-uploads", async (request, reply) =>
-      reply.code(201).send(await uploads.createUpload(createBatchUploadSchema.parse(request.body))),
-    );
+    scoped.post("/api/grading/batch-uploads", async (request, reply) => {
+      const input = createBatchUploadSchema.parse(request.body);
+      await options.rubrics.getVersion(input.assignmentId, input.rubricVersion);
+      return reply.code(201).send(await uploads.createUpload(input));
+    });
     scoped.get("/api/grading/batch-uploads/:id", async (request) =>
       uploads.getUpload(batchUploadParams.parse(request.params).id),
     );
@@ -399,11 +410,12 @@ export function registerGradingApi(
 
     scoped.get("/api/grading/batches", async (request) => {
       const query = batchListSchema.parse(request.query);
-      return batches.listBatches({
+      const list = await batches.listBatches({
         ...(query.courseId ? { courseId: query.courseId } : {}),
         ...(query.assignmentId ? { assignmentId: query.assignmentId } : {}),
         ...(query.rubricVersion ? { rubricVersion: query.rubricVersion } : {}),
       });
+      return visibleByCourse(list, query.courseId);
     });
     scoped.post("/api/grading/batches", async (request, reply) => {
       if (!options.gradingAgentFactory)
@@ -591,47 +603,50 @@ export function registerGradingApi(
             message:
               "Configure the grading model before enabling automatic grading",
           });
-      const identity = await resolveStudentIdentity({
-        studentName: values.studentName,
-        studentNumber: values.studentNumber,
-        filename: upload.filename,
-        ...(options.identityClient ? { client: options.identityClient } : {}),
-      });
-      const temp = await mkdtemp(
-        path.join(os.tmpdir(), "course-agent-upload-"),
-      );
-      const tempPath = path.join(
-        temp,
-        "submission" + path.extname(upload.filename),
-      );
-      try {
-        await writeFile(tempPath, upload.bytes);
-        const session = await sessions.createSession({
-          assignmentId: values.assignmentId,
-          rubricVersion: values.rubricVersion,
-          ...identity,
-          ...(values.submissionTitle
-            ? { submissionTitle: values.submissionTitle }
-            : {}),
-          originalPath: tempPath,
-          originalFilename: upload.filename,
-          autoStartAfterConversion: values.autoStartAfterConversion === "true",
-          autoConfirmHighConfidence: values.autoConfirmHighConfidence === "true",
-          converterAvailable: Boolean(conversions),
-          revisionAssets: assetUploads.map((asset, index) => ({
-            path: assetManifest[index]!,
-            bytes: asset.bytes,
-          })),
+      const create = async () => {
+        const identity = await resolveStudentIdentity({
+          studentName: values.studentName,
+          studentNumber: values.studentNumber,
+          filename: upload.filename,
+          ...(options.identityClient ? { client: options.identityClient } : {}),
         });
-        if (session.conversionStatus !== "ready") {
-          void conversions?.process(session.id)
-            .then(() => finishReadySession(session.id))
-            .catch(() => undefined);
-        } else await finishReadySession(session.id);
-        return reply.code(201).send(await sessions.getSession(session.id));
-      } finally {
-        await rm(temp, { recursive: true, force: true });
-      }
+        const temp = await mkdtemp(
+          path.join(os.tmpdir(), "course-agent-upload-"),
+        );
+        const tempPath = path.join(
+          temp,
+          "submission" + path.extname(upload.filename),
+        );
+        try {
+          await writeFile(tempPath, upload.bytes);
+          const session = await sessions.createSession({
+            assignmentId: values.assignmentId,
+            rubricVersion: values.rubricVersion,
+            ...identity,
+            ...(values.submissionTitle
+              ? { submissionTitle: values.submissionTitle }
+              : {}),
+            originalPath: tempPath,
+            originalFilename: upload.filename,
+            autoStartAfterConversion: values.autoStartAfterConversion === "true",
+            autoConfirmHighConfidence: values.autoConfirmHighConfidence === "true",
+            converterAvailable: Boolean(conversions),
+            revisionAssets: assetUploads.map((asset, index) => ({
+              path: assetManifest[index]!,
+              bytes: asset.bytes,
+            })),
+          });
+          if (session.conversionStatus !== "ready") {
+            void conversions?.process(session.id)
+              .then(() => finishReadySession(session.id))
+              .catch(() => undefined);
+          } else await finishReadySession(session.id);
+          return reply.code(201).send(await sessions.getSession(session.id));
+        } finally {
+          await rm(temp, { recursive: true, force: true });
+        }
+      };
+      return options.withAssignmentWrite ? options.withAssignmentWrite(values.assignmentId, create) : create();
     });
 
     scoped.get("/api/grading/sessions", async (request) => {
@@ -642,7 +657,7 @@ export function registerGradingApi(
         ...(query.rubricVersion ? { rubricVersion: query.rubricVersion } : {}),
       });
       return Promise.all(
-        list.map(async (session) => {
+        (await visibleByCourse(list, query.courseId)).map(async (session) => {
           if (session.gradingStatus !== "confirmed") return session;
           const confirmed = await results.readConfirmedResult(session.id, { repair: false }).catch(() => undefined);
           return confirmed
@@ -666,7 +681,7 @@ export function registerGradingApi(
         totalCount: number;
         confirmedRubrics: Set<string>;
       }>();
-      for (const session of list) {
+      for (const session of await visibleByCourse(list, query.courseId)) {
         const existing = grouped.get(session.studentNumber);
         const confirmedDelta = session.gradingStatus === "confirmed" ? 1 : 0;
         const rubricKey = `${session.assignmentId}:${session.rubricVersion}`;
@@ -1008,21 +1023,10 @@ export function registerGradingApi(
       await startGrade(session.id);
   }
 
-  if (conversions) {
-    void sessions
-      .listPendingConversions()
-      .then((pending) =>
-        Promise.all(
-          pending.map((session) =>
-            conversions
-              .process(session.id)
-              .then(() => finishReadySession(session.id))
-              .catch(() => undefined),
-          ),
-        ),
-      )
-      .catch(() => undefined);
-  }
+  // Wait only for recovery to admit background work, not for the work itself.
+  const recoveringConversions = conversions ? sessions.listPendingConversions().then((pending) => {
+    for (const session of pending) void conversions.process(session.id).then(() => finishReadySession(session.id)).catch(() => undefined);
+  }).catch(() => undefined) : undefined;
   if (titles) {
     void (async () => {
       const all = await sessions.listSessions();
@@ -1034,11 +1038,36 @@ export function registerGradingApi(
       for (const session of pending) await finishReadySession(session.id);
     })().catch(() => undefined);
   }
-  void sessions.recoverIdentityMetadata().catch(() => undefined);
-  void batches.recover().catch(() => undefined);
-  void uploads.recover().catch(() => undefined);
+  const recovery = Promise.all([
+    recoveringConversions,
+    sessions.recoverIdentityMetadata().catch(() => undefined),
+    batches.recover().catch(() => undefined),
+    uploads.recover().catch(() => undefined),
+  ]);
 
   return {
+    async courseIdForResource(resource, id) {
+      const binding = sessions.gradingResourceBinding(resource, id);
+      if (!binding) return undefined;
+      return binding.courseId ?? (await options.rubrics.getAssignment(binding.assignmentId)).courseId;
+    },
+    async deleteCourseData(courseId, assignmentIds, beginDeletion) {
+      await recovery;
+      const idleTargets = () => {
+        const targets = sessions.courseDeletionTargets(courseId, assignmentIds);
+        if (targets.active
+          || targets.batchIds.some((id) => batches.isBatchExecuting(id))
+          || targets.uploadIds.some((id) => uploads.isUploadProcessing(id))
+          || targets.sessionIds.some((id) => conversions?.isProcessing(id) || titles?.isProcessing(id) || runs.isSessionExecuting(id)))
+          throw new CourseDeleteBlockedError();
+        return targets;
+      };
+      idleTargets();
+      await beginDeletion();
+      const targets = idleTargets();
+      for (const id of targets.batchIds) batches.discardIdleQueue(id);
+      await sessions.deleteCourseData(courseId, targets);
+    },
     async cancel(runId) {
       try {
         return await runs.cancel(runId);

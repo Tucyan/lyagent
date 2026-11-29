@@ -42,6 +42,10 @@ export class SubmissionConversionService {
     this.nowMs = options.nowMs ?? Date.now;
   }
 
+  isProcessing(sessionId: string): boolean {
+    return this.active.has(sessionId);
+  }
+
   process(sessionId: string): Promise<void> {
     const existing = this.active.get(sessionId);
     if (existing) return existing;

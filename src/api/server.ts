@@ -20,6 +20,7 @@ import type { PiRubricDesigner, RubricDesignEvent, RubricDesignerOutcome } from 
 import { rubricSchema, validateRubric, type Rubric } from "../schemas/rubric.js";
 import { RUBRIC_SAFE_PROCESS_SUMMARY, RubricConflictError, RubricService, RubricServiceError, RubricRequestError, RubricValidationError, type RubricConversationTool } from "../services/rubric-service.js";
 import { summarizeRubricDraftUpdate } from "../services/rubric-diff-summary.js";
+import { CourseDeleteBlockedError, CourseWriteBarrier } from "./course-write-barrier.js";
 import { registerGradingApi } from "./grading-routes.js";
 import { StudentIdentityError, type StudentIdentityClient } from "../services/student-identity-service.js";
 import type { DocumentConversionClient } from "../services/document-conversion-client.js";
@@ -87,6 +88,10 @@ const studentSyncInputSchema = z.object({
 }).strict();
 
 const createCourseSchema = z.object({ name: z.string().trim().min(1).max(100) });
+const updateCourseSchema = createCourseSchema.partial().extend({ archived: z.boolean().optional() }).strict()
+  .refine((patch) => patch.name !== undefined || patch.archived !== undefined);
+const courseParamsSchema = z.object({ courseId: z.string().uuid().toLowerCase() });
+const courseListSchema = z.object({ includeArchived: z.enum(["true", "false"]).optional() });
 const importSchema = z.object({
   files: z.array(z.object({
     relativePath: z.string().min(1).max(240),
@@ -135,9 +140,58 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   const sessions = new SessionService(options.workspaceRoot);
   const rubrics = new RubricService(options.workspaceRoot);
   const modelStatus = options.modelStatus ?? { provider: "deepseek", model: "deepseek-v4-flash", configured: false };
+  const courseWrites = new CourseWriteBarrier((courseId) => materials.isCourseDeletionPending(courseId));
+  const assignmentCourseId = async (assignmentId: string): Promise<string | undefined> => {
+    try { return (await rubrics.getAssignment(assignmentId)).courseId; }
+    catch (error: unknown) {
+      if (error instanceof RubricServiceError && error.message.includes("was not found")) return undefined;
+      throw error;
+    }
+  };
+  app.addHook("onRoute", (route) => {
+    const url = route.url;
+    const gradingResource = /^\/api\/grading\/(sessions|batches|batch-uploads)\//.exec(url)?.[1];
+    const writesCourse = url.startsWith("/api/courses/:courseId")
+      || url.startsWith("/api/rubrics/assignments")
+      || url === "/api/grading/batches" || url === "/api/grading/batch-uploads"
+      || gradingResource !== undefined;
+    if (!writesCourse || url === "/api/courses/:courseId" && route.method === "DELETE") return;
+    const gradingReadWithRepair = route.method === "GET" && gradingResource !== undefined
+      && (url.endsWith(".csv") || url.startsWith("/api/grading/sessions/:id") || url === "/api/grading/batches/:batchId");
+    if (!gradingReadWithRepair && !["POST", "PUT", "PATCH", "DELETE"].includes(String(route.method))) return;
+    const handler = route.handler;
+    route.handler = async function (request, reply) {
+      return courseWrites.write(async () => {
+        const params = request.params as { courseId?: string; assignmentId?: string; batchId?: string; id?: string } | undefined;
+        const body = request.body as { courseId?: unknown; targetCourseId?: unknown; assignmentId?: unknown } | undefined;
+        const validId = (value: unknown): value is string => z.uuid().safeParse(value).success;
+        if (validId(params?.courseId)) return [params.courseId];
+        const courseIds: string[] = [];
+        if (validId(body?.courseId)) courseIds.push(body.courseId);
+        if (validId(body?.targetCourseId)) courseIds.push(body.targetCourseId);
+        const assignmentId = params?.assignmentId ?? body?.assignmentId;
+        if (validId(assignmentId)) {
+          const courseId = await assignmentCourseId(assignmentId);
+          if (courseId) courseIds.push(courseId);
+        }
+        const resourceId = params?.batchId ?? params?.id;
+        if (gradingResource && validId(resourceId)) {
+          const courseId = await gradingApi.courseIdForResource(gradingResource, resourceId);
+          if (courseId) courseIds.push(courseId);
+        }
+        if (url === "/api/rubrics/assignments" && body?.courseId === undefined) return undefined;
+        return [...new Set(courseIds)];
+      }, () => handler.call(this, request, reply));
+    };
+  });
   const gradingApi = registerGradingApi(app, {
     workspaceRoot: options.workspaceRoot,
     rubrics,
+    listActiveCourseIds: async () => new Set((await materials.listCourses()).map(({ id }) => id)),
+    withAssignmentWrite: (assignmentId, action) => courseWrites.write(async () => {
+      const courseId = await assignmentCourseId(assignmentId);
+      return courseId ? [courseId] : [];
+    }, action),
     ...(options.studentIdentityClient ? { identityClient: options.studentIdentityClient } : {}),
     ...(options.conversionClient ? { conversionClient: options.conversionClient } : {}),
     ...(options.submissionConversionOptions ? { conversionOptions: options.submissionConversionOptions } : {}),
@@ -161,10 +215,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     if (!options.modelConfigService || !request.url.startsWith("/api/") || request.url === "/api/health" || request.url.startsWith("/api/system/model") || request.url === "/api/system/runtime") return;
     if (setupRequired) return reply.code(503).send({ code: "SETUP_REQUIRED", message: "请先完成主模型设置" });
   });
-  const startupCourses = await materials.listCourses();
+  const startupCourses = (await materials.listCourses({ includeArchived: true })).filter((course) => !course.deletionPending);
   if (startupCourses.length === 1) await rubrics.bindUnboundAssignments(startupCourses[0]!.id);
 
   app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof CourseDeleteBlockedError) return reply.code(409).send({ code: "COURSE_DELETE_BLOCKED", message: error.message });
     if (error instanceof ZodError) return reply.code(400).send({ code: "VALIDATION_ERROR", message: "请求参数无效，请检查标出的字段", issues: error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) });
     if (error instanceof KnowledgeAccessError) return reply.code(error.code === "ACTIVE_RELEASE_NOT_FOUND" ? 409 : 422).send({ code: error.code, message: error.message });
     if (error instanceof SessionNotFoundError) return reply.code(404).send({ code: "SESSION_NOT_FOUND", message: error.message });
@@ -451,10 +506,31 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const previousDraft = await rubrics.getDraft(assignmentId);
     return streamRubricDesign(request, reply, options.rubricDesignerFactory(assignmentId, rubrics), message, (outcome) => persistRubricDesignOutcome(rubrics, assignmentId, outcome), (user, assistant) => rubrics.appendConversationTurn(assignmentId, user, assistant), activeAgentRuns, previousDraft?.rubric);
   });
-  app.get("/api/courses", async () => materials.listCourses());
+  app.get("/api/courses", async (request) =>
+    materials.listCourses({ includeArchived: courseListSchema.parse(request.query).includeArchived === "true" }),
+  );
   app.post("/api/courses", async (request, reply) => {
     const course = await materials.createCourse(createCourseSchema.parse(request.body).name);
     return reply.code(201).send(course);
+  });
+
+  app.patch("/api/courses/:courseId", async (request) => {
+    const { courseId } = courseParamsSchema.parse(request.params);
+    const { name, archived } = updateCourseSchema.parse(request.body);
+    return materials.updateCourse(courseId, { ...(name !== undefined ? { name } : {}), ...(archived !== undefined ? { archived } : {}) });
+  });
+  app.delete("/api/courses/:courseId", async (request, reply) => {
+    const { courseId } = courseParamsSchema.parse(request.params);
+    return courseWrites.remove(courseId, async () => {
+      const course = await materials.getCourse(courseId);
+      const assignments = await rubrics.listAssignments({ courseId: course.id });
+      const assignmentIds = assignments.map(({ id }) => id);
+      await gradingApi.deleteCourseData(course.id, assignmentIds, () => materials.beginCourseDeletion(course));
+      await rubrics.deleteCourseAssignments(course.id, assignmentIds);
+      await sessions.deleteCourseSessions(course.id);
+      await materials.deleteCourseKnowledge(course.id);
+      return reply.code(204).send();
+    });
   });
 
   app.post("/api/courses/:courseId/imports", async (request, reply) => {

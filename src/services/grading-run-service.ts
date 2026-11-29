@@ -208,6 +208,12 @@ export class GradingRunService {
     }
   }
 
+  isSessionExecuting(sessionId: string): boolean {
+    if (!this.controllers.size) return false;
+    const ids = this.database.prepare("SELECT id FROM agent_runs WHERE session_id = ?").pluck().all(sessionId) as string[];
+    return ids.some((id) => this.controllers.has(id));
+  }
+
   private async persistOutcome(run: GradingRun, outcome: GradingAgentOutcome, process: string, streamedReply: string, tools: GradingConversationTool[]): Promise<void> {
     let content: string;
     let options: string[] | undefined;

@@ -474,6 +474,10 @@ export class GradingBatchUploadService {
     for (const item of items) this.startProcessing(item.upload_id, item.id);
   }
 
+  isUploadProcessing(uploadId: string): boolean {
+    return Array.from(this.active.keys()).some((key) => key.startsWith(`${uploadId}:`));
+  }
+
   close(): void { this.database.close(); }
 
   private async processItemUnlocked(uploadId: string, itemId: string): Promise<GradingBatchUploadItem> {

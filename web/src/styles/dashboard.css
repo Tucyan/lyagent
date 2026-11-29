@@ -382,3 +382,73 @@
     justify-content: space-between;
   }
 }
+
+.dashboard-course-title {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-course-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.dashboard-course-menu-trigger {
+  min-width: 30px;
+  min-height: 28px;
+  padding: 0 6px;
+  line-height: 1;
+  font-size: 16px;
+}
+
+.dashboard-course-menu-panel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.dashboard-course-menu-panel button {
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  text-align: left;
+}
+
+.dashboard-course-menu-panel button:hover {
+  background: var(--bg-subtle);
+}
+
+.dashboard-course-menu-panel .danger-text,
+.dashboard-course-actions .danger-text {
+  color: var(--color-danger-text);
+}
+
+.dashboard-course-card.is-archived {
+  background: var(--bg-subtle);
+}
+
+.dashboard-course-archives,
+.dashboard-course-deleting {
+  margin-top: 16px;
+}
+
+.dashboard-course-archives summary {
+  cursor: pointer;
+  padding-block: 8px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.dashboard-course-archives[open] > .dashboard-course-grid {
+  padding-top: 6px;
+}
