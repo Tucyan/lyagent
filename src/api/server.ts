@@ -119,6 +119,7 @@ const rubricAssignmentSchema = z.object({
 });
 const rubricAssignmentIdSchema = z.object({ assignmentId: z.string().uuid() });
 const rubricVersionParamsSchema = z.object({ assignmentId: z.string().uuid(), version: z.coerce.number().int().positive() });
+const rubricCloneSchema = z.object({ targetCourseId: z.string().uuid(), title: z.string().trim().min(1).max(120).optional() }).strict();
 const rubricModeSchema = z.object({ mode: z.enum(["additive", "deductive", "hybrid"]) });
 const rubricDraftSchema = z.object({ expectedVersion: z.number().int().nonnegative(), rubric: z.unknown() });
 const rubricValueSchema = z.object({ rubric: z.unknown() });
@@ -330,9 +331,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
   app.get("/api/dashboard", async () => dashboard.snapshot());
   app.get("/api/rubrics/assignments", async (request) => {
-    const query = z.object({ courseId: z.string().uuid().optional() }).parse(request.query);
+    const query = z.object({ courseId: z.string().uuid().optional(), frozenOnly: z.enum(["true", "false"]).optional() }).parse(request.query);
+    const courses = await materials.listCourses();
+    const activeCourseIds = new Set(courses.filter((course) => !("archivedAt" in course && course.archivedAt)).map((course) => course.id));
     const list = await rubrics.listAssignments(query.courseId ? { courseId: query.courseId } : {});
-    return Promise.all(list.map(async (assignment) => {
+    const summaries = await Promise.all(list.filter((assignment) => assignment.courseId && activeCourseIds.has(assignment.courseId)).map(async (assignment) => {
       const versions = await rubrics.listVersions(assignment.id).catch(() => []);
       return {
         ...assignment,
@@ -340,6 +343,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         latestFrozenVersion: versions[0]?.version ?? null,
       };
     }));
+    return query.frozenOnly === "true" ? summaries.filter((assignment) => assignment.frozenVersionCount > 0) : summaries;
   });
   app.post("/api/rubrics/assignments", async (request, reply) => {
     const input = rubricAssignmentSchema.parse(request.body);
@@ -386,7 +390,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       return { selectedMode: mode, state: "manual", draft };
     }
     const previousDraft = await rubrics.getDraft(assignmentId);
-    return streamRubricDesign(request, reply, options.rubricDesignerFactory(assignmentId, rubrics), "请根据当前作业要求和参考资料生成第一版评分表。", (outcome) => persistRubricDesignOutcome(rubrics, assignmentId, outcome), (user, assistant) => rubrics.appendConversationTurn(assignmentId, user, assistant), activeAgentRuns, previousDraft?.rubric);
+    return streamRubricDesign(request, reply, options.rubricDesignerFactory(assignmentId, rubrics), "请根据当前作业要求和参考资料生成第一版评分标准。", (outcome) => persistRubricDesignOutcome(rubrics, assignmentId, outcome), (user, assistant) => rubrics.appendConversationTurn(assignmentId, user, assistant), activeAgentRuns, previousDraft?.rubric);
   });
   app.get("/api/rubrics/assignments/:assignmentId/draft", async (request) => (await rubrics.getDraft(rubricAssignmentIdSchema.parse(request.params).assignmentId)) ?? null);
   app.put("/api/rubrics/assignments/:assignmentId/draft", async (request) => {
@@ -417,6 +421,18 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.post("/api/rubrics/assignments/:assignmentId/versions/:version/revisions", async (request) => {
     const { assignmentId, version } = rubricVersionParamsSchema.parse(request.params);
     return rubrics.createRevision(assignmentId, version);
+  });
+  app.post("/api/rubrics/assignments/:assignmentId/versions/:version/clone", async (request, reply) => {
+    const { assignmentId, version } = rubricVersionParamsSchema.parse(request.params);
+    const input = rubricCloneSchema.parse(request.body);
+    const courses = await materials.listCourses();
+    if (!courses.some((course) => course.id === input.targetCourseId && !("archivedAt" in course && course.archivedAt))) {
+      throw new RubricCourseBindingError("目标课程不存在或已归档，请选择活跃课程");
+    }
+    const { targetCourseId, title } = input;
+    return reply.code(201).send(await rubrics.cloneFrozenVersion({
+      sourceAssignmentId: assignmentId, version, targetCourseId, ...(title === undefined ? {} : { title }),
+    }));
   });
   app.get("/api/rubrics/assignments/:assignmentId/versions/:version/export.json", async (request, reply) => {
     const { assignmentId, version } = rubricVersionParamsSchema.parse(request.params);
@@ -735,7 +751,7 @@ async function streamRubricDesign(
       emit("final", { kind: outcome.kind, message: outcome.message, ...(outcome.kind === "draft" ? { summary: content } : {}) });
     }
   } catch (error) {
-    if (!controller.signal.aborted) emit("error", { code: error instanceof AgentExecutionLimitError ? error.code : "RUBRIC_DESIGN_FAILED", message: error instanceof AgentExecutionLimitError ? error.message : "评分表设计未能完成，请稍后重试或先使用人工编辑。" });
+    if (!controller.signal.aborted) emit("error", { code: error instanceof AgentExecutionLimitError ? error.code : "RUBRIC_DESIGN_FAILED", message: error instanceof AgentExecutionLimitError ? error.message : "评分标准设计未能完成，请稍后重试或先使用人工编辑。" });
   } finally {
     clearInterval(keepAlive);
     activeAgentRuns.delete(runId);

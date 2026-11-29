@@ -9,6 +9,7 @@ export function ConfirmDialog({
   cancelLabel = "取消",
   tone = "default",
   busy = false,
+  confirmDisabled = false,
   error,
   onConfirm,
   onCancel,
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   cancelLabel?: string;
   tone?: "default" | "danger";
   busy?: boolean;
+  confirmDisabled?: boolean;
   error?: string;
   onConfirm(): void;
   onCancel(): void;
@@ -56,7 +58,7 @@ export function ConfirmDialog({
       {error && <p className="modal-error" role="alert">{error}</p>}
       <div className="modal-actions">
         <button ref={cancelRef} type="button" disabled={busy} onClick={onCancel}>{cancelLabel}</button>
-        <button ref={confirmRef} type="button" className={tone === "danger" ? "danger-button" : "primary-button"} disabled={busy} onClick={onConfirm}>
+        <button ref={confirmRef} type="button" className={tone === "danger" ? "danger-button" : "primary-button"} disabled={busy || confirmDisabled} onClick={onConfirm}>
           {busy ? "处理中…" : confirmLabel}
         </button>
       </div>

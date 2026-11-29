@@ -79,19 +79,19 @@ describe("rubric page selection", () => {
   });
 
   it("makes non-mutating conversational replies explicit", () => {
-    expect(rubricCompletionNotice("reply")).toContain("未修改评分表草稿");
+    expect(rubricCompletionNotice("reply")).toContain("未修改评分标准草稿");
     expect(rubricCompletionNotice("draft")).toContain("草稿");
     expect(rubricCompletionNotice("question")).toContain("等待");
   });
 
   it("warns teachers that deleting a rubric session removes every related artifact", () => {
-    const warning = rubricDeleteWarning("报告评分表");
+    const warning = rubricDeleteWarning("报告评分标准");
 
-    expect(warning).toContain("报告评分表");
+    expect(warning).toContain("报告评分标准");
     expect(warning).toContain("参考资料");
     expect(warning).toContain("聊天记录");
     expect(warning).toContain("当前草稿");
-    expect(warning).toContain("全部冻结正式版本");
+    expect(warning).toContain("全部定稿版本");
     expect(warning).toContain("无法恢复");
   });
 

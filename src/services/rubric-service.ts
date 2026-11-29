@@ -12,7 +12,7 @@ import {
 import { normalizeRubric, type NormalizedAdjustmentRule } from "../schemas/rubric-engine.js";
 
 export type RubricSourceRole = "rubric_draft" | "note";
-export const RUBRIC_SAFE_PROCESS_SUMMARY = "Agent 正在分析作业要求、参考资料和现有评分表，并准备结构化评分规则。";
+export const RUBRIC_SAFE_PROCESS_SUMMARY = "Agent 正在分析作业要求、参考资料和现有评分标准，并准备结构化评分规则。";
 
 export interface RubricSourceInput {
   role: RubricSourceRole;
@@ -373,6 +373,58 @@ export class RubricService {
     });
   }
 
+  async cloneFrozenVersion(input: {
+    sourceAssignmentId: string;
+    version: number;
+    targetCourseId: string;
+    title?: string;
+  }): Promise<{ assignment: RubricAssignment; draft: RubricDraft }> {
+    const { sourceAssignmentId, version, targetCourseId } = input;
+    const { source, frozen } = await this.mutateAssignment(sourceAssignmentId, async () => ({
+      source: await this.getAssignment(sourceAssignmentId),
+      frozen: await this.getVersion(sourceAssignmentId, version),
+    }));
+    if (frozen.version !== version || frozen.hash !== hashJson({ assignmentId: source.id, version, rubric: frozen.rubric })) {
+      throw new RubricRequestError("Frozen rubric version could not be verified");
+    }
+
+    const suffix = "（复用）";
+    const title = input.title?.trim() ?? `${source.title.slice(0, 120 - suffix.length).replace(/[\uD800-\uDBFF]$/u, "")}${suffix}`;
+    if (title.length === 0 || title.length > 120) throw new RubricRequestError("Assignment title must be between 1 and 120 characters");
+    const editable = frozen.rubric.schemaVersion === "1.0" ? upgradeRubricV1ToV2(frozen.rubric) : frozen.rubric;
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const assignment: RubricAssignment = {
+      id, courseId: targetCourseId, title, totalScore: source.totalScore,
+      requirements: source.requirements, sources: [], updatedAt: now, createdAt: now,
+    };
+    // Some legacy rules were accepted with warnings. Keep their details in the copied
+    // draft for the teacher to adjust, and apply the current rules when saving or freezing.
+    this.assertRubricValidForAssignment(assignment, frozen.rubric);
+    const needsAdjustment = validateRubric(editable).errors.length > 0;
+    const draft: RubricDraft = { version: 1, rubric: rubricSchema.parse(editable), updatedAt: now };
+    const session: RubricDesignSession = {
+      assignmentId: id, selectedMode: editable.mode, updatedAt: now,
+      messages: [{
+        role: "assistant",
+        content: `已从「${source.title}」定稿版本 v${version} 复制评分标准。${needsAdjustment ? "部分历史规则需调整后才能定稿。" : "可在此草稿中继续修改。"}`,
+      }],
+    };
+
+    // Publish the complete assignment at once so list and delete cannot observe a partial clone.
+    const staging = `inbox/rubric-clones/${id}`;
+    try {
+      await this.filesystem.writeText(`${staging}/assignment.json`, stringify(assignment));
+      await this.filesystem.writeText(`${staging}/design-session.json`, stringify(session));
+      await this.filesystem.writeText(`${staging}/rubrics/draft.json`, stringify(draft));
+      await this.filesystem.moveDirectory(staging, `assignments/${id}`);
+    } catch (error) {
+      await this.filesystem.removeDirectory(staging).catch(() => undefined);
+      throw error;
+    }
+    return { assignment, draft };
+  }
+
   async renderVersionMarkdown(assignmentId: string, version: number): Promise<string> {
     const frozen = await this.getVersion(assignmentId, version);
     return renderRubricMarkdown(frozen.rubric);
@@ -388,6 +440,10 @@ export class RubricService {
     const session = await this.getDesignSession(assignment.id);
     if (!session) throw new RubricRequestError("Select a scoring mode before creating a rubric draft");
     if (session.selectedMode !== rubric.mode) throw new RubricRequestError("Rubric mode does not match the selected scoring mode");
+    this.assertRubricValidForAssignment(assignment, rubric);
+  }
+
+  private assertRubricValidForAssignment(assignment: RubricAssignment, rubric: Rubric): void {
     const validation = validateRubric(rubric);
     if (validation.errors.length > 0) throw new RubricValidationError(validation);
     if (rubric.totalScore !== assignment.totalScore) throw new RubricRequestError("Rubric total score must match the assignment total score");
@@ -486,7 +542,7 @@ export class RubricService {
 
 export function renderRubricMarkdown(rubric: Rubric): string {
   const normalized = normalizeRubric(rubric);
-  const lines = [`# 评分表`, "", `- 制度：${modeLabel(normalized.mode)}`, `- 总分：${normalized.totalScore}`, ""];
+  const lines = [`# 评分标准`, "", `- 制度：${modeLabel(normalized.mode)}`, `- 总分：${normalized.totalScore}`, ""];
   if (normalized.mode === "additive" || normalized.mode === "hybrid") {
     if (normalized.schemaVersion === "1.0" && normalized.partialCreditAllowed !== undefined) {
       lines.push(`- 允许部分得分：${normalized.partialCreditAllowed ? "是" : "否"}`, "");

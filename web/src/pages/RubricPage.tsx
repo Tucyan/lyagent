@@ -1,18 +1,20 @@
-import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { RubricDocument, RubricEditor, type RubricDocumentHandle, type RubricEditFocusTarget, type RubricMode, type RubricValue } from "../components/RubricPreviewEditor";
+import { validateRubric } from "../../../src/schemas/rubric.js";
+import { RubricDocument, RubricEditor, type RubricEditFocusTarget, type RubricMode, type RubricValue } from "../components/RubricPreviewEditor";
 import { ToolActivity, type ToolStep } from "../components/ToolActivity";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import { useUnsavedGuard } from "../lib/use-unsaved-guard";
-import { withJsonHeaders, apiFetch, apiErrorFromResponse, userErrorMessage, reviewReasonLabel, rubricProblemMessage } from "../lib/api";
+import { withJsonHeaders, apiFetch, apiErrorFromResponse, userErrorMessage, rubricProblemMessage } from "../lib/api";
 import { navigateWithinApp } from "../lib/app-navigation";
 import {
   COURSE_CHANGED_EVENT,
   readCourseFromUrl,
   readStoredCourseId,
   resolveActiveCourseId,
+  selectActiveCourse,
   withCourseQuery,
 } from "../lib/course-context";
 import { LatestRequestGate, type RequestLease } from "../lib/async-state";
@@ -37,10 +39,12 @@ type RubricMessage = { id: string; role: "user" | "assistant"; content: string; 
 type RubricSession = { assignmentId: string; selectedMode: RubricMode; updatedAt: string; messages: Array<{ role: "user" | "assistant"; content: string; process?: string; tools?: Array<{ id: string; label: string; summary: string; status: "completed" | "failed" }>; options?: string[] }> };
 type RubricValidation = { errors: Array<{ code: string; message: string; path?: string }>; warnings: Array<{ code: string; message: string; path?: string }> };
 type StreamEvent = { code?: string; type?: string; id?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; kind?: "question" | "reply" | "draft"; message?: string; reply?: string; question?: { question: string; options?: string[] } };
+type CloneSource = { assignmentId: string; title: string; version: number };
 
 const modeLabel: Record<RubricMode, string> = { additive: "加分制", deductive: "减分制", hybrid: "混合制" };
-const firstDraftRequest = "请根据当前作业要求和参考资料生成第一版评分表。";
+const firstDraftRequest = "请根据当前作业要求和参考资料生成第一版评分标准。";
 const narrowRubricWorkspace = "(max-width: 900px)";
+const defaultLevelToggleState = { total: 0, allExpanded: false };
 
 async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await apiFetch(url, withJsonHeaders(init));
@@ -54,6 +58,97 @@ function storedMessages(session: RubricSession | null): RubricMessage[] {
     id: `${session!.assignmentId}-${index}`,
     ...(message.tools ? { tools: message.tools.map((tool) => ({ ...tool })) } : {}),
   }));
+}
+
+function RubricCloneDialog({ source, courses, courseId, onCopied, onCancel }: {
+  source: CloneSource | "pick";
+  courses: Course[];
+  courseId: string;
+  onCopied(assignment: RubricAssignment): void;
+  onCancel(): void;
+}) {
+  const selectingSource = source === "pick";
+  const [candidates, setCandidates] = useState<RubricAssignment[]>([]);
+  const [loading, setLoading] = useState(selectingSource);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [targetCourseId, setTargetCourseId] = useState(courseId);
+  const [title, setTitle] = useState("");
+  const [copying, setCopying] = useState(false);
+  const [error, setError] = useState("");
+  const mounted = useRef(false);
+  const courseNames = new Map(courses.map((course) => [course.id, course.name]));
+
+  useEffect(() => {
+    mounted.current = true;
+    const controller = new AbortController();
+    if (selectingSource) {
+      void api<RubricAssignment[]>("/api/rubrics/assignments?frozenOnly=true", { signal: controller.signal })
+        .then((list) => { if (!controller.signal.aborted) setCandidates(list); })
+        .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }
+    return () => {
+      mounted.current = false;
+      controller.abort();
+    };
+  }, [selectingSource]);
+
+  const term = query.trim().toLocaleLowerCase();
+  const matching = candidates.filter((item) => `${item.title} ${courseNames.get(item.courseId) ?? ""}`.toLocaleLowerCase().includes(term));
+  const selected = matching.find((item) => item.id === selectedId);
+  const origin = selectingSource
+    ? selected?.latestFrozenVersion
+      ? { assignmentId: selected.id, title: selected.title, version: selected.latestFrozenVersion }
+      : undefined
+    : source;
+
+  const copy = async () => {
+    if (!origin || !targetCourseId || copying) return;
+    setCopying(true);
+    setError("");
+    try {
+      const { assignment } = await api<{ assignment: RubricAssignment; draft: RubricDraft }>(
+        `/api/rubrics/assignments/${origin.assignmentId}/versions/${origin.version}/clone`,
+        { method: "POST", body: JSON.stringify({ targetCourseId, ...(title.trim() ? { title: title.trim() } : {}) }) },
+      );
+      if (mounted.current) onCopied(assignment);
+    } catch (failure) {
+      if (mounted.current) setError((failure as Error).message);
+    } finally {
+      if (mounted.current) setCopying(false);
+    }
+  };
+
+  return <ConfirmDialog
+    open
+    title={selectingSource ? "从已有定稿标准复制" : "复制到课程"}
+    description={<div className="rubric-clone-fields">
+      {selectingSource ? <>
+        <label>搜索定稿评分标准<input type="search" value={query} disabled={loading || copying} onChange={(event) => setQuery(event.target.value)} placeholder="输入评分标准或课程名称" /></label>
+        {loading ? <p role="status">正在加载定稿评分标准…</p> : matching.length === 0 ? <p>没有可复制的评分标准。</p> : <label>来源评分标准
+          <select value={selected ? selectedId : ""} disabled={copying} onChange={(event) => setSelectedId(event.target.value)}>
+            <option value="">请选择定稿评分标准</option>
+            {matching.map((item) => <option value={item.id} key={item.id}>{courseNames.get(item.courseId) ?? ""} · {item.title} · v{item.latestFrozenVersion}</option>)}
+          </select>
+        </label>}
+      </> : <p>来源为「{source.title}」定稿版本 v{source.version}。</p>}
+      <label>目标课程
+        <select value={targetCourseId} disabled={selectingSource || copying} onChange={(event) => setTargetCourseId(event.target.value)}>
+          {courses.map((course) => <option value={course.id} key={course.id}>{course.name}</option>)}
+        </select>
+      </label>
+      <label>新评分标准名称
+        <input value={title} maxLength={120} placeholder={origin ? `${origin.title}（复用）` : "留空时使用来源名称"} disabled={copying} onChange={(event) => setTitle(event.target.value)} />
+      </label>
+    </div>}
+    confirmLabel="复制为草稿"
+    confirmDisabled={!origin || !targetCourseId}
+    busy={copying}
+    error={error}
+    onConfirm={() => void copy()}
+    onCancel={onCancel}
+  />;
 }
 
 export function RubricPage() {
@@ -78,7 +173,8 @@ export function RubricPage() {
   const [source, setSource] = useState("");
   const [sourceName, setSourceName] = useState("");
   const [sourceRole, setSourceRole] = useState<"rubric_draft" | "note">("rubric_draft");
-  const [notice, setNotice] = useState("正在加载评分会话…");
+  const [{ message: notice, tone: noticeTone }, setNoticeState] = useState<{ message: string; tone: "info" | "error" }>({ message: "正在加载评分会话…", tone: "info" });
+  const setNotice = (message: string, tone: "info" | "error" = "info") => setNoticeState({ message, tone });
   const [submitting, setSubmitting] = useState(false);
   const [streamingMessageId, setStreamingMessageId] = useState<string>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.matchMedia(narrowRubricWorkspace).matches);
@@ -99,14 +195,22 @@ export function RubricPage() {
   useUnsavedGuard(editing);
   const [editedRubric, setEditedRubric] = useState<RubricValue>();
   const [editFocusTarget, setEditFocusTarget] = useState<RubricEditFocusTarget>();
-  const rubricDocRef = useRef<RubricDocumentHandle | null>(null);
-  const [levelToggleState, setLevelToggleState] = useState({ total: 0, allExpanded: false });
+  const documentVersion = previewVersion === "draft" ? `draft-${draft?.version ?? 0}` : previewVersion;
+  const previewKey = `${selectedAssignmentId}:${documentVersion}`;
+  const [levelState, setLevelState] = useState({ ...defaultLevelToggleState, key: "" });
+  const levelToggleState = levelState.key === previewKey ? levelState : defaultLevelToggleState;
+  const reportLevelState = useCallback((state: typeof defaultLevelToggleState) => {
+    setLevelState({ ...state, key: previewKey });
+  }, [previewKey]);
+  const [expandAll, setExpandAll] = useState({ open: false, epoch: 0 });
   const [validation, setValidation] = useState<RubricValidation>();
+  const editedValidation = useMemo(() => editing && editedRubric ? validateRubric(editedRubric) : undefined, [editing, editedRubric]);
   const [freezeReady, setFreezeReady] = useState(false);
   const [assignmentToDelete, setAssignmentToDelete] = useState<RubricAssignment>();
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [sessionQuery, setSessionQuery] = useState("");
+  const [cloneSource, setCloneSource] = useState<CloneSource | "pick">();
   const assignmentsGate = useRef(new LatestRequestGate());
 
   useEffect(() => {
@@ -183,6 +287,7 @@ export function RubricPage() {
     setMessages([]);
     setSubmitting(false);
     setStreamingMessageId(undefined);
+    setCloneSource(undefined);
   };
 
   useEffect(() => {
@@ -197,7 +302,7 @@ export function RubricPage() {
         navigateWithinApp(withCourseQuery("/rubrics", resolved), true);
         return;
       }
-      if (!selectedAssignmentId) setNotice("创建新评分表，或继续已有评分会话。");
+      if (!selectedAssignmentId) setNotice("创建新评分标准，或继续已有评分会话。");
     }).catch((error: Error) => setNotice(error.message));
   }, [selectedAssignmentId]);
 
@@ -225,6 +330,7 @@ export function RubricPage() {
       if (nextCourseId !== courseIdRef.current) {
         setAssignments([]);
         setSessionQuery("");
+        setCloneSource(undefined);
       }
       courseIdRef.current = nextCourseId;
       setCourseId(nextCourseId);
@@ -257,6 +363,8 @@ export function RubricPage() {
     streamGate.current.invalidate();
     setSubmitting(false);
     setStreamingMessageId(undefined);
+    setFreezeReady(false);
+    setCloneSource(undefined);
     const lease = assignmentGate.current.begin();
     if (!selectedAssignmentId) {
       setAssignment(undefined);
@@ -295,7 +403,7 @@ export function RubricPage() {
           setDraft(nextDraft ?? undefined);
           setSelectedMode(nextSession?.selectedMode);
           const restored = storedMessages(nextSession);
-          setMessages(restored.length === 0 && nextSession && nextDraft ? [{ id: `${nextSession.assignmentId}-legacy`, role: "assistant", content: "已恢复现有评分表草稿。该会话创建于历史记录持久化功能上线前，因此早期对话和工具步骤无法恢复；后续对话会完整保存。" }] : restored);
+          setMessages(restored.length === 0 && nextSession && nextDraft ? [{ id: `${nextSession.assignmentId}-legacy`, role: "assistant", content: "已恢复现有评分标准草稿。该会话创建于历史记录持久化功能上线前，因此早期对话和工具步骤无法恢复；后续对话会完整保存。" }] : restored);
           setPreviewVersion(nextDraft ? "draft" : "draft");
           setNotice(nextSession ? "已恢复评分会话和历史记录，不会自动调用 AI。" : "请选择评分制度后开始设计。");
         },
@@ -344,6 +452,11 @@ export function RubricPage() {
   useEffect(() => {
     if (!editing && draft) setEditedRubric(structuredClone(draft.rubric));
   }, [draft, editing]);
+
+  useEffect(() => {
+    setValidation(undefined);
+    setFreezeReady(false);
+  }, [draft?.version]);
 
   useEffect(() => {
     const list = messageListRef.current;
@@ -431,14 +544,14 @@ export function RubricPage() {
       });
       if (eventType === "final") {
         completedKind = event.kind;
-        updateStreamingAssistant(assistantId, (message) => ({ ...message, content: message.content || (event.kind === "draft" ? event.summary ?? "评分表草稿已更新，可以在右侧预览并继续修改。" : event.message ?? "本轮处理已完成。") }));
+        updateStreamingAssistant(assistantId, (message) => ({ ...message, content: message.content || (event.kind === "draft" ? event.summary ?? "评分标准草稿已更新，可以在右侧预览并继续修改。" : event.message ?? "本轮处理已完成。") }));
       }
       if (eventType === "error") {
         streamFailure = userErrorMessage(event.code ?? "RUBRIC_DESIGN_FAILED");
         updateStreamingAssistant(assistantId, (message) => ({ ...message, content: streamFailure! }));
       }
     });
-    if (!result.terminalEvent) throw new Error("评分表设计连接已中断，请重试");
+    if (!result.terminalEvent) throw new Error("评分标准设计连接已中断，请重试");
     assertRubricStreamSucceeded(streamFailure);
     if (!lease.isCurrent() || requestAssignmentId !== selectedAssignmentIdRef.current) return;
     await refreshSessionState(requestAssignmentId);
@@ -478,7 +591,7 @@ export function RubricPage() {
     const requestAssignmentId = selectedAssignmentId;
     setChatInput("");
     setSubmitting(true);
-    setNotice("Agent 正在根据你的反馈更新评分表…");
+    setNotice("Agent 正在根据你的反馈更新评分标准…");
     try { await runAgentRequest(`/api/rubrics/assignments/${selectedAssignmentId}/messages/stream`, { method: "POST", body: JSON.stringify({ message: text }) }, text); }
     catch (error) {
       if (requestAssignmentId === selectedAssignmentIdRef.current) {
@@ -495,14 +608,14 @@ export function RubricPage() {
   };
 
   const saveManualDraft = async () => {
-    if (!selectedAssignmentId || !draft || !editedRubric) return;
+    if (!selectedAssignmentId || !draft || !editedRubric || editedValidation?.errors.length) return;
     const requestAssignmentId = selectedAssignmentId;
     setSubmitting(true);
     try {
       const saved = await api<RubricDraft>(`/api/rubrics/assignments/${requestAssignmentId}/draft`, { method: "PUT", body: JSON.stringify({ expectedVersion: draft.version, rubric: editedRubric }) });
       if (requestAssignmentId !== selectedAssignmentIdRef.current) return;
       setDraft(saved); setEditing(false); setValidation(undefined); setFreezeReady(false); setNotice(`人工修改已保存为草稿 v${saved.version}。`); toast.success(`人工修改已保存为草稿 v${saved.version}。`);
-    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) setNotice((error as Error).message); }
+    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) setNotice((error as Error).message, "error"); }
     finally { if (requestAssignmentId === selectedAssignmentIdRef.current) setSubmitting(false); }
   };
 
@@ -511,10 +624,17 @@ export function RubricPage() {
     const requestAssignmentId = selectedAssignmentId;
     setSubmitting(true);
     try {
-      const result = await api<RubricValidation>(`/api/rubrics/assignments/${requestAssignmentId}/validate`, { method: "POST", body: JSON.stringify({ rubric: draft.rubric }) });
+      const response = await apiFetch(`/api/rubrics/assignments/${requestAssignmentId}/validate`, withJsonHeaders({
+        method: "POST", body: JSON.stringify({ rubric: draft.rubric }),
+      }));
+      if (!response.ok && response.status !== 422) throw await apiErrorFromResponse(response, "校验失败");
+      const result = await response.json() as RubricValidation;
+      if (!Array.isArray(result.errors) || !Array.isArray(result.warnings)) throw new Error(userErrorMessage("RUBRIC_VALIDATION_FAILED"));
       if (requestAssignmentId !== selectedAssignmentIdRef.current) return;
-      setValidation(result); setFreezeReady(result.errors.length === 0); setNotice(result.errors.length ? "评分表仍有错误，修正后才能冻结。" : "校验通过，请确认冻结为正式版本。");
-    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) { setFreezeReady(false); setNotice((error as Error).message); } }
+      setValidation(result);
+      setFreezeReady(result.errors.length === 0);
+      setNotice(result.errors.length ? "评分标准仍有错误，修正后才能定稿。" : "校验通过，请确认定稿为正式版本。", result.errors.length ? "error" : "info");
+    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) { setFreezeReady(false); setNotice((error as Error).message, "error"); } }
     finally { if (requestAssignmentId === selectedAssignmentIdRef.current) setSubmitting(false); }
   };
 
@@ -525,8 +645,8 @@ export function RubricPage() {
     try {
       const frozen = await api<FrozenRubric>(`/api/rubrics/assignments/${requestAssignmentId}/freeze`, { method: "POST", body: JSON.stringify({ expectedVersion: draft.version, acknowledgedWarningCodes: validation.warnings.map((warning) => warning.code) }) });
       if (requestAssignmentId !== selectedAssignmentIdRef.current) return;
-      setDraft(undefined); setEditing(false); setFreezeReady(false); setValidation(undefined); setPreviewVersion(frozen.version); await refreshVersions(requestAssignmentId); await refreshAssignments(); if (requestAssignmentId === selectedAssignmentIdRef.current) { setNotice(`评分表 v${frozen.version} 已冻结，可正式应用。`); toast.success(`评分表 v${frozen.version} 已冻结，可用于作业批改。`); }
-    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) setNotice((error as Error).message); }
+      setDraft(undefined); setEditing(false); setFreezeReady(false); setValidation(undefined); setPreviewVersion(frozen.version); await refreshVersions(requestAssignmentId); await refreshAssignments(); if (requestAssignmentId === selectedAssignmentIdRef.current) { setNotice(`评分标准 v${frozen.version} 已定稿，可正式应用。`); toast.success(`评分标准 v${frozen.version} 已定稿，可用于作业批改。`); }
+    } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) setNotice((error as Error).message, "error"); }
     finally { if (requestAssignmentId === selectedAssignmentIdRef.current) setSubmitting(false); }
   };
 
@@ -537,7 +657,7 @@ export function RubricPage() {
     try {
       const revision = await api<RubricDraft>(`/api/rubrics/assignments/${requestAssignmentId}/versions/${version}/revisions`, { method: "POST" });
       if (requestAssignmentId !== selectedAssignmentIdRef.current) return;
-      setDraft(revision); setPreviewVersion("draft"); setEditing(false); setValidation(undefined); setNotice(`已从冻结版本 v${version} 创建新的可编辑修订草稿。`);
+      setDraft(revision); setPreviewVersion("draft"); setEditing(false); setValidation(undefined); setNotice(`已从定稿版本 v${version} 创建新的可编辑修订草稿。`);
     } catch (error) { if (requestAssignmentId === selectedAssignmentIdRef.current) setNotice((error as Error).message); }
     finally { if (requestAssignmentId === selectedAssignmentIdRef.current) setSubmitting(false); }
   };
@@ -556,12 +676,25 @@ export function RubricPage() {
         return;
       }
       await refreshAssignments();
-      setNotice("评分会话及其参考资料、聊天记录、草稿和全部冻结正式版本已删除。");
+      setNotice("评分会话及其参考资料、聊天记录、草稿和全部定稿版本已删除。");
     } catch (error) {
       setDeleteError((error as Error).message);
     } finally {
       setDeleting(false);
     }
+  };
+
+  const clearValidation = () => {
+    setValidation(undefined);
+    setFreezeReady(false);
+    setNotice("可预览或人工编辑当前评分标准。");
+  };
+
+  const cancelManualEdit = () => {
+    setEditing(false);
+    setEditedRubric(draft ? structuredClone(draft.rubric) : undefined);
+    setEditFocusTarget(undefined);
+    clearValidation();
   };
 
   const selectedFrozen = typeof previewVersion === "number" ? versions.find((version) => version.version === previewVersion) : undefined;
@@ -582,18 +715,113 @@ export function RubricPage() {
   const requirementOrSourceReady = reqReady || sourceReady;
   const chatContent = assignment && selectedMode ? <section className="rubric-chat">
     <div className="rubric-chat-heading"><div><h2>{assignment.title}</h2><p>{assignment.totalScore} 分 · {modeLabel[selectedMode]}</p></div></div>
-    <details className="rubric-context"><summary>作业要求与参考资料</summary>{assignment.requirements ? <p>{assignment.requirements}</p> : <p>未单独填写作业要求，将以参考资料为设计依据。</p>}{assignment.sources.length > 0 && <ul>{assignment.sources.map((item) => <li key={item.id}>{item.role === "rubric_draft" ? "评分草稿" : "设计备注"}：{item.name}</li>)}</ul>}</details>
-    <div className="rubric-message-list" ref={messageListRef} aria-live="polite" onScroll={(event) => { const list = event.currentTarget; followStreamRef.current = shouldFollowRubricStream(list.scrollHeight - list.scrollTop - list.clientHeight); }}>{messages.length === 0 ? <div className="rubric-chat-welcome"><h3>{frozenWithoutDraft ? "当前评分表已冻结" : "继续设计评分表"}</h3><p>{frozenWithoutDraft ? "如需继续修改评分标准，请先基于当前冻结版本创建修订草稿。" : "可以直接生成第一版，也可以先补充希望采用的评分维度。"}</p>{!frozenWithoutDraft && <button className="primary-button" type="button" disabled={submitting} onClick={() => void chooseMode(selectedMode)}>直接生成第一版评分表</button>}</div> : messages.map((message, index) => { const isActionableQuestion = Boolean(message.options?.length) && index === messages.length - 1 && !submitting && !frozenWithoutDraft; return <article className={`rubric-chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <><ToolActivity steps={message.tools ?? []} streaming={streamingMessageId === message.id} title="处理步骤" streamingTitle="正在设计评分表" />{streamingMessageId === message.id && message.process && <details className="assistant-process" open><summary>处理过程</summary><p>{message.process}</p></details>}</>}<div className="rubric-message-content">{message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown> : <p>{message.content}</p>}</div>{message.options && message.options.length > 0 && (isActionableQuestion ? <div className="rubric-question-options">{message.options.map((option) => <button type="button" key={option} onClick={() => setChatInput(option)}>{option}</button>)}</div> : <div className="rubric-question-history"><small>历史提问选项</small><ul>{message.options.map((option) => <li key={option}>{option}</li>)}</ul></div>)}</article>; })}</div>
-    {frozenWithoutDraft && versions[0] ? <div className="rubric-frozen-bar" role="status"><div><strong>当前评分表已定稿（v{versions[0].version}）</strong><p>可直接前往批改作业，或基于当前版本创建修订草稿。</p></div><div className="rubric-frozen-actions"><a className="primary-button" href={withCourseQuery(`/grading?rubric=${encodeURIComponent(`${selectedAssignmentId}:${versions[0].version}`)}`, courseId)}>前往单份批改</a><a className="secondary-link-button" href={withCourseQuery(`/grading/batches?rubric=${encodeURIComponent(`${selectedAssignmentId}:${versions[0].version}`)}`, courseId)}>前往批量批改</a><button type="button" disabled={submitting} onClick={() => void createRevision(versions[0]!.version)}>基于 v{versions[0].version} 创建修订</button></div></div> : <form className="rubric-composer" onSubmit={(event) => void sendMessage(event)}><textarea value={chatInput} disabled={submitting || frozenWithoutDraft} onChange={(event) => setChatInput(event.target.value)} onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return; event.preventDefault(); if (!submitting && !frozenWithoutDraft && chatInput.trim()) event.currentTarget.form?.requestSubmit(); }} placeholder="告诉 Agent 需要调整的评分项目、分值、等级或扣分规则…（Ctrl+Enter 发送）" /><button className="primary-button" disabled={submitting || frozenWithoutDraft || !chatInput.trim()} type="submit">发送</button></form>}
-  </section> : assignment ? <section className="rubric-mode-gate"><div className="rubric-session-heading"><div><p className="eyebrow">第 2 步 · 选择评分方式</p><h2>{assignment.title}</h2><p>{assignment.totalScore} 分 · {assignment.sources.length} 份参考资料</p></div><a href={withCourseQuery("/rubrics", courseId)}>新建评分表</a></div><details className="rubric-context"><summary>查看作业要求与参考资料</summary>{assignment.requirements ? <p>{assignment.requirements}</p> : <p>未单独填写作业要求，将以参考资料为设计依据。</p>}{assignment.sources.length > 0 && <ul>{assignment.sources.map((item) => <li key={item.id}>{item.name}</li>)}</ul>}</details><h3>先选择评分制度</h3><p>选择后会直接调用 Agent 生成第一版草稿，无需填写额外备注。</p><div className="rubric-mode-grid">{recommendations.length === 0 ? <p>正在生成评分制度建议…</p> : recommendations.map((item) => <article key={item.mode} className={item.recommended ? "recommended" : ""}><div><strong>{modeLabel[item.mode]}{item.recommended ? "（推荐）" : ""}</strong><p>{item.reason ?? item.benefit ?? "适用于当前评分场景。"}</p></div><button type="button" className={item.recommended ? "primary-button" : ""} disabled={submitting} onClick={() => void chooseMode(item.mode)}>选择并开始</button></article>)}</div></section> : <section className="rubric-create-panel"><div className="rubric-step-strip" aria-label="设计步骤"><span className="active"><b>1</b> 填写作业信息</span><span className="step-sep" aria-hidden="true">→</span><span><b>2</b> AI 生成评分草稿</span><span className="step-sep" aria-hidden="true">→</span><span><b>3</b> 调整并定稿</span></div><div className="rubric-create-heading"><h2>新建评分标准</h2><p>{currentCourse ? `当前课程「${currentCourse.name}」：填写名称、满分，并补充作业要求或参考资料（至少一项）。` : "请先在课程总览创建或选择课程。"}</p></div>{!courseId ? <a className="primary-button" href="/">前往课程总览创建课程</a> : <form onSubmit={(event) => void createAssignment(event)} className="rubric-create-form"><div className="rubric-create-top-row"><label className={`rubric-guided-field ${titleReady ? "is-ready" : "is-missing"}`}><span>评分标准名称 <em>{titleReady ? "已就绪" : "必填"}</em></span><input required value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} placeholder="例如：第 3 章栈与队列作业评分标准" /></label><label className={`rubric-guided-field ${scoreReady ? "is-ready" : "is-missing"}`}><span>满分 <em>{scoreReady ? "已就绪" : "必填"}</em></span><input required type="number" min="0.01" step="0.01" value={totalScore} onChange={(event) => setTotalScore(event.target.value)} /></label></div><div className="rubric-create-content-grid"><label className={`rubric-guided-field rubric-panel-field ${reqReady ? "is-ready" : requirementOrSourceReady ? "is-optional" : "is-missing"}`}><span>作业要求 <em>{reqReady ? "已就绪" : requirementOrSourceReady ? "可选补充" : "与右侧至少填一项"}</em></span><textarea value={requirements} onChange={(event) => setRequirements(event.target.value)} placeholder="说明作业考察重点、提交格式、字数或代码规范要求；若右侧参考资料已包含，可留空。" /></label><fieldset className={`rubric-source-fieldset rubric-guided-field ${sourceReady ? "is-ready" : "is-optional"}`}><div className="rubric-source-header"><span>参考资料</span><em>{sourceReady ? "已就绪" : "可选补充"}</em></div><div className="rubric-source-file-row"><label className="rubric-file-button">导入文件<input className="visually-hidden" type="file" accept=".txt,.md,.csv,.json,text/plain,text/markdown" onChange={(event) => void readSourceFile(event.target.files?.[0])} /></label><span title={sourceName || undefined}>{sourceName || "支持 .txt / .md / .csv / .json"}</span>{source.trim() && <select className="rubric-source-role-select" aria-label="资料类型" value={sourceRole} onChange={(event) => setSourceRole(event.target.value as "rubric_draft" | "note")}><option value="rubric_draft">评分标准草稿</option><option value="note">设计备注</option></select>}</div><textarea value={source} onChange={(event) => { setSource(event.target.value); if (!event.target.value) setSourceName(""); }} placeholder="直接粘贴现有评分标准草稿或设计说明…" /></fieldset></div><div className="rubric-form-actions">{(!titleReady || !scoreReady || !requirementOrSourceReady) && <small className="inline-requirement-hint">完成红框必填项即可进入下一步</small>}<button className="primary-button" type="submit" disabled={submitting || !courseId || !titleReady || !scoreReady || !requirementOrSourceReady}>下一步：选择评分方式</button></div></form>}</section>;
+    <details className="rubric-context"><summary>作业要求与参考资料</summary>{assignment.requirements ? <p>{assignment.requirements}</p> : <p>{assignment.sources.length ? "未单独填写作业要求，将以参考资料为设计依据。" : "此评分标准沿用来源版本的规则。"}</p>}{assignment.sources.length > 0 && <ul>{assignment.sources.map((item) => <li key={item.id}>{item.role === "rubric_draft" ? "评分草稿" : "设计备注"}：{item.name}</li>)}</ul>}</details>
+    <div className="rubric-message-list" ref={messageListRef} aria-live="polite" onScroll={(event) => { const list = event.currentTarget; followStreamRef.current = shouldFollowRubricStream(list.scrollHeight - list.scrollTop - list.clientHeight); }}>{messages.length === 0 ? <div className="rubric-chat-welcome"><h3>{frozenWithoutDraft ? "当前评分标准已定稿" : "继续设计评分标准"}</h3><p>{frozenWithoutDraft ? "如需继续修改评分标准，请先基于当前定稿版本创建修订草稿。" : "可以直接生成第一版，也可以先补充希望采用的评分维度。"}</p>{!frozenWithoutDraft && <button className="primary-button" type="button" disabled={submitting} onClick={() => void chooseMode(selectedMode)}>直接生成第一版评分标准</button>}</div> : messages.map((message, index) => { const isActionableQuestion = Boolean(message.options?.length) && index === messages.length - 1 && !submitting && !frozenWithoutDraft; return <article className={`rubric-chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <><ToolActivity steps={message.tools ?? []} streaming={streamingMessageId === message.id} title="处理步骤" streamingTitle="正在设计评分标准" />{streamingMessageId === message.id && message.process && <details className="assistant-process" open><summary>处理过程</summary><p>{message.process}</p></details>}</>}<div className="rubric-message-content">{message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown> : <p>{message.content}</p>}</div>{message.options && message.options.length > 0 && (isActionableQuestion ? <div className="rubric-question-options">{message.options.map((option) => <button type="button" key={option} onClick={() => setChatInput(option)}>{option}</button>)}</div> : <div className="rubric-question-history"><small>历史提问选项</small><ul>{message.options.map((option) => <li key={option}>{option}</li>)}</ul></div>)}</article>; })}</div>
+    {frozenWithoutDraft && versions[0] ? <div className="rubric-frozen-bar" role="status"><div><strong>当前评分标准已定稿（v{versions[0].version}）</strong><p>可直接前往批改作业，或基于当前版本创建修订草稿。</p></div><div className="rubric-frozen-actions"><a className="primary-button" href={withCourseQuery(`/grading?rubric=${encodeURIComponent(`${selectedAssignmentId}:${versions[0].version}`)}`, courseId)}>前往单份批改</a><a className="secondary-link-button" href={withCourseQuery(`/grading/batches?rubric=${encodeURIComponent(`${selectedAssignmentId}:${versions[0].version}`)}`, courseId)}>前往批量批改</a><button type="button" disabled={submitting} onClick={() => void createRevision(versions[0]!.version)}>基于 v{versions[0].version} 创建修订</button></div></div> : <form className="rubric-composer" onSubmit={(event) => void sendMessage(event)}><textarea value={chatInput} disabled={submitting || frozenWithoutDraft} onChange={(event) => setChatInput(event.target.value)} onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return; event.preventDefault(); if (!submitting && !frozenWithoutDraft && chatInput.trim()) event.currentTarget.form?.requestSubmit(); }} placeholder="告诉 Agent 需要调整的评分项目、分值、等级或扣分规则…（Ctrl+Enter 发送）" /><button className="primary-button" disabled={submitting || frozenWithoutDraft || !chatInput.trim()} type="submit">发送</button></form>}
+  </section> : assignment ? <section className="rubric-mode-gate"><div className="rubric-session-heading"><div><p className="eyebrow">第 2 步 · 选择评分方式</p><h2>{assignment.title}</h2><p>{assignment.totalScore} 分 · {assignment.sources.length} 份参考资料</p></div><a href={withCourseQuery("/rubrics", courseId)}>新建评分标准</a></div><details className="rubric-context"><summary>查看作业要求与参考资料</summary>{assignment.requirements ? <p>{assignment.requirements}</p> : <p>未单独填写作业要求，将以参考资料为设计依据。</p>}{assignment.sources.length > 0 && <ul>{assignment.sources.map((item) => <li key={item.id}>{item.name}</li>)}</ul>}</details><h3>先选择评分制度</h3><p>选择后会直接调用 Agent 生成第一版草稿，无需填写额外备注。</p><div className="rubric-mode-grid">{recommendations.length === 0 ? <p>正在生成评分制度建议…</p> : recommendations.map((item) => <article key={item.mode} className={item.recommended ? "recommended" : ""}><div><strong>{modeLabel[item.mode]}{item.recommended ? "（推荐）" : ""}</strong><p>{item.reason ?? item.benefit ?? "适用于当前评分场景。"}</p></div><button type="button" className={item.recommended ? "primary-button" : ""} disabled={submitting} onClick={() => void chooseMode(item.mode)}>选择并开始</button></article>)}</div></section> : <section className="rubric-create-panel"><div className="rubric-step-strip" aria-label="设计步骤"><span className="active"><b>1</b> 填写作业信息</span><span className="step-sep" aria-hidden="true">→</span><span><b>2</b> AI 生成评分草稿</span><span className="step-sep" aria-hidden="true">→</span><span><b>3</b> 调整并定稿</span></div><div className="rubric-create-heading"><h2>新建评分标准</h2>{courseId && <button type="button" disabled={submitting} onClick={() => setCloneSource("pick")}>从已有定稿标准复制</button>}<p>{currentCourse ? `当前课程「${currentCourse.name}」：填写名称、满分，并补充作业要求或参考资料（至少一项）。` : "请先在课程总览创建或选择课程。"}</p></div>{!courseId ? <a className="primary-button" href="/">前往课程总览创建课程</a> : <form onSubmit={(event) => void createAssignment(event)} className="rubric-create-form"><div className="rubric-create-top-row"><label className={`rubric-guided-field ${titleReady ? "is-ready" : "is-missing"}`}><span>评分标准名称 <em>{titleReady ? "已就绪" : "必填"}</em></span><input required value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} placeholder="例如：第 3 章栈与队列作业评分标准" /></label><label className={`rubric-guided-field ${scoreReady ? "is-ready" : "is-missing"}`}><span>满分 <em>{scoreReady ? "已就绪" : "必填"}</em></span><input required type="number" min="0.01" step="0.01" value={totalScore} onChange={(event) => setTotalScore(event.target.value)} /></label></div><div className="rubric-create-content-grid"><label className={`rubric-guided-field rubric-panel-field ${reqReady ? "is-ready" : requirementOrSourceReady ? "is-optional" : "is-missing"}`}><span>作业要求 <em>{reqReady ? "已就绪" : requirementOrSourceReady ? "可选补充" : "与右侧至少填一项"}</em></span><textarea value={requirements} onChange={(event) => setRequirements(event.target.value)} placeholder="说明作业考察重点、提交格式、字数或代码规范要求；若右侧参考资料已包含，可留空。" /></label><fieldset className={`rubric-source-fieldset rubric-guided-field ${sourceReady ? "is-ready" : "is-optional"}`}><div className="rubric-source-header"><span>参考资料</span><em>{sourceReady ? "已就绪" : "可选补充"}</em></div><div className="rubric-source-file-row"><label className="rubric-file-button">导入文件<input className="visually-hidden" type="file" accept=".txt,.md,.csv,.json,text/plain,text/markdown" onChange={(event) => void readSourceFile(event.target.files?.[0])} /></label><span title={sourceName || undefined}>{sourceName || "支持 .txt / .md / .csv / .json"}</span>{source.trim() && <select className="rubric-source-role-select" aria-label="资料类型" value={sourceRole} onChange={(event) => setSourceRole(event.target.value as "rubric_draft" | "note")}><option value="rubric_draft">评分标准草稿</option><option value="note">设计备注</option></select>}</div><textarea value={source} onChange={(event) => { setSource(event.target.value); if (!event.target.value) setSourceName(""); }} placeholder="直接粘贴现有评分标准草稿或设计说明…" /></fieldset></div><div className="rubric-form-actions">{(!titleReady || !scoreReady || !requirementOrSourceReady) && <small className="inline-requirement-hint">完成红框必填项即可进入下一步</small>}<button className="primary-button" type="submit" disabled={submitting || !courseId || !titleReady || !scoreReady || !requirementOrSourceReady}>下一步：选择评分方式</button></div></form>}</section>;
 
   const hasUnsavedEdits = Boolean(editing && draft && previewVersion === "draft" && editedRubric && JSON.stringify(editedRubric) !== JSON.stringify(draft.rubric));
   const showPreviewDocument = Boolean(previewRubric && (!editing || !draft || previewVersion !== "draft" || previewFullscreen));
-  const previewPanel = <aside className={`rubric-preview-panel ${previewFullscreen ? "fullscreen" : ""}`} aria-label="评分表预览"><div className="rubric-preview-toolbar"><div><h2>{editing && previewFullscreen ? "评分表双栏编辑" : "评分表预览"}</h2><span title={selectedFrozen ? "只有冻结版本才允许被正式应用于批改" : undefined}>{previewVersion === "draft" && draft ? `可编辑草稿 v${draft.version}` : selectedFrozen ? `冻结版本 v${selectedFrozen.version}` : "尚无草稿"}</span>{hasUnsavedEdits && <em className="rubric-unsaved-pill">有未保存修改</em>}</div><div>{(draft || versions.length > 0) && <select aria-label="选择预览版本" value={previewVersion} onChange={(event) => { const value = event.target.value; setPreviewVersion(value === "draft" ? "draft" : Number(value)); setEditing(false); setValidation(undefined); }}><option value="draft" disabled={!draft}>当前草稿{draft ? ` v${draft.version}` : "（无）"}</option>{versions.map((version) => <option value={version.version} key={version.version}>冻结版本 v{version.version}</option>)}</select>}{showPreviewDocument && levelToggleState.total > 0 && <button type="button" className="rubric-expand-all-btn" onClick={() => rubricDocRef.current?.toggleAllLevels()}>{levelToggleState.allExpanded ? "收起全部细则" : `展开全部细则 (${levelToggleState.total})`}</button>}{draft && previewVersion === "draft" && <button type="button" onClick={() => { setEditing((value) => !value); setEditedRubric(structuredClone(draft.rubric)); setEditFocusTarget(undefined); }}>{editing ? "查看预览" : "人工编辑"}</button>}<button type="button" onClick={() => setPreviewFullscreen((value) => !value)}>{previewFullscreen ? "退出全屏" : editing ? "全屏双栏编辑" : "全屏预览"}</button></div></div><div className="rubric-preview-body">{previewRubric ? editing && draft && previewVersion === "draft" && editedRubric ? (previewFullscreen ? <div className="rubric-fullscreen-edit-split"><div className="rubric-fullscreen-edit-pane"><RubricEditor rubric={editedRubric} onChange={setEditedRubric} {...(editFocusTarget ? { focusTarget: editFocusTarget } : {})} /></div><div className="rubric-fullscreen-preview-pane"><div className="rubric-fullscreen-preview-tip">点击任意项目右上角“✎ 编辑”可在左侧快速定位展开</div><RubricDocument rubric={editedRubric} docRef={rubricDocRef} onLevelToggleStateChange={setLevelToggleState} {...(editFocusTarget ? { activeTargetKey: editFocusTarget.key } : {})} onSelectTarget={(key) => setEditFocusTarget((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }))} /></div></div> : <RubricEditor rubric={editedRubric} onChange={setEditedRubric} {...(editFocusTarget ? { focusTarget: editFocusTarget } : {})} />) : <RubricDocument rubric={previewRubric} docRef={rubricDocRef} onLevelToggleStateChange={setLevelToggleState} /> : <div className="rubric-preview-empty"><strong>{assignment ? "等待评分表草稿" : "尚未开始设计"}</strong><p>{assignment ? "选择评分制度后，Agent 生成的草稿会显示在这里。" : "创建会话后，可在这里预览、编辑和冻结评分表。"}</p></div>}</div>{draft && previewVersion === "draft" && <footer className="rubric-preview-actions">{editing ? <>{hasUnsavedEdits && <small>修改后请记得点击保存，保存后才会更新草稿版本。</small>}<button type="button" onClick={() => { setEditing(false); setEditedRubric(structuredClone(draft.rubric)); setEditFocusTarget(undefined); }}>取消修改</button><button className="primary-button" type="button" disabled={submitting} onClick={() => void saveManualDraft()}>保存人工修改</button></> : <><button type="button" disabled={submitting} onClick={() => void validateForFreeze()}>校验并准备冻结</button>{freezeReady && <button className="primary-button" type="button" disabled={submitting} onClick={() => void freezeDraft()}>确认冻结为正式版本</button>}</>}{validation && <div className={`rubric-validation ${validation.errors.length ? "error" : "success"}`}><strong>{validation.errors.length ? `${validation.errors.length} 个错误` : "校验通过"}</strong>{[...validation.errors, ...validation.warnings].map((problem, index) => { const targetKey = rubricProblemTargetKey(draft?.rubric, problem.path); return targetKey ? <p key={`${problem.code}-${index}`}><button type="button" className="text-button" onClick={() => { if (draft) { setEditedRubric(structuredClone(draft.rubric)); setEditing(true); setEditFocusTarget((prev) => ({ key: targetKey, nonce: (prev?.nonce ?? 0) + 1 })); } }}>{rubricProblemMessage(problem)}（点击定位）</button></p> : <p key={`${problem.code}-${index}`}>{rubricProblemMessage(problem)}</p>; })}</div>}</footer>}{selectedFrozen && <footer className="rubric-preview-actions frozen-footer">{!(frozenWithoutDraft && versions[0] && selectedFrozen.version === versions[0].version) && <button className="primary-button" type="button" disabled={submitting || Boolean(draft)} onClick={() => void createRevision(selectedFrozen.version)}>基于 v{selectedFrozen.version} 创建修订</button>}<div className="rubric-export-links"><a href={`/api/rubrics/assignments/${selectedAssignmentId}/versions/${selectedFrozen.version}/export.md`} download>导出 Markdown</a><a href={`/api/rubrics/assignments/${selectedAssignmentId}/versions/${selectedFrozen.version}/export.json`} download>导出 JSON</a></div></footer>}</aside>;
+  const documentControls = {
+    externalExpandAll: expandAll.open,
+    externalExpandEpoch: expandAll.epoch,
+    onLevelToggleStateChange: reportLevelState,
+  };
+  const editProps = editFocusTarget ? { focusTarget: editFocusTarget } : {};
+  const editProblem = editedValidation?.errors[0];
+  const previewPanel = <aside className={`rubric-preview-panel ${previewFullscreen ? "fullscreen" : ""}`} aria-label="评分标准预览">
+    <div className="rubric-preview-toolbar">
+      <div>
+        <h2>{editing && previewFullscreen ? "评分标准双栏编辑" : "评分标准预览"}</h2>
+        <span title={selectedFrozen ? "定稿版本可用于正式批改" : undefined}>
+          {previewVersion === "draft" && draft ? `可编辑草稿 v${draft.version}` : selectedFrozen ? `定稿版本 v${selectedFrozen.version}` : "尚无草稿"}
+        </span>
+        {hasUnsavedEdits && <em className="rubric-unsaved-pill">有未保存修改</em>}
+      </div>
+      <div>
+        {(draft || versions.length > 0) && <select aria-label="选择预览版本" disabled={submitting} value={previewVersion} onChange={(event) => {
+          const value = event.target.value;
+          cancelManualEdit();
+          setPreviewVersion(value === "draft" ? "draft" : Number(value));
+        }}>
+          <option value="draft" disabled={!draft}>当前草稿{draft ? ` v${draft.version}` : "（无）"}</option>
+          {versions.map((version) => <option value={version.version} key={version.version}>定稿版本 v{version.version}</option>)}
+        </select>}
+        {showPreviewDocument && levelToggleState.total > 0 && <button type="button" className="rubric-expand-all-btn" onClick={() => {
+          setExpandAll((previous) => ({ open: !levelToggleState.allExpanded, epoch: previous.epoch + 1 }));
+        }}>{levelToggleState.allExpanded ? "收起全部细则" : `展开全部细则 (${levelToggleState.total})`}</button>}
+        {draft && previewVersion === "draft" && <button type="button" disabled={submitting} onClick={() => {
+          if (editing) cancelManualEdit();
+          else {
+            clearValidation();
+            setEditedRubric(structuredClone(draft.rubric));
+            setEditFocusTarget(undefined);
+            setEditing(true);
+          }
+        }}>{editing ? "查看预览" : "人工编辑"}</button>}
+        <button type="button" onClick={() => setPreviewFullscreen((value) => !value)}>
+          {previewFullscreen ? "退出全屏" : editing ? "全屏双栏编辑" : "全屏预览"}
+        </button>
+      </div>
+    </div>
+    <div className="rubric-preview-body">
+      {previewRubric ? editing && draft && previewVersion === "draft" && editedRubric ? (
+        previewFullscreen ? <div className="rubric-fullscreen-edit-split">
+          <div className="rubric-fullscreen-edit-pane"><RubricEditor rubric={editedRubric} onChange={setEditedRubric} {...editProps} /></div>
+          <div className="rubric-fullscreen-preview-pane">
+            <div className="rubric-fullscreen-preview-tip">点击任意项目右上角“✎ 编辑”可在左侧快速定位展开</div>
+            <RubricDocument key={previewKey} rubric={editedRubric} {...documentControls}
+              {...(editFocusTarget ? { activeTargetKey: editFocusTarget.key } : {})}
+              onSelectTarget={(key) => setEditFocusTarget((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }))} />
+          </div>
+        </div> : <RubricEditor rubric={editedRubric} onChange={setEditedRubric} {...editProps} />
+      ) : <RubricDocument key={previewKey} rubric={previewRubric} {...documentControls} /> : <div className="rubric-preview-empty">
+        <strong>{assignment ? "等待评分标准草稿" : "尚未开始设计"}</strong>
+        <p>{assignment ? "选择评分制度后，Agent 生成的草稿会显示在这里。" : "创建会话后，可在这里预览、编辑和定稿评分标准。"}</p>
+      </div>}
+    </div>
+    {draft && previewVersion === "draft" && <footer className="rubric-preview-actions">
+      {editing ? <>
+        {hasUnsavedEdits && <small>修改后请记得点击保存，保存后才会更新草稿版本。</small>}
+        <button type="button" disabled={submitting} onClick={cancelManualEdit}>取消修改</button>
+        <button className="primary-button" type="button" disabled={submitting || Boolean(editProblem)} onClick={() => void saveManualDraft()}>保存人工修改</button>
+        {editProblem && <div className="rubric-validation error" role="status">{rubricProblemMessage(editProblem)}</div>}
+      </> : <>
+        <small>定稿锁定后不可直接修改，如需调整可创建修订版。</small>
+        <button type="button" disabled={submitting} onClick={() => void validateForFreeze()}>校验并准备定稿</button>
+        {freezeReady && <button className="primary-button" type="button" disabled={submitting} onClick={() => void freezeDraft()}>确认定稿为正式版本</button>}
+        {validation && <div className={`rubric-validation ${validation.errors.length ? "error" : "success"}`}>
+          <strong>{validation.errors.length ? `${validation.errors.length} 个错误` : "校验通过"}</strong>
+          {[...validation.errors, ...validation.warnings].map((problem, index) => {
+            const targetKey = rubricProblemTargetKey(draft.rubric, problem.path);
+            return <p key={`${problem.code}-${index}`}>{targetKey ? <button type="button" className="text-button" onClick={() => {
+              clearValidation();
+              setEditedRubric(structuredClone(draft.rubric));
+              setEditing(true);
+              setEditFocusTarget((prev) => ({ key: targetKey, nonce: (prev?.nonce ?? 0) + 1 }));
+            }}>{rubricProblemMessage(problem)}（点击定位）</button> : rubricProblemMessage(problem)}</p>;
+          })}
+        </div>}
+      </>}
+    </footer>}
+    {selectedFrozen && <footer className="rubric-preview-actions frozen-footer">
+      {!(frozenWithoutDraft && versions[0] && selectedFrozen.version === versions[0].version) &&
+        <button className="primary-button" type="button" disabled={submitting || Boolean(draft)} onClick={() => void createRevision(selectedFrozen.version)}>
+          基于 v{selectedFrozen.version} 创建修订
+        </button>}
+      {assignment && <button type="button" disabled={submitting || courses.length === 0} onClick={() => {
+        setCloneSource({ assignmentId: assignment.id, title: assignment.title, version: selectedFrozen.version });
+      }}>复制到课程</button>}
+      <div className="rubric-export-links">
+        <a href={`/api/rubrics/assignments/${selectedAssignmentId}/versions/${selectedFrozen.version}/export.md`} download>导出 Markdown</a>
+        <a href={`/api/rubrics/assignments/${selectedAssignmentId}/versions/${selectedFrozen.version}/export.json`} download>导出 JSON</a>
+      </div>
+    </footer>}
+  </aside>;
 
   return <div className="rubric-page">
     <header className="rubric-page-header">
-      <div className="rubric-header-title"><h1>评分量表设计</h1><span className="rubric-header-notice">{notice}</span></div>
+      <div className="rubric-header-title"><h1>评分标准设计</h1><span className={`rubric-header-notice ${noticeTone}`}>{notice}</span></div>
       {sidebarCollapsed && <button className="rubric-session-toggle" type="button" onClick={() => setSidebarCollapsed(false)} aria-controls="rubric-session-list" aria-expanded={false}>展开会话</button>}
     </header>
     <section className={`rubric-workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""}`} style={workspaceStyle}>
@@ -601,7 +829,7 @@ export function RubricPage() {
         if (event.target instanceof Element && event.target.closest("a[href]") && window.matchMedia(narrowRubricWorkspace).matches) setSidebarCollapsed(true);
       }}>
         <div className="rubric-pane-heading"><div><h2>评分会话</h2><span>{assignments.length}</span></div><button className="rubric-pane-collapse" type="button" onClick={() => setSidebarCollapsed(true)} aria-label="收起评分会话列表" title="收起会话列表">«</button></div>
-        <a className="rubric-new-session" href={withCourseQuery("/rubrics", courseId)}>＋ 新建评分表</a>
+        <a className="rubric-new-session" href={withCourseQuery("/rubrics", courseId)}>＋ 新建评分标准</a>
         {assignments.length > 0 && <input type="search" className="grading-session-search" aria-label="搜索评分会话" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="搜索评分标准名称…" />}
         {assignments.length === 0 ? <p className="rubric-empty">当前课程尚未创建评分会话。</p> : (() => { const q = sessionQuery.trim().toLowerCase(); const filtered = assignments.filter((item) => !q || item.title.toLowerCase().includes(q)); return filtered.length === 0 ? <div className="sidebar-empty-hint"><p className="muted">没有匹配的评分会话</p><button type="button" className="sidebar-clear-filter" onClick={() => setSessionQuery("")}>清除搜索</button></div> : <nav>{filtered.map((item) => <div className={`rubric-session-row ${item.id === selectedAssignmentId ? "active" : ""}`} key={item.id}><a href={withCourseQuery(`/rubrics?assignment=${encodeURIComponent(item.id)}`, courseId)} title={`${item.title}${item.latestFrozenVersion ? ` · 已定稿 v${item.latestFrozenVersion}` : ""} · ${item.totalScore} 分`}><strong>{item.title}</strong><span className="rubric-session-row-meta">{item.latestFrozenVersion ? <span className="rubric-session-version-pill">v{item.latestFrozenVersion}</span> : null}<small>{item.totalScore} 分 · {item.sources.length} 份参考资料</small></span></a><button type="button" aria-label={`删除评分会话：${item.title}`} title="删除评分会话" disabled={submitting || deleting} onClick={() => { setAssignmentToDelete(item); setDeleteError(""); }}>删除</button></div>)}</nav>; })()}
       </aside>
@@ -611,6 +839,17 @@ export function RubricPage() {
         {assignment && previewPanel}
       </section>
     </section>
+    {cloneSource && <RubricCloneDialog
+      source={cloneSource}
+      courses={courses}
+      courseId={courseId}
+      onCopied={(cloned) => {
+        setCloneSource(undefined);
+        selectActiveCourse(cloned.courseId, `/rubrics?assignment=${encodeURIComponent(cloned.id)}`);
+        toast.success(`已复制评分标准「${cloned.title}」，可以继续编辑草稿。`);
+      }}
+      onCancel={() => setCloneSource(undefined)}
+    />}
     <ConfirmDialog
       open={Boolean(assignmentToDelete)}
       title="删除评分会话？"

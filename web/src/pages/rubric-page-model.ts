@@ -68,13 +68,13 @@ export function shouldFollowRubricStream(distanceFromBottom: number): boolean {
 }
 
 export function rubricCompletionNotice(kind: "question" | "reply" | "draft" | undefined): string {
-  if (kind === "reply") return "Agent 已回复，本轮未修改评分表草稿。";
-  if (kind === "question") return "Agent 正在等待你的补充，本轮未修改评分表草稿。";
+  if (kind === "reply") return "Agent 已回复，本轮未修改评分标准草稿。";
+  if (kind === "question") return "Agent 正在等待你的补充，本轮未修改评分标准草稿。";
   return "本轮设计已完成；处理过程已折叠，草稿可继续人工编辑或让 Agent 修改。";
 }
 
 export function rubricDeleteWarning(title: string): string {
-  return `“${title}”的参考资料、聊天记录、当前草稿和全部冻结正式版本都将从本机永久删除，无法恢复。`;
+  return `“${title}”的参考资料、聊天记录、当前草稿和全部定稿版本都将从本机永久删除，无法恢复。`;
 }
 
 export type RubricLevelTone = "tier-high" | "tier-good" | "tier-mid" | "tier-low" | "tier-fail";

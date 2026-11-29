@@ -17,6 +17,10 @@ function sampleNames(names: string[], limit = 3): string {
   return names.length > limit ? `${shown} 等 ${names.length} 项` : shown;
 }
 
+function withoutScoreSuffix(name: string): string {
+  return name.replace(/\s*(?:（\s*\d+(?:\.\d+)?\s*分\s*）|\(\s*\d+(?:\.\d+)?\s*分\s*\))\s*$/u, "");
+}
+
 /**
  * Generates a deterministic, safe Simplified Chinese summary of a rubric draft update
  * without exposing source excerpts, prompts, or filesystem paths.
@@ -30,7 +34,7 @@ export function summarizeRubricDraftUpdate(
   if (!previous) {
     const parts: string[] = [];
     if (nextNorm.mode === "additive" || nextNorm.mode === "hybrid") {
-      const names = nextNorm.criteria.map((item) => `${item.name}（${item.maxScore} 分）`);
+      const names = nextNorm.criteria.map((item) => `${withoutScoreSuffix(item.name) || item.name}（${item.maxScore} 分）`);
       parts.push(`包含 ${nextNorm.criteria.length} 项评分项目（${sampleNames(names)}）`);
     }
     if (nextNorm.mode === "deductive") {
@@ -42,7 +46,7 @@ export function summarizeRubricDraftUpdate(
     if (nextNorm.scoreCaps.length > 0) {
       parts.push(`${nextNorm.scoreCaps.length} 条总分封顶规则`);
     }
-    return `评分表草稿已更新为 v${version}（${modeName[nextNorm.mode]}，总分 ${nextNorm.totalScore} 分），${parts.join("、")}。可在右侧预览完整量表，或点击“人工编辑”微调细节。`;
+    return `评分标准草稿已更新为 v${version}（${modeName[nextNorm.mode]}，总分 ${nextNorm.totalScore} 分），${parts.join("、")}。可在右侧预览完整标准，或点击“人工编辑”微调细节。`;
   }
 
   const prevNorm = normalizeRubric(previous);
@@ -52,7 +56,7 @@ export function summarizeRubricDraftUpdate(
     bullets.push(`评分制度由「${modeName[prevNorm.mode]}」调整为「${modeName[nextNorm.mode]}」`);
   }
   if (prevNorm.totalScore !== nextNorm.totalScore) {
-    bullets.push(`总分由 ${nextNorm.totalScore} 分调整为 ${nextNorm.totalScore} 分`);
+    bullets.push(`总分由 ${prevNorm.totalScore} 分调整为 ${nextNorm.totalScore} 分`);
   }
 
   if (
@@ -83,7 +87,7 @@ export function summarizeRubricDraftUpdate(
         policyChanges.push(`${item.name}（${scoringTypeName[before.scoringType]} → ${scoringTypeName[item.scoringType]}）`);
       }
       if (before.maxScore !== item.maxScore) {
-        scoreChanges.push(`${item.name}（${before.maxScore} → ${item.maxScore} 分）`);
+        scoreChanges.push(`${withoutScoreSuffix(item.name) || item.name}（${before.maxScore} → ${item.maxScore} 分）`);
       }
       const levelsChanged = JSON.stringify(before.levels) !== JSON.stringify(item.levels);
       const descChanged = before.description !== item.description || before.name !== item.name || before.evidenceRequired !== item.evidenceRequired;
@@ -118,11 +122,11 @@ export function summarizeRubricDraftUpdate(
   }
 
   if (bullets.length === 0) {
-    return `已更新为评分表草稿 v${version}，当前结构与分值已通过校验，可在右侧预览核对。`;
+    return `已更新为评分标准草稿 v${version}，当前结构与分值已通过校验，可在右侧预览核对。`;
   }
 
   return [
-    `已更新为评分表草稿 v${version}，本次主要调整：`,
+    `已更新为评分标准草稿 v${version}，本次主要调整：`,
     ...bullets.map((line) => `- ${line}`),
     "",
     "可在右侧直接预览核对，或继续提出调整要求。",

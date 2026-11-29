@@ -227,6 +227,7 @@ function rubricContract(mode: RubricMode): string {
   const criterionContract = [
     "Each criterion uses scoringType:'levels' (discrete fixed scores: levels:[{id,label?,score,condition}], e.g. binary 0/full or multi-tier fixed scores) or scoringType:'scored' (continuous/range scoring in [0,maxScore] with step: 1|0.5|0.1|0.01, default 0.5, plus optional non-overlapping reference levels:[{id,label?,minScore,maxScore,condition}] aligned to step).",
     "When a criterion includes levels, keep its description to 1–2 concise sentences describing only the overall evaluation focus and scoring principle—never repeat level names, score ranges, or per-level conditions inside description.",
+    "Keep each criterion name free of score suffixes, such as （10分） or (10 分). Use maxScore for the score.",
   ].join(" ");
   const ruleContract = "Each deduction or bonus rule uses policy:'fixed' ({amount}), policy:'per-occurrence' ({unitAmount,maxAmount}), or policy:'range' ({minAmount?,maxAmount,step?:1|0.5|0.1|0.01}). Prefer policy:'range' when the source says to adjust by severity or within an interval. Optional scoreCaps:[{id,name,condition,maxTotalScore,evidenceRequired}] enforce conditional total-score caps in program code.";
   if (mode === "additive") return `Selected mode: additive. Submit {schemaVersion:'2.0', mode:'additive', totalScore:number, criteria:[...], scoreCaps?:[...]}; criterion maxima must equal totalScore. ${criterionContract}`;

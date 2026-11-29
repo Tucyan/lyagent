@@ -345,6 +345,7 @@ export function upgradeRubricV1ToV2(rubric: RubricV1): RubricV2 {
     partialCreditAllowed: boolean,
   ): CriterionV2 => {
     if (!partialCreditAllowed && criterion.scorePolicy !== "exact-level") {
+      const levelIdPrefix = criterion.id.slice(0, 75);
       return {
         id: criterion.id,
         name: criterion.name,
@@ -353,8 +354,8 @@ export function upgradeRubricV1ToV2(rubric: RubricV1): RubricV2 {
         scoringType: "levels",
         evidenceRequired: criterion.evidenceRequired,
         levels: [
-          { id: `${criterion.id}_full`, label: "达标", score: criterion.maxScore, condition: "完整达到本项目全部要求" },
-          { id: `${criterion.id}_zero`, label: "未达标", score: 0, condition: "未满足本项目要求" },
+          { id: `${levelIdPrefix}_full`, label: "达标", score: criterion.maxScore, condition: "完整达到本项目全部要求" },
+          { id: `${levelIdPrefix}_zero`, label: "未达标", score: 0, condition: "未满足本项目要求" },
         ],
       };
     }

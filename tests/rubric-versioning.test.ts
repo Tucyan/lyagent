@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderRubricMarkdown, RubricConflictError, RubricService, RubricValidationError } from "../src/services/rubric-service.js";
-import type { Rubric } from "../src/schemas/rubric.js";
+import { upgradeRubricV1ToV2, type Rubric } from "../src/schemas/rubric.js";
 
 const roots: string[] = [];
 
@@ -45,6 +45,56 @@ afterEach(async () => {
 });
 
 describe("rubric versioning", () => {
+  it.each([rubric, upgradeRubricV1ToV2(rubric)])("clones a frozen $schemaVersion rubric as an independent v1 draft", async (original) => {
+    const service = await serviceForTest();
+    const assignment = await service.createAssignment({
+      courseId: "source-course", title: "源课程评分标准", totalScore: 100, requirements: "",
+      sources: [{ role: "note", name: "仅供原课程参考.txt", content: "关注论证质量。" }],
+    });
+    await service.selectMode(assignment.id, original.mode);
+    const initial = await service.createDraft(assignment.id, original);
+    const frozen = await service.freeze(assignment.id, initial.version, []);
+
+    const cloned = await service.cloneFrozenVersion({ sourceAssignmentId: assignment.id, version: frozen.version, targetCourseId: "target-course" });
+
+    expect(cloned.assignment).toMatchObject({ title: "源课程评分标准（复用）", courseId: "target-course", totalScore: 100, requirements: "", sources: [] });
+    expect(cloned.assignment.id).not.toBe(assignment.id);
+    expect(cloned.draft).toMatchObject({ version: 1, rubric: upgradeRubricV1ToV2(rubric) });
+    expect(cloned.draft.baseRubricVersion).toBeUndefined();
+    await expect(service.getDraft(cloned.assignment.id)).resolves.toEqual(cloned.draft);
+    await expect(service.listVersions(cloned.assignment.id)).resolves.toEqual([]);
+    await expect(service.getDesignSession(cloned.assignment.id)).resolves.toMatchObject({
+      selectedMode: original.mode,
+      messages: [{ role: "assistant", content: expect.stringMatching(/源课程评分标准.*v1/) }],
+    });
+    await expect(service.getVersion(assignment.id, frozen.version)).resolves.toEqual(frozen);
+    await expect(service.getDraft(assignment.id)).resolves.toBeUndefined();
+  });
+
+  it("preserves historical scoring anchors in a cloned draft that must be corrected before freezing", async () => {
+    const service = await serviceForTest();
+    const source = await service.createAssignment({ title: "历史评分标准", totalScore: 100, requirements: "评分", sources: [] });
+    const original: Rubric = {
+      ...rubric,
+      criteria: [{
+        ...rubric.criteria[0]!,
+        scorePolicy: "continuous",
+        levels: [
+          { id: "basic", minScore: 0, maxScore: 60, condition: "基础论证" },
+          { id: "good", minScore: 50, maxScore: 100, condition: "完整论证" },
+        ],
+      }],
+    };
+    await service.selectMode(source.id, "additive");
+    const draft = await service.createDraft(source.id, original);
+    await service.freeze(source.id, draft.version, ["CONTINUOUS_LEVELS_GAP_OR_OVERLAP"]);
+
+    const cloned = await service.cloneFrozenVersion({ sourceAssignmentId: source.id, version: 1, targetCourseId: "target" });
+    expect(cloned.draft.rubric).toEqual(upgradeRubricV1ToV2(original));
+    await expect(service.freeze(cloned.assignment.id, 1, [])).rejects.toBeInstanceOf(RubricValidationError);
+    await expect(service.getVersion(source.id, 1)).resolves.toMatchObject({ rubric: original });
+  });
+
   it("acknowledges repeated warning codes once while rejecting missing or extra codes", async () => {
     const service = await serviceForTest();
     const assignment = await service.createAssignment({ title: "Continuous rubric", totalScore: 30, requirements: "Assess three criteria", sources: [] });

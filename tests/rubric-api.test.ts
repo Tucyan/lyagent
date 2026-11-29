@@ -8,6 +8,7 @@ import type { PiRubricDesigner } from "../src/agents/rubric-designer/agent.js";
 import type { Rubric } from "../src/schemas/rubric.js";
 import { AgentExecutionLimitError } from "../src/core/agent-execution-budget.js";
 import { RubricService, RubricServiceError } from "../src/services/rubric-service.js";
+import { SafeFilesystem } from "../src/core/safe-filesystem.js";
 
 const roots: string[] = [];
 
@@ -50,6 +51,40 @@ afterEach(async () => {
 });
 
 describe("rubric HTTP API", () => {
+  it("lists only active-course frozen sources and clones one into an active course", async () => {
+    const app = await serverForTest();
+    try {
+      const sourceCourse = (await app.inject({ method: "GET", url: "/api/courses" })).json()[0] as { id: string };
+      const source = await createAssignment(app);
+      await createAssignment(app);
+      const target = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "目标课程" } })).json() as { id: string };
+      const archived = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "归档课程" } })).json() as { id: string };
+      const sourceUrl = `/api/rubrics/assignments/${source.id}`;
+      await app.inject({ method: "PUT", url: `${sourceUrl}/mode`, payload: { mode: "additive" } });
+      await app.inject({ method: "PUT", url: `${sourceUrl}/draft`, payload: { expectedVersion: 0, rubric } });
+      expect((await app.inject({ method: "POST", url: `${sourceUrl}/freeze`, payload: { expectedVersion: 1, acknowledgedWarningCodes: ["CONTINUOUS_WITHOUT_ANCHORS"] } })).statusCode).toBe(201);
+      const cloneUrl = `${sourceUrl}/versions/1/clone`;
+      const cloned = await app.inject({ method: "POST", url: cloneUrl, payload: { targetCourseId: target.id, title: "跨课标准" } });
+      expect(cloned.statusCode).toBe(201);
+      expect(cloned.json()).toMatchObject({ assignment: { courseId: target.id, title: "跨课标准", requirements: "Evaluate the report.", totalScore: 100 }, draft: { version: 1, rubric: { schemaVersion: "2.0" } } });
+
+      const filesystem = new SafeFilesystem(roots.at(-1)!);
+      const coursePath = `knowledge/${archived.id}/course.json`;
+      await filesystem.writeText(coursePath, JSON.stringify({ ...JSON.parse(await filesystem.readText(coursePath)), archivedAt: new Date().toISOString() }));
+      for (const targetCourseId of [archived.id, randomUUID()]) {
+        const blocked = await app.inject({ method: "POST", url: cloneUrl, payload: { targetCourseId } });
+        expect(blocked.statusCode).toBe(422);
+        expect(blocked.json().code).toBe("RUBRIC_COURSE_BINDING_ERROR");
+      }
+
+      const frozen = await app.inject({ method: "GET", url: "/api/rubrics/assignments?frozenOnly=true" });
+      expect(frozen.json()).toEqual([expect.objectContaining({ id: source.id, latestFrozenVersion: 1 })]);
+      const archivedSourcePath = `knowledge/${sourceCourse.id}/course.json`;
+      await filesystem.writeText(archivedSourcePath, JSON.stringify({ ...JSON.parse(await filesystem.readText(archivedSourcePath)), archivedAt: new Date().toISOString() }));
+      expect((await app.inject({ method: "GET", url: "/api/rubrics/assignments?frozenOnly=true" })).json()).toEqual([]);
+    } finally { await app.close(); }
+  });
+
   it.each([
     { totalScore: 19.555, requirements: "Assess report", sources: [], code: "RUBRIC_TOTAL_SCORE_INVALID", message: "Assignment total score must be a positive score with at most two decimal places" },
     { totalScore: 100, requirements: "", sources: [], code: "RUBRIC_SOURCES_REQUIRED", message: "Assignment requirements or at least one non-empty source is required" },
@@ -236,7 +271,7 @@ describe("rubric HTTP API", () => {
     expect((await app.inject({ method: "GET", url: `/api/rubrics/assignments/${assignment.id}/session` })).json()).toMatchObject({
       selectedMode: "additive",
       messages: [
-        expect.objectContaining({ role: "user", content: expect.stringContaining("第一版评分表") }),
+        expect.objectContaining({ role: "user", content: expect.stringContaining("第一版评分标准") }),
         expect.objectContaining({ role: "assistant", content: expect.stringContaining("已更新") }),
       ],
     });
@@ -328,7 +363,7 @@ describe("rubric HTTP API", () => {
     const response = await app.inject({ method: "POST", url: `/api/rubrics/assignments/${assignment.id}/messages/stream`, payload: { message: "Create it." } });
     const session = (await app.inject({ method: "GET", url: `/api/rubrics/assignments/${assignment.id}/session` })).json();
 
-    expect(response.body).toContain("评分表设计未能完成");
+    expect(response.body).toContain("评分标准设计未能完成");
     expect(session.messages).toEqual([]);
     await app.close();
   });

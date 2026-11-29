@@ -18,12 +18,12 @@ export function rubricToolActivity(name: RubricToolName): { label: string; summa
   const activities: Record<RubricToolName, { label: string; summary: string }> = {
     read_assignment_context: { label: "读取作业信息", summary: "查看当前作业的名称、总分、要求和参考资料" },
     read_rubric_source: { label: "读取参考资料", summary: "查看当前评分会话中的一份受控参考资料" },
-    read_rubric_draft: { label: "读取评分表草稿", summary: "查看当前可编辑草稿及其版本" },
-    create_rubric_draft: { label: "创建评分表草稿", summary: "创建当前评分会话的第一版草稿" },
-    replace_rubric_draft: { label: "更新评分表草稿", summary: "使用版本校验更新当前草稿" },
-    validate_rubric: { label: "校验评分表", summary: "检查结构、总分和评分规则是否有效" },
+    read_rubric_draft: { label: "读取评分标准草稿", summary: "查看当前可编辑草稿及其版本" },
+    create_rubric_draft: { label: "创建评分标准草稿", summary: "创建当前评分会话的第一版草稿" },
+    replace_rubric_draft: { label: "更新评分标准草稿", summary: "使用版本校验更新当前草稿" },
+    validate_rubric: { label: "校验评分标准", summary: "检查结构、总分和评分规则是否有效" },
     ask_rubric_question: { label: "提出澄清问题", summary: "请求教师补充影响评分标准的关键信息" },
-    reply_to_teacher: { label: "回复教师", summary: "针对当前评分表提供建议或说明，不修改草稿" },
+    reply_to_teacher: { label: "回复教师", summary: "针对当前评分标准提供建议或说明，不修改草稿" },
   };
   return activities[name];
 }

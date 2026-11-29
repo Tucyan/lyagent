@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   inferCriterionStep,
   normalizeRubric,
@@ -223,25 +223,23 @@ export function toEditableV2(rubric: AnyRubricLike): RubricV2Value {
   };
 }
 
-export interface RubricDocumentHandle {
-  toggleAllLevels: () => void;
-}
-
 export function RubricDocument({
   rubric,
   activeTargetKey,
   onSelectTarget,
-  docRef,
+  externalExpandAll,
+  externalExpandEpoch,
   onLevelToggleStateChange,
 }: {
   rubric: RubricValue;
   activeTargetKey?: string;
   onSelectTarget?: (targetKey: string) => void;
-  docRef?: React.RefObject<RubricDocumentHandle | null>;
+  externalExpandAll?: boolean;
+  externalExpandEpoch?: number;
   onLevelToggleStateChange?: (state: { total: number; allExpanded: boolean }) => void;
 }) {
   const rootRef = useRef<HTMLElement>(null);
-  const sections = rubricPreviewSections(rubric);
+  const sections = useMemo(() => rubricPreviewSections(rubric), [rubric]);
   const levelRowKeys = useMemo(
     () =>
       sections.flatMap((section, sIdx) =>
@@ -252,6 +250,7 @@ export function RubricDocument({
     [sections],
   );
   const [expandedLevels, setExpandedLevels] = useState<Record<string, boolean>>({});
+  const seenExpandEpoch = useRef(externalExpandEpoch);
   const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
   const [stuckKeys, setStuckKeys] = useState<Record<string, boolean>>({});
 
@@ -324,14 +323,11 @@ export function RubricDocument({
   const allLevelsExpanded =
     levelRowKeys.length > 0 && levelRowKeys.every((key) => Boolean(expandedLevels[key]));
 
-  const toggleAllLevels = () => {
-    const nextOpen = !allLevelsExpanded;
-    const nextMap: Record<string, boolean> = {};
-    for (const key of levelRowKeys) nextMap[key] = nextOpen;
-    setExpandedLevels(nextMap);
-  };
-
-  useImperativeHandle(docRef, () => ({ toggleAllLevels }));
+  useEffect(() => {
+    if (seenExpandEpoch.current === externalExpandEpoch) return;
+    seenExpandEpoch.current = externalExpandEpoch;
+    setExpandedLevels(externalExpandAll ? Object.fromEntries(levelRowKeys.map((key) => [key, true])) : {});
+  }, [externalExpandAll, externalExpandEpoch, levelRowKeys]);
 
   useEffect(() => {
     onLevelToggleStateChange?.({ total: levelRowKeys.length, allExpanded: allLevelsExpanded });
@@ -344,7 +340,7 @@ export function RubricDocument({
   const showInlineExpandAll = !onLevelToggleStateChange && levelRowKeys.length > 0;
 
   return <article className="rubric-document" ref={rootRef}>
-    <header><div><span>{modeLabel[rubric.mode]}</span><h3>评分量表</h3></div><strong>{rubric.totalScore} 分</strong></header>
+    <header><div><span>{modeLabel[rubric.mode]}</span><h3>评分标准</h3></div><strong>{rubric.totalScore} 分</strong></header>
     {(showLegacyPartialRow || showInlineExpandAll) && (
       <div className="rubric-document-bar">
         {showLegacyPartialRow ? (
@@ -354,7 +350,7 @@ export function RubricDocument({
           <button
             type="button"
             className="rubric-expand-all-btn"
-            onClick={toggleAllLevels}
+            onClick={() => setExpandedLevels(allLevelsExpanded ? {} : Object.fromEntries(levelRowKeys.map((key) => [key, true])))}
           >
             {allLevelsExpanded ? "收起全部细则" : `展开全部细则 (${levelRowKeys.length})`}
           </button>
