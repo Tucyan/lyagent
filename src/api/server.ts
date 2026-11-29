@@ -137,6 +137,34 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   const sessions = new SessionService(options.workspaceRoot);
   const rubrics = new RubricService(options.workspaceRoot);
   const modelStatus = options.modelStatus ?? { provider: "deepseek", model: "deepseek-v4-flash", configured: false };
+  const courseRoute = "/api/courses/:courseId";
+  let courseDeletionInProgress = false;
+  let activeWorkspaceRequests = 0;
+  app.addHook("onRoute", (route) => {
+    const isGrading = route.url.startsWith("/api/grading/");
+    const isCourseOrRubric = route.url.startsWith(`${courseRoute}/`) || route.url === courseRoute
+      || route.url.startsWith("/api/rubrics/");
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    const writesWorkspace = methods.some((method) => /^(POST|PUT|PATCH|DELETE)$/.test(method));
+    if (!isGrading && !(isCourseOrRubric && writesWorkspace)) return;
+    const deletesCourse = route.url === courseRoute && route.method === "DELETE";
+    const handle = route.handler;
+    // Some grading reads repair derived files. Keep those and write handlers
+    // out of the cleanup window, including streams that continue after disconnect.
+    route.handler = async function (request, reply) {
+      if (courseDeletionInProgress || (deletesCourse && activeWorkspaceRequests > 0)) {
+        throw new GradingConflictError("工作台正在处理课程、评分或批改请求，请稍后重试");
+      }
+      if (deletesCourse) courseDeletionInProgress = true;
+      else activeWorkspaceRequests += 1;
+      try {
+        return await handle.call(this, request, reply);
+      } finally {
+        if (deletesCourse) courseDeletionInProgress = false;
+        else activeWorkspaceRequests -= 1;
+      }
+    };
+  });
   const gradingApi = registerGradingApi(app, {
     workspaceRoot: options.workspaceRoot,
     rubrics,
@@ -163,7 +191,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     if (!options.modelConfigService || !request.url.startsWith("/api/") || request.url === "/api/health" || request.url.startsWith("/api/system/model") || request.url === "/api/system/runtime") return;
     if (setupRequired) return reply.code(503).send({ code: "SETUP_REQUIRED", message: "请先完成主模型设置" });
   });
-  const startupCourses = await materials.listCourses();
+  const startupCourses = await materials.listCourses({ includeArchived: true });
   if (startupCourses.length === 1) await rubrics.bindUnboundAssignments(startupCourses[0]!.id);
 
   app.setErrorHandler((error, _request, reply) => {
@@ -454,12 +482,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       ...(body.archived !== undefined ? { archived: body.archived } : {}),
     });
   });
-  app.delete("/api/courses/:courseId", async (request, reply) => {
+  app.delete(courseRoute, async (request, reply) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
-    await materials.updateCourse(courseId, {});
-    if ([...activeQaTurns.keys()].some((key) => key.startsWith(`${courseId}:`))) {
-      throw new GradingConflictError("该课程存在正在进行中的答疑对话，请先停止后再删除");
-    }
     const assignments = await rubrics.listAssignments({ courseId });
     const assignmentIds = assignments.map((assignment) => assignment.id);
     await gradingApi.deleteCourseData(courseId, assignmentIds);
@@ -559,7 +583,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   app.get("/api/courses/:courseId/qa/active", async (request) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const courseKnowledge = await knowledge.forCourse(courseId);
-    const releases = await materials.listReleases(courseId);
+    const releases = await materials.listReleases(courseId).catch(() => []);
     const releaseIndex = releases.findIndex((release) => release.id === courseKnowledge.release.id);
     const versionNumber = releaseIndex >= 0 ? releases.length - releaseIndex : undefined;
     return {

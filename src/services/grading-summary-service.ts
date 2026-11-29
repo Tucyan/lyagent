@@ -67,6 +67,13 @@ export class GradingSummaryService {
     return this.filesystem.readText(`batch-grading/${batchId}/summary.csv`);
   }
 
+  async deleteArtifacts(batchId: string): Promise<void> {
+    await this.withWriter(batchId, async () => {
+      try { await this.filesystem.removeDirectory(`batch-grading/${batchId}`); }
+      catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    });
+  }
+
   async ensureSnapshotArtifacts(batchId: string, jobId: string, attemptCount: number): Promise<BatchResultSnapshot | undefined> {
     const snapshot = await this.readSnapshot(batchId, jobId, attemptCount);
     if (!snapshot) return undefined;

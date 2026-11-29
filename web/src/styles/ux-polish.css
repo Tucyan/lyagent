@@ -4526,10 +4526,13 @@ fieldset.rubric-guided-field.is-ready {
   background: rgba(118, 131, 148, 0.6);
 }
 
-@media (max-width: 1280px) {
+@media (min-width: 961px) and (max-width: 1280px) {
   .admin-main .qa-shell {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: 200px minmax(0, 1fr) auto;
   }
+}
+
+@media (max-width: 1280px) {
   .admin-main .qa-header {
     padding: 8px 18px;
   }
@@ -4657,14 +4660,6 @@ fieldset.rubric-guided-field.is-ready {
   color: var(--text-primary);
 }
 
-.admin-main .qa-shell.chat-sidebar-collapsed {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.admin-main .qa-shell.chat-sidebar-collapsed .qa-main {
-  grid-column: 1;
-}
-
 /* ==========================================================================
    Smooth Sidebar Collapse Transitions
    ========================================================================== */
@@ -4684,8 +4679,28 @@ fieldset.rubric-guided-field.is-ready {
 .admin-main .chat-sidebar {
   min-width: 0;
   opacity: 1;
-  transform: translateX(0);
   transition: opacity 180ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 240ms ease, padding 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 960px) {
+  .admin-main .chat-sidebar:not(.open) {
+    transform: translateX(-105%);
+    visibility: hidden;
+  }
+
+  .admin-main .qa-header {
+    padding-left: 52px;
+  }
+
+  .admin-main .sidebar-toggle {
+    display: block;
+    position: static;
+    padding: 5px 8px;
+  }
+
+  .admin-main .chat-sidebar .mobile-only {
+    display: block;
+  }
 }
 
 .admin-main .qa-shell.chat-sidebar-collapsed {

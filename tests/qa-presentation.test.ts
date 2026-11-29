@@ -19,13 +19,14 @@ describe("QA presentation helpers", () => {
     expect(shouldOpenProcess(false)).toBe(false);
   });
 
-  it("marks failed tool calls as self-check retried when a subsequent call with the same label succeeds", () => {
+  it("marks retries of the same draft write while retaining failures for separate reads", () => {
     const annotated = annotateRetriedToolSteps([
       { id: "1", label: "更新批改草稿", summary: "校验失败", status: "failed" as const },
       { id: "2", label: "更新批改草稿", summary: "校验失败", status: "failed" as const },
       { id: "3", label: "更新批改草稿", summary: "已保存草稿", status: "completed" as const },
       { id: "4", label: "读取文件", summary: "不存在", status: "failed" as const },
+      { id: "5", label: "读取文件", summary: "读取另一份文件", status: "completed" as const },
     ]);
-    expect(annotated.map((s) => s.retried)).toEqual([true, true, false, false]);
+    expect(annotated.map((s) => s.retried)).toEqual([true, true, false, false, false]);
   });
 });

@@ -45,6 +45,8 @@ async function mount(options: {
   onCancel?: (init: RequestInit) => Promise<Response> | Response;
   refreshSessions?: () => Promise<Response>;
   readFirstSession?: () => Promise<Response> | Response;
+  courses?: Array<{ id: string; name: string }>;
+  sourceText?: string;
 }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
@@ -52,9 +54,10 @@ async function mount(options: {
   let sessionListRequests = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/courses") return Response.json(options.courses ?? [{ id: "course-one", name: "合成课程" }]);
     if (url === "/api/system/model") return Response.json({ configured: true });
     if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
+    if (url.startsWith("/api/courses/course-one/qa/active/content?")) return Response.json({ content: options.sourceText });
     if (url === "/api/courses/course-one/qa/sessions") {
       if (sessionListRequests++ > 0 && options.refreshSessions) return options.refreshSessions();
       return Response.json([{ id: "session-one", summary: "已有会话" }, { id: "session-two", summary: "另一会话" }]);
@@ -76,6 +79,30 @@ async function mount(options: {
 const input = () => container.querySelector<HTMLTextAreaElement>("textarea[aria-label='课程问题']")!;
 const notice = () => container.querySelector(".qa-header small")?.textContent;
 const conversation = () => container.querySelector(".message-list")?.textContent;
+
+it("clears a bookmarked course and session when no active courses are listed", async () => {
+  await mount({ courses: [], getStream: () => { throw new Error("No course available"); } });
+  expect(window.location.search).toBe("");
+  expect(input().disabled).toBe(true);
+});
+
+it("shows cited Markdown text without embedding external images or misrouting relative links", async () => {
+  await mount({
+    getStream: () => { throw new Error("No new turn requested"); },
+    sourceText: "**已发布** ![资料图片](https://example.invalid/image.png) [其他讲义](related.md)",
+    readFirstSession: () => Response.json({
+      id: "session-one", releaseId: "active", messages: [previousTurn[0], {
+        ...previousTurn[1], citations: [{ type: "knowledge", path: "lesson.md", startLine: 1, endLine: 1 }],
+      }],
+    }),
+  });
+  await button("lesson.md · L1–L1");
+  const source = container.querySelector('[aria-label="引用原文"]');
+  expect(source?.querySelector("strong")?.textContent).toBe("已发布");
+  expect(source?.querySelector("img, a")).toBeNull();
+  expect(source?.textContent).toContain("资料图片");
+  expect(source?.textContent).toContain("其他讲义");
+});
 
 async function typeQuestion(question: string) {
   await act(async () => {

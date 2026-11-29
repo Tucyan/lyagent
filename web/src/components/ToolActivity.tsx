@@ -33,7 +33,7 @@ export function ToolActivity({ steps, streaming, title, streamingTitle }: { step
         <span aria-hidden="true">{icon}</span>
         <span className="tool-step-label">
           {step.label}
-          {step.retried && <em className="tool-step-retry-tag">格式自检重试</em>}
+          {step.retried && <em className="tool-step-retry-tag">重试后成功</em>}
           {step.count > 1 && <em className="tool-step-count">×{step.count}</em>}
         </span>
         <small>{step.summary}</small>

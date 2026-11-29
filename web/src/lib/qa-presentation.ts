@@ -16,16 +16,18 @@ export interface CollapsedToolStep extends CollapsibleToolStep {
   count: number;
 }
 
-/**
- * Marks failed tool calls as self-check retried when a subsequent call with the
- * same label in the same turn completed successfully.
- */
+const DRAFT_WRITE_LABELS = new Set(["更新批改草稿", "创建评分表草稿", "更新评分表草稿"]);
+
+/** The draft write tools act on a single draft throughout each turn. */
 export function annotateRetriedToolSteps<T extends CollapsibleToolStep>(steps: T[]): Array<T & { retried: boolean }> {
-  return steps.map((step, index) => {
-    if (step.status !== "failed") return { ...step, retried: false };
-    const recoveredLater = steps.slice(index + 1).some((later) => later.label === step.label && later.status === "completed");
-    return { ...step, retried: recoveredLater };
-  });
+  const successfulWrites = new Set<string>();
+  const annotated = steps.map((step) => ({ ...step, retried: false }));
+  for (const step of annotated.slice().reverse()) {
+    if (!DRAFT_WRITE_LABELS.has(step.label)) continue;
+    if (step.status === "completed") successfulWrites.add(step.label);
+    if (step.status === "failed") step.retried = successfulWrites.has(step.label);
+  }
+  return annotated;
 }
 
 /**

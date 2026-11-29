@@ -19,6 +19,48 @@ afterEach(async () => {
 });
 
 describe("material import API", () => {
+  it("retains both the course name and archive state after concurrent changes", async () => {
+    const app = await serverForTest();
+    const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "旧名称" } })).json();
+    const url = `/api/courses/${course.id}`;
+    try {
+      const changes = await Promise.all([
+        app.inject({ method: "PATCH", url, payload: { name: "新名称" } }),
+        app.inject({ method: "PATCH", url, payload: { archived: true } }),
+      ]);
+      expect(changes.map((change) => change.statusCode)).toEqual([200, 200]);
+      const courses = await app.inject({ method: "GET", url: "/api/courses?includeArchived=true" });
+      expect(courses.json()).toMatchObject([{ id: course.id, name: "新名称", archived: true }]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("rejects course deletion while an import can still write to the course", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
+    roots.push(root);
+    let resume!: () => void;
+    let planning!: () => void;
+    const pending = new Promise<void>((resolve) => { resume = resolve; });
+    const started = new Promise<void>((resolve) => { planning = resolve; });
+    const app = await createServer({ workspaceRoot: root, materialPlanner: async (sections) => {
+      planning();
+      await pending;
+      return { documents: [{ path: "资料.md", title: "资料", sectionIds: sections.map((section) => section.id) }] };
+    } });
+    const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "并发导入" } })).json();
+    const url = `/api/courses/${course.id}`;
+    const importing = app.inject({ method: "POST", url: `${url}/imports`, payload: { files: [{ relativePath: "资料.md", content: "# 资料" }] } }).then((response) => response);
+    try {
+      await started;
+      expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(409);
+    } finally {
+      resume();
+      await importing;
+      await app.close();
+    }
+  });
+
   it("reports model configuration without exposing credentials", async () => {
     const app = await serverForTest();
     const response = await app.inject({ method: "GET", url: "/api/system/model" });

@@ -698,26 +698,27 @@ export class GradingSessionService {
       throw new GradingConflictError("The grading session could not be deleted safely");
   }
 
-  hasActiveSessionsForCourse(courseId: string): boolean {
+  hasActiveSessionsForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
     const row = this.database.prepare(
       `SELECT 1 FROM grading_sessions
-       WHERE course_id = ?
+       WHERE (course_id = ? OR assignment_id IN (SELECT value FROM json_each(?)))
          AND deletion_pending = 0
          AND (
            active_run_id IS NOT NULL
            OR grading_status IN ('queued', 'running')
            OR conversion_status IN ('queued', 'running', 'waiting_for_converter')
            OR submission_title_status = 'resolving'
+           OR (submission_title_status = 'pending' AND conversion_status NOT IN ('conversion_failed', 'result_rejected'))
          )
        LIMIT 1`,
-    ).get(courseId);
+    ).get(courseId, JSON.stringify(assignmentIds));
     return Boolean(row);
   }
 
-  listSessionIdsForCourse(courseId: string): string[] {
+  listSessionIdsForCourse(courseId: string, assignmentIds: readonly string[]): string[] {
     const rows = this.database.prepare(
-      "SELECT id FROM grading_sessions WHERE course_id = ? AND deletion_pending = 0",
-    ).all(courseId) as Array<{ id: string }>;
+      "SELECT id FROM grading_sessions WHERE course_id = ? OR assignment_id IN (SELECT value FROM json_each(?))",
+    ).all(courseId, JSON.stringify(assignmentIds)) as Array<{ id: string }>;
     return rows.map((row) => row.id);
   }
 

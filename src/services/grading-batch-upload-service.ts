@@ -445,37 +445,37 @@ export class GradingBatchUploadService {
 
   hasActiveUploadsForAssignments(assignmentIds: readonly string[]): boolean {
     if (assignmentIds.length === 0) return false;
-    const placeholders = assignmentIds.map(() => "?").join(", ");
     const uploadRows = this.database.prepare(
-      `SELECT id FROM grading_batch_uploads WHERE assignment_id IN (${placeholders}) AND status = 'draft'`,
-    ).all(...assignmentIds) as Array<{ id: string }>;
-    for (const upload of uploadRows) {
-      for (const activeKey of this.active.keys()) {
-        if (activeKey.startsWith(`${upload.id}:`)) return true;
-      }
+      "SELECT id FROM grading_batch_uploads WHERE assignment_id IN (SELECT value FROM json_each(?)) AND status = 'draft'",
+    ).all(JSON.stringify(assignmentIds)) as Array<{ id: string }>;
+    const uploadIds = new Set(uploadRows.map(({ id }) => id));
+    for (const activeKey of this.active.keys()) {
+      if (uploadIds.has(activeKey.split(":")[0]!)) return true;
     }
     const row = this.database.prepare(
       `SELECT 1 FROM grading_batch_upload_items i
        JOIN grading_batch_uploads u ON u.id = i.upload_id
-       WHERE u.assignment_id IN (${placeholders})
+       WHERE u.assignment_id IN (SELECT value FROM json_each(?))
          AND u.status = 'draft'
          AND i.report_path IS NOT NULL
          AND i.status IN ('pending', 'converting', 'naming')
        LIMIT 1`,
-    ).get(...assignmentIds);
+    ).get(JSON.stringify(assignmentIds));
     return Boolean(row);
   }
 
   async deleteUploadsForAssignments(assignmentIds: readonly string[]): Promise<void> {
     if (assignmentIds.length === 0) return;
-    const placeholders = assignmentIds.map(() => "?").join(", ");
     const uploadRows = this.database.prepare(
-      `SELECT id FROM grading_batch_uploads WHERE assignment_id IN (${placeholders})`,
-    ).all(...assignmentIds) as Array<{ id: string }>;
-    this.database.prepare(`DELETE FROM grading_batch_uploads WHERE assignment_id IN (${placeholders})`).run(...assignmentIds);
+      "SELECT id FROM grading_batch_uploads WHERE assignment_id IN (SELECT value FROM json_each(?))",
+    ).all(JSON.stringify(assignmentIds)) as Array<{ id: string }>;
     for (const upload of uploadRows) {
       try { await this.filesystem.removeDirectory(`batch-uploads/${upload.id}`); }
       catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      this.database.transaction(() => {
+        this.database.prepare("DELETE FROM grading_batch_upload_replacements WHERE upload_id = ?").run(upload.id);
+        this.database.prepare("DELETE FROM grading_batch_uploads WHERE id = ?").run(upload.id);
+      }).immediate();
     }
   }
 

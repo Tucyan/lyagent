@@ -309,4 +309,10 @@ describe("grading export page model", () => {
       bands: { excellent: 1, good: 1, fair: 0, pass: 0, fail: 1 },
     });
   });
+
+  it("counts an exact 60 percent decimal score in the passing band", () => {
+    expect(computeExportDistributionStats([
+      { sessionId: "1", studentName: "A", studentNumber: "1", submissionTitle: "T", reviewStatus: "confirmed", earnedScore: 2.01, possibleScore: 3.35, overallConfidence: 0.9, cells: [] },
+    ])).toEqual({ passCount: 1, passRate: 100, bands: { excellent: 0, good: 0, fair: 0, pass: 1, fail: 0 } });
+  });
 });

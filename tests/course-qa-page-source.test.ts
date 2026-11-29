@@ -2,6 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 describe("course QA page state synchronization", () => {
+  it("retains the citation column at desktop widths and mobile sidebar transforms", () => {
+    const styles = readFileSync(new URL("../web/src/styles/ux-polish.css", import.meta.url), "utf8");
+    expect(styles).toMatch(/@media \(min-width: 961px\) and \(max-width: 1280px\)\s*\{\s*\.admin-main \.qa-shell\s*\{\s*grid-template-columns: 200px minmax\(0, 1fr\) auto;/);
+    expect(styles).not.toMatch(/\.admin-main \.chat-sidebar\s*\{[^}]*transform: translateX\(0\)/u);
+  });
   it("keeps route state, requests, citations, and streams owned by the active chat", () => {
     const source = readFileSync(new URL("../web/src/pages/CourseQaPage.tsx", import.meta.url), "utf8");
 

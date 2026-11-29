@@ -107,6 +107,7 @@ export class MaterialService {
   public readonly root: string;
   private readonly filesystem: SafeFilesystem;
   private readonly verifiedLegacyContentHashes = new Map<string, ReadonlyMap<string, string>>();
+  private readonly courseUpdates = new Map<string, Promise<void>>();
 
   constructor(root: string) {
     this.root = path.resolve(root);
@@ -137,6 +138,15 @@ export class MaterialService {
   }
 
   async updateCourse(courseId: string, patch: { name?: string; archived?: boolean }): Promise<Course> {
+    const previous = this.courseUpdates.get(courseId) ?? Promise.resolve();
+    const update = previous.then(() => this.writeCourseUpdate(courseId, patch));
+    const tail = update.then(() => undefined, () => undefined);
+    this.courseUpdates.set(courseId, tail);
+    try { return await update; }
+    finally { if (this.courseUpdates.get(courseId) === tail) this.courseUpdates.delete(courseId); }
+  }
+
+  private async writeCourseUpdate(courseId: string, patch: { name?: string; archived?: boolean }): Promise<Course> {
     const existing = await this.getCourse(courseId);
     let nextName = existing.name;
     if (patch.name !== undefined) {
@@ -154,7 +164,7 @@ export class MaterialService {
       ...(nextArchived
         ? {
             archived: true,
-            archivedAt: patch.archived === true ? new Date().toISOString() : (existing.archivedAt ?? new Date().toISOString()),
+            archivedAt: existing.archivedAt ?? new Date().toISOString(),
           }
         : {}),
     };
@@ -163,8 +173,10 @@ export class MaterialService {
   }
 
   async deleteCourse(courseId: string): Promise<void> {
-    await this.getCourse(courseId);
-    const importEntries = await this.filesystem.listDirectories("inbox/materials").catch(() => []);
+    const importEntries = await this.filesystem.listDirectories("inbox/materials").catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    });
     for (const importId of importEntries) {
       try {
         const imported = await this.readImport(importId);

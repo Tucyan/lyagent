@@ -337,13 +337,20 @@ export function KnowledgeLibraryPage() {
       };
       if (!payload.files.length) throw new Error("未选择有效的 Markdown（.md）文件");
       const imported = await api<ImportSummary>(`/api/courses/${requestCourseId}/imports`, { method: "POST", body: JSON.stringify(payload) });
-      if (requestCourseId !== courseIdRef.current) return;
-      await loadDraft(requestCourseId, imported);
-      const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
-      if (requestCourseId !== courseIdRef.current) return;
-      setDrafts(nextDrafts);
-      setTab("draft");
-      showNotice(`已从 ${payload.files.length} 个源文件生成修订草稿`);
+      if (requestCourseId === courseIdRef.current) {
+        try {
+          await loadDraft(requestCourseId, imported);
+          const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
+          if (requestCourseId === courseIdRef.current) {
+            setDrafts(nextDrafts);
+            setTab("draft");
+            showNotice(`已从 ${payload.files.length} 个源文件生成修订草稿`);
+          }
+        } catch {
+          if (requestCourseId === courseIdRef.current) showNotice("草稿已创建，暂时无法打开，请刷新页面。", "error");
+        }
+      }
+      return imported;
     } catch (error) {
       if (requestCourseId === courseIdRef.current) showNotice((error as Error).message, "error");
     } finally {
@@ -426,10 +433,9 @@ export function KnowledgeLibraryPage() {
       if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return;
       setDraft(next);
       setCurrentImport({ ...currentImport, draftVersion: next.version, manifestHash: next.manifestHash });
-      const nextPath = operation.type === "delete" && targetPath && targetPath !== operation.path && next.tree.some((entry) => entry.path === targetPath)
-        ? targetPath
-        : (next.tree[0]?.path ?? "");
-      await readDraftFile(requestCourseId, importId, nextPath);
+      const keepCurrentFile = operation.type === "delete" && targetPath !== operation.path
+        && next.tree.some((entry) => entry.path === targetPath);
+      if (!keepCurrentFile) await readDraftFile(requestCourseId, importId, next.tree[0]?.path ?? "");
       const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
       if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current) return;
       setDrafts(nextDrafts);
@@ -685,10 +691,12 @@ export function KnowledgeLibraryPage() {
     if (!rawName) return;
     const filename = /\.md$/i.test(rawName) ? rawName : `${rawName}.md`;
     const body = newDocContent.trim() ? newDocContent : `# ${rawName.replace(/\.md$/i, "")}\n\n`;
-    setNewDocOpen(false);
-    setNewDocName("");
-    setNewDocContent("");
-    await upload([new File([body], filename, { type: "text/markdown" })]);
+    const imported = await upload([new File([body], filename, { type: "text/markdown" })]);
+    if (imported) {
+      setNewDocOpen(false);
+      setNewDocName("");
+      setNewDocContent("");
+    }
   };
 
   return <div
@@ -800,7 +808,7 @@ export function KnowledgeLibraryPage() {
                 left: Math.max(8, Math.min(rect.right - 118, window.innerWidth - 126)),
                 openUp,
               });
-            }}>···</button>{menuOpen && openDraftMenuAnchor && createPortal(<div className={`draft-row-menu ${openDraftMenuAnchor.openUp ? "open-up" : ""}`} style={{ position: "fixed", top: `${openDraftMenuAnchor.top}px`, left: `${openDraftMenuAnchor.left}px`, ...(openDraftMenuAnchor.openUp ? { transform: "translateY(-100%)" } : {}) }} role="menu"><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "重命名文件", label: "新文件名", description: "文件名必须以 .md 结尾。", value: entry.path.split("/").at(-1) ?? "", placeholder: "例如：lecture-01.md", onConfirm: (name) => editTree({ type: "rename", path: entry.path, name: name.trim() }) }); }}>重命名</button><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "移动文件到其他目录", label: "目标目录", description: "可从已有目录中选择，或输入新的相对目录路径。", value: entry.path.split("/").slice(0, -1).join("/"), placeholder: "例如：chapters/week1", suggestions: draftDirectories, onConfirm: (directory) => editTree({ type: "move", path: entry.path, directory: directory.trim() }) }); }}>移动</button><button type="button" role="menuitem" className="danger" disabled={!canDelete || busy} title={canDelete ? "从当前修订草稿删除此文件" : "草稿至少需保留一份资料"} onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setConfirmState({ title: "从草稿中删除文件？", description: `确定要从当前修订草稿移除“${entry.title}”（${entry.path}）吗？此操作仅影响当前草稿，不影响已发布的正式版本。`, confirmLabel: "删除文件", tone: "danger", onConfirm: () => performEditTree({ type: "delete", path: entry.path }) }); }}>删除文件</button></div>, document.body)}</div></div>;
+            }}>···</button>{menuOpen && openDraftMenuAnchor && createPortal(<div className={`draft-row-menu ${openDraftMenuAnchor.openUp ? "open-up" : ""}`} style={{ position: "fixed", top: `${openDraftMenuAnchor.top}px`, left: `${openDraftMenuAnchor.left}px`, ...(openDraftMenuAnchor.openUp ? { transform: "translateY(-100%)" } : {}) }} role="menu"><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "重命名文件", label: "新文件名", description: "文件名必须以 .md 结尾。", value: entry.path.split("/").at(-1) ?? "", placeholder: "例如：lecture-01.md", onConfirm: (name) => editTree({ type: "rename", path: entry.path, name: name.trim() }) }); }}>重命名</button><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "移动文件到其他目录", label: "目标目录", description: "可从已有目录中选择，或输入新的相对目录路径。", value: entry.path.split("/").slice(0, -1).join("/"), placeholder: "例如：chapters/week1", suggestions: draftDirectories, onConfirm: (directory) => editTree({ type: "move", path: entry.path, directory: directory.trim() }) }); }}>移动</button><button type="button" role="menuitem" className="danger" disabled={!canDelete || busy} title={canDelete ? "从当前修订草稿删除此文件" : "草稿至少需保留一份资料"} onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setConfirmState({ title: "从草稿中删除文件？", description: `确定要从当前修订草稿移除“${entry.title}”（${entry.path}）吗？此操作仅影响当前草稿。${dirty && entry.path === draftPath ? "此文件未保存的修改也会丢失。" : ""}`, confirmLabel: "删除文件", tone: "danger", onConfirm: () => performEditTree({ type: "delete", path: entry.path }) }); }}>删除文件</button></div>, document.body)}</div></div>;
           })}</nav></aside>
           <div className="document-workspace"><div className="draft-file-toolbar"><div><span>编辑 Markdown</span><strong>{draftPath || "选择一篇资料"}</strong></div><div><span className={dirty ? "save-state dirty" : "save-state"}>{dirty ? "有未保存修改" : "已保存"}</span><button type="button" onClick={() => void saveDraft()} disabled={!dirty || busy}>保存修改</button></div></div>{draftPath ? <div className="draft-editor-grid"><label>Markdown 源文<textarea value={draftContent} onChange={(event) => setDraftContent(event.target.value)} spellCheck={false} aria-label="Markdown 源文" /></label><article className="document-preview"><div className="document-heading"><div><span>实时预览</span>{!previewRepeatsTitle(draftContent, draftTitle) && <h2>{draftTitle}</h2>}</div></div><Markdown remarkPlugins={[remarkGfm]}>{draftContent}</Markdown></article></div> : <div className="knowledge-empty"><h3>选择左侧草稿开始编辑</h3></div>}</div>
         </div>
@@ -896,6 +904,7 @@ export function KnowledgeLibraryPage() {
               <input
                 autoFocus
                 value={newDocName}
+                disabled={busy}
                 onChange={(e) => setNewDocName(e.target.value)}
                 placeholder="例如：lecture-01.md"
               />
@@ -905,6 +914,7 @@ export function KnowledgeLibraryPage() {
               <textarea
                 rows={7}
                 value={newDocContent}
+                disabled={busy}
                 onChange={(e) => setNewDocContent(e.target.value)}
                 placeholder="# 第一章 概述&#10;&#10;在这里输入或粘贴课程讲义内容…"
                 style={{ width: "100%", padding: 10, border: "1px solid #c9c9d0", borderRadius: 7, fontFamily: "inherit", resize: "vertical" }}

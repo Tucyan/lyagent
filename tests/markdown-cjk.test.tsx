@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { normalizeCjkMarkdownEmphasis, remarkCjkStrong } from "../web/src/lib/markdown-cjk.js";
+import { remarkCjkStrong } from "../web/src/lib/markdown-cjk.js";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -21,7 +21,7 @@ async function renderMarkdown(source: string): Promise<HTMLDivElement> {
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root.render(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkCjkStrong] }, normalizeCjkMarkdownEmphasis(source)));
+    root.render(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkCjkStrong] }, source));
   });
   return container;
 }
@@ -51,5 +51,28 @@ describe("CJK Markdown bold with nested inline code", () => {
     expect(strongTexts).toEqual(["扩展（<<extend>>）", "泛化（generalization）"]);
     const preCode = el.querySelector("pre code")?.textContent ?? "";
     expect(preCode).toContain("**包含（`<<include>>`）**");
+  });
+
+  it("preserves destinations, escaped markers, entities, and verbatim code", async () => {
+    const el = await renderMarkdown([
+      "[参考](https://example.invalid/a**(b)**c)",
+      "",
+      String.raw`\*\*字面\*\*与&#42;&#42;实体&#42;&#42;`,
+      "",
+      "> ```text",
+      "> 中文**（原样）**结尾",
+      "> ```",
+      "",
+      "    中文**（缩进）**结尾",
+      "",
+      "`行内代码",
+      "中文**（跨行）**结尾`",
+    ].join("\n"));
+    expect(el.querySelector("a")?.getAttribute("href")).toBe("https://example.invalid/a**(b)**c");
+    expect(el.querySelectorAll("strong")).toHaveLength(0);
+    expect(el.querySelectorAll("p")[1]?.textContent).toBe("**字面**与**实体**");
+    expect([...el.querySelectorAll("code")].map((node) => node.textContent)).toEqual([
+      "中文**（原样）**结尾\n", "中文**（缩进）**结尾\n", "行内代码 中文**（跨行）**结尾",
+    ]);
   });
 });

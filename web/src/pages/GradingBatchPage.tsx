@@ -112,7 +112,7 @@ export function GradingBatchPage() {
   const [identities, setIdentities] = useState<Record<string, { studentName: string; studentNumber: string }>>({});
   const [jobFilter, setJobFilter] = useState<BatchDetailJobFilter>("all");
   const [jobSearch, setJobSearch] = useState("");
-  const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
+  const [selectedJobVersions, setSelectedJobVersions] = useState<Record<string, number>>({});
   const [bulkConfirming, setBulkConfirming] = useState(false);
   const [historyScope, setHistoryScope] = useState<"all" | "rubric">("all");
   const [historySearch, setHistorySearch] = useState("");
@@ -364,7 +364,7 @@ export function GradingBatchPage() {
   };
   const chooseBatch = (id: string) => {
     setCreatingBatch(false);
-    setSelectedJobIds([]);
+    setSelectedJobVersions({});
     selectedIdRef.current = id;
     detailGate.current.invalidate();
     setSelectedId(id);
@@ -608,9 +608,7 @@ export function GradingBatchPage() {
       onConfirm: () => performConfirmJob(job),
     });
   };
-  const performBatchConfirm = async (jobIds: string[]) => {
-    if (!detail || jobIds.length === 0) return;
-    const batchId = detail.id;
+  const performBatchConfirm = async (batchId: string, jobs: Array<{ jobId: string; expectedVersion: number }>) => {
     setBulkConfirming(true);
     try {
       const result = await api<{ confirmedCount: number; skippedCount: number }>(
@@ -618,16 +616,16 @@ export function GradingBatchPage() {
         {
           method: "POST",
           body: JSON.stringify({
-            jobIds,
+            jobs,
             reviewNote: "教师在批次列表批量确认成绩",
           }),
         },
       );
       if (selectedIdRef.current === batchId) {
-        setSelectedJobIds([]);
+        setSelectedJobVersions({});
         await Promise.all([refreshDetail(batchId), refreshList()]);
         const msg = result.skippedCount > 0
-          ? `已确认 ${result.confirmedCount} 份成绩，${result.skippedCount} 份需人工复核已跳过。`
+          ? `已确认 ${result.confirmedCount} 份成绩，${result.skippedCount} 份未确认。请核对下方结果。`
           : `已批量确认 ${result.confirmedCount} 份学生成绩。`;
         setNotice(msg);
         toast.success(msg);
@@ -641,13 +639,22 @@ export function GradingBatchPage() {
       setBulkConfirming(false);
     }
   };
-  const confirmSelectedJobs = (jobIds: string[]) => {
-    if (!detail || jobIds.length === 0) return;
+  const confirmSelectedJobs = (batchId: string, jobs: Array<{ jobId: string; expectedVersion: number }>) => {
+    if (jobs.length === 0) return;
     setConfirmState({
-      title: `批量确认 ${jobIds.length} 份学生成绩？`,
-      description: `将把所选 ${jobIds.length} 份无需额外复核的成绩正式入库，纳入班级汇总与成绩导出。`,
-      confirmLabel: `确认入库（${jobIds.length} 份）`,
-      onConfirm: () => performBatchConfirm(jobIds),
+      title: `批量确认 ${jobs.length} 份学生成绩？`,
+      description: `将把所选 ${jobs.length} 份无需额外复核的成绩正式入库，纳入班级汇总与成绩导出。`,
+      confirmLabel: `确认入库（${jobs.length} 份）`,
+      onConfirm: () => performBatchConfirm(batchId, jobs),
+    });
+  };
+  const updateJobSelection = (job: BatchJob, selected: boolean) => {
+    if (!canConfirmFromBatchList(job)) return;
+    setSelectedJobVersions((current) => {
+      const next = { ...current };
+      if (selected) next[job.id] = job.resultVersion;
+      else delete next[job.id];
+      return next;
     });
   };
   const progress = detail ? batchProgress(detail) : undefined;
@@ -830,10 +837,12 @@ export function GradingBatchPage() {
             const visibleJobs = filterBatchDetailJobs(allJobs, jobFilter, jobSearch);
             const filterCounts = countBatchDetailJobsByFilter(allJobs);
             const hasJobFilter = jobFilter !== "all" || Boolean(jobSearch.trim());
-            const confirmableVisibleJobs = visibleJobs.filter((job) => canConfirmFromBatchList(job));
-            const confirmableIdSet = new Set(confirmableVisibleJobs.map((job) => job.id));
-            const selectedConfirmableIds = selectedJobIds.filter((id) => confirmableIdSet.has(id));
-            const allConfirmableSelected = confirmableVisibleJobs.length > 0 && selectedConfirmableIds.length === confirmableVisibleJobs.length;
+            const confirmableVisibleJobs = visibleJobs.filter(canConfirmFromBatchList);
+            const selectedJobs = confirmableVisibleJobs
+              .filter((job) => selectedJobVersions[job.id] === job.resultVersion)
+              .map((job) => ({ jobId: job.id, expectedVersion: job.resultVersion }));
+            const visibleVersions = Object.fromEntries(confirmableVisibleJobs.map((job) => [job.id, job.resultVersion]));
+            const allConfirmableSelected = confirmableVisibleJobs.length > 0 && selectedJobs.length === confirmableVisibleJobs.length;
             const filterTabs: Array<[BatchDetailJobFilter, string]> = [
               ["all", `全部 (${filterCounts.all})`],
               ["needs_review", `待复核 (${filterCounts.needs_review})`],
@@ -880,7 +889,7 @@ export function GradingBatchPage() {
                 <div className="batch-bulk-confirm-bar">
                   <button
                     type="button"
-                    onClick={() => setSelectedJobIds(allConfirmableSelected ? [] : confirmableVisibleJobs.map((job) => job.id))}
+                    onClick={() => setSelectedJobVersions(allConfirmableSelected ? {} : visibleVersions)}
                     disabled={busy || bulkConfirming}
                   >
                     {allConfirmableSelected ? "取消全选可确认项" : `全选可确认项 (${confirmableVisibleJobs.length})`}
@@ -888,18 +897,18 @@ export function GradingBatchPage() {
                   <button
                     type="button"
                     className="primary-button"
-                    disabled={busy || bulkConfirming || selectedConfirmableIds.length === 0}
-                    onClick={() => confirmSelectedJobs(selectedConfirmableIds)}
+                    disabled={busy || bulkConfirming || selectedJobs.length === 0}
+                    onClick={() => confirmSelectedJobs(detail.id, selectedJobs)}
                   >
-                    {bulkConfirming ? "正在批量确认…" : `批量确认所选 (${selectedConfirmableIds.length})`}
+                    {bulkConfirming ? "正在批量确认…" : `批量确认所选 (${selectedJobs.length})`}
                   </button>
                 </div>
               )}
-              <div className="batch-job-table"><table><thead><tr><th className="batch-select-col"><input type="checkbox" aria-label="全选当前可确认作业" checked={allConfirmableSelected} disabled={confirmableVisibleJobs.length === 0 || busy || bulkConfirming} onChange={(event) => setSelectedJobIds(event.target.checked ? confirmableVisibleJobs.map((job) => job.id) : [])} /></th><th>学生</th><th>作业</th><th>状态</th><th>分数</th><th>置信度</th><th>尝试</th><th>操作</th></tr></thead><tbody>{visibleJobs.length === 0 ? <tr><td colSpan={8} className="muted">当前筛选条件下没有匹配的作业</td></tr> : visibleJobs.map((job) => {
+              <div className="batch-job-table"><table><thead><tr><th className="batch-select-col"><input type="checkbox" aria-label="全选当前可确认作业" checked={allConfirmableSelected} disabled={confirmableVisibleJobs.length === 0 || busy || bulkConfirming} onChange={(event) => setSelectedJobVersions(event.target.checked ? visibleVersions : {})} /></th><th>学生</th><th>作业</th><th>状态</th><th>分数</th><th>置信度</th><th>尝试</th><th>操作</th></tr></thead><tbody>{visibleJobs.length === 0 ? <tr><td colSpan={8} className="muted">当前筛选条件下没有匹配的作业</td></tr> : visibleJobs.map((job) => {
             const jobBusy = busy || bulkConfirming || busyJobIds.includes(job.id);
             const canBulkSelect = canConfirmFromBatchList(job);
-            const checked = canBulkSelect && selectedJobIds.includes(job.id);
-            return <tr key={job.id}><td className="batch-select-col"><input type="checkbox" aria-label={`选择 ${job.studentName}`} checked={checked} disabled={!canBulkSelect || jobBusy} onChange={(event) => setSelectedJobIds((current) => event.target.checked ? (current.includes(job.id) ? current : [...current, job.id]) : current.filter((id) => id !== job.id))} /></td><td>{job.studentName}<small>{job.studentNumber}</small></td><td><a href={withCourseQuery(batchReviewHref(detail.id, job.sessionId), activeCourseId)}>{job.submissionTitle}</a></td><td><span className={`batch-status ${batchJobStatusTone(job)}`}>{batchJobStatusLabel(job)}</span>{job.lastErrorCode && <small>{userErrorMessage(job.lastErrorCode)}</small>}</td><td>{formatBatchScore(job)}</td><td>{formatBatchConfidence(job)}</td><td>{job.attemptCount}/{job.maxAttempts}</td><td><div className="batch-row-actions">{canRetryBatchJob(job) && <button disabled={jobBusy} onClick={() => void jobCommand(job, "retry")}>{retryingJobId === job.id ? "重试中…" : "重试"}</button>}{canConfirmFromBatchList(job) && <button className="primary-button" disabled={jobBusy} onClick={() => confirmJob(job)}>{busyJobIds.includes(job.id) ? "确认中…" : "确认"}</button>}{job.status === "waiting_for_teacher" && <div className="batch-answer"><span>{job.question}</span><input aria-label={`回答 ${job.studentName}`} value={answers[job.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [job.id]: event.target.value })} /><button disabled={jobBusy || !(answers[job.id] ?? "").trim()} onClick={() => void jobCommand(job, "answer")}>回答</button></div>}{!canRetryBatchJob(job) && !canConfirmFromBatchList(job) && job.status !== "waiting_for_teacher" && "—"}</div></td></tr>;
+            const checked = canBulkSelect && selectedJobVersions[job.id] === job.resultVersion;
+            return <tr key={job.id}><td className="batch-select-col"><input type="checkbox" aria-label={`选择 ${job.studentName}`} checked={checked} disabled={!canBulkSelect || jobBusy} onChange={(event) => updateJobSelection(job, event.target.checked)} /></td><td>{job.studentName}<small>{job.studentNumber}</small></td><td><a href={withCourseQuery(batchReviewHref(detail.id, job.sessionId), activeCourseId)}>{job.submissionTitle}</a></td><td><span className={`batch-status ${batchJobStatusTone(job)}`}>{batchJobStatusLabel(job)}</span>{job.lastErrorCode && <small>{userErrorMessage(job.lastErrorCode)}</small>}</td><td>{formatBatchScore(job)}</td><td>{formatBatchConfidence(job)}</td><td>{job.attemptCount}/{job.maxAttempts}</td><td><div className="batch-row-actions">{canRetryBatchJob(job) && <button disabled={jobBusy} onClick={() => void jobCommand(job, "retry")}>{retryingJobId === job.id ? "重试中…" : "重试"}</button>}{canConfirmFromBatchList(job) && <button className="primary-button" disabled={jobBusy} onClick={() => confirmJob(job)}>{busyJobIds.includes(job.id) ? "确认中…" : "确认"}</button>}{job.status === "waiting_for_teacher" && <div className="batch-answer"><span>{job.question}</span><input aria-label={`回答 ${job.studentName}`} value={answers[job.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [job.id]: event.target.value })} /><button disabled={jobBusy || !(answers[job.id] ?? "").trim()} onClick={() => void jobCommand(job, "answer")}>回答</button></div>}{!canRetryBatchJob(job) && !canConfirmFromBatchList(job) && job.status !== "waiting_for_teacher" && "—"}</div></td></tr>;
           })}</tbody></table></div>
             </>;
           })()}

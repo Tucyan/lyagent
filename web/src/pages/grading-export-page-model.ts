@@ -1,3 +1,5 @@
+import { toUnits } from "../../../src/schemas/rubric-engine.js";
+
 export type GradingExportScopeKind = "batch" | "rubric" | "student";
 export type GradingExportEntryOrigin = "grading" | "batch";
 
@@ -521,14 +523,15 @@ export function computeExportDistributionStats(
   let validCount = 0;
   let passCount = 0;
   for (const row of rows) {
-    if (row.possibleScore <= 0) continue;
+    const possible = toUnits(row.possibleScore);
+    if (possible <= 0) continue;
     validCount += 1;
-    const rate = (row.earnedScore / row.possibleScore) * 100;
-    if (rate >= 60) passCount += 1;
-    if (rate >= 90) bands.excellent += 1;
-    else if (rate >= 80) bands.good += 1;
-    else if (rate >= 70) bands.fair += 1;
-    else if (rate >= 60) bands.pass += 1;
+    const scaledEarned = toUnits(row.earnedScore) * 100;
+    if (scaledEarned >= 60 * possible) passCount += 1;
+    if (scaledEarned >= 90 * possible) bands.excellent += 1;
+    else if (scaledEarned >= 80 * possible) bands.good += 1;
+    else if (scaledEarned >= 70 * possible) bands.fair += 1;
+    else if (scaledEarned >= 60 * possible) bands.pass += 1;
     else bands.fail += 1;
   }
   return {

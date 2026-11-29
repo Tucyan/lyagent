@@ -1213,7 +1213,7 @@ describe("grading API", () => {
         return { kind: "draft", draft: stored };
       },
     });
-    const { app, assignmentId } = await setup(grader);
+    const { app, assignmentId, root, courseId } = await setup(grader);
     const createdSession = await app.inject({
       method: "POST",
       url: "/api/grading/sessions",
@@ -1243,7 +1243,7 @@ describe("grading API", () => {
     const batch = batchRes.json() as { id: string };
 
     await app.inject({ method: "POST", url: `/api/grading/batches/${batch.id}/start`, payload: {} });
-    let detail: { status: string; jobs: Array<{ id: string; reviewStatus?: string }> } = { status: "running", jobs: [] };
+    let detail: { status: string; jobs: Array<{ id: string; resultVersion: number; reviewStatus?: string }> } = { status: "running", jobs: [] };
     for (let i = 0; i < 40; i += 1) {
       detail = (await app.inject({ method: "GET", url: `/api/grading/batches/${batch.id}` })).json();
       if (detail.status === "completed") break;
@@ -1251,10 +1251,19 @@ describe("grading API", () => {
     }
     expect(detail.jobs[0]?.reviewStatus).toBe("needs_review");
 
+    const { id: jobId, resultVersion } = detail.jobs[0]!;
+    const staleConfirm = await app.inject({
+      method: "POST",
+      url: `/api/grading/batches/${batch.id}/jobs/batch-confirm`,
+      payload: { jobs: [{ jobId, expectedVersion: resultVersion + 1 }] },
+    });
+    expect(staleConfirm.statusCode, staleConfirm.body).toBe(200);
+    expect(staleConfirm.json()).toMatchObject({ confirmedCount: 0, skipped: [{ jobId, reason: "RESULT_CHANGED" }] });
+
     const batchConfirm = await app.inject({
       method: "POST",
       url: `/api/grading/batches/${batch.id}/jobs/batch-confirm`,
-      payload: { jobIds: [detail.jobs[0]!.id], reviewNote: "教师在批次列表批量确认" },
+      payload: { jobs: [{ jobId, expectedVersion: resultVersion }], reviewNote: "教师在批次列表批量确认" },
     });
     expect(batchConfirm.statusCode, batchConfirm.body).toBe(200);
     expect(batchConfirm.json()).toMatchObject({ confirmedCount: 1, skippedCount: 0 });
@@ -1263,6 +1272,10 @@ describe("grading API", () => {
       jobs: Array<{ reviewStatus?: string }>;
     };
     expect(confirmedDetail.jobs[0]?.reviewStatus).toBe("confirmed");
+    const summaryDir = path.join(root, "batch-grading", batch.id);
+    expect((await stat(path.join(summaryDir, "summary.csv"))).isFile()).toBe(true);
+    expect((await app.inject({ method: "DELETE", url: `/api/courses/${courseId}` })).statusCode).toBe(204);
+    await expect(stat(summaryDir)).rejects.toMatchObject({ code: "ENOENT" });
     await app.close();
   });
 });
@@ -1332,7 +1345,7 @@ async function setup(
     payload: { expectedVersion: 1, acknowledgedWarningCodes: [] },
   });
   expect(freezeResponse.statusCode, freezeResponse.body).toBe(201);
-  return { app, assignmentId: assignment.id, root };
+  return { app, assignmentId: assignment.id, courseId: course.id, root };
 }
 
 async function waitForConversionStatus(

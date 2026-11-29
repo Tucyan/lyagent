@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { PiAssignmentGrader } from "../agents/assignment-grader/agent.js";
 import { sseFrame } from "./streaming/sse.js";
 import type { GradingDraft, ReviewReason } from "../schemas/grading.js";
-import { GradingResultService } from "../services/grading-result-service.js";
+import { GradingDraftConflictError, GradingResultService, GradingReviewRequiredError } from "../services/grading-result-service.js";
 import { GradingCsvExportService } from "../services/grading-csv-export-service.js";
 import {
   GradingRunService,
@@ -80,7 +80,8 @@ const createBatchSchema = z.object({
   sessionIds: z.array(z.string().uuid()).min(1).max(120),
 });
 const batchConfirmSchema = z.object({
-  jobIds: z.array(z.string().uuid()).min(1).max(120),
+  jobs: z.array(z.object({ jobId: z.string().uuid(), expectedVersion: z.number().int().positive() }))
+    .min(1).max(120).refine((jobs) => new Set(jobs.map((job) => job.jobId)).size === jobs.length),
   reviewNote: z.string().max(4_000).default("教师在批次列表批量确认成绩"),
 });
 const batchAnswerSchema = z.object({ answer: z.string().trim().min(1).max(8_000) });
@@ -157,7 +158,6 @@ export type GradingAgentBuilder = (
 export interface GradingApiControl {
   cancel(runId: string): Promise<boolean | undefined>;
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number; batchCount: number }>;
-  hasActiveCourseWork(courseId: string, assignmentIds: readonly string[]): boolean;
   deleteCourseData(courseId: string, assignmentIds: readonly string[]): Promise<void>;
   close(): void;
 }
@@ -444,35 +444,44 @@ export function registerGradingApi(
       const jobMap = new Map(detail.jobs.map((job) => [job.id, job]));
       const confirmedJobIds: string[] = [];
       const skipped: Array<{ jobId: string; reason: string }> = [];
+      let needsSummaryRefresh = false;
 
-      for (const jobId of payload.jobIds) {
+      for (const { jobId, expectedVersion } of payload.jobs) {
         const job = jobMap.get(jobId);
         if (!job) {
           skipped.push({ jobId, reason: "JOB_NOT_FOUND" });
           continue;
         }
         if (job.reviewStatus === "confirmed") {
+          needsSummaryRefresh = true;
           skipped.push({ jobId, reason: "ALREADY_CONFIRMED" });
           continue;
         }
-        if (job.requiresReview !== false || (job.reviewReasons?.length ?? 0) > 0 || !Number.isInteger(job.resultVersion)) {
-          skipped.push({ jobId, reason: "REVIEW_REQUIRED" });
+        if (job.resultVersion !== expectedVersion) {
+          skipped.push({ jobId, reason: "RESULT_CHANGED" });
+          continue;
+        }
+        if (job.status !== "needs_review" || job.requiresReview !== false || (job.reviewReasons?.length ?? 0) > 0) {
+          skipped.push({ jobId, reason: "NOT_ELIGIBLE" });
           continue;
         }
         try {
           await results.confirm(job.sessionId, {
-            expectedVersion: job.resultVersion!,
+            expectedVersion,
             reviewNote: payload.reviewNote,
             acknowledgedReasons: [],
             confirmationMode: "manual",
           });
           confirmedJobIds.push(jobId);
+          needsSummaryRefresh = true;
         } catch (error) {
-          skipped.push({ jobId, reason: error instanceof Error ? error.message : "CONFIRM_FAILED" });
+          const reason = error instanceof GradingDraftConflictError ? "RESULT_CHANGED"
+            : error instanceof GradingReviewRequiredError ? "NOT_ELIGIBLE" : "CONFIRM_FAILED";
+          skipped.push({ jobId, reason });
         }
       }
 
-      if (confirmedJobIds.length > 0) {
+      if (needsSummaryRefresh) {
         await batches.refreshResultsAndRebuildSummary(batchId);
       }
       return {
@@ -755,7 +764,8 @@ export function registerGradingApi(
       const { id } = sessionParams.parse(request.params);
       const original = await sessions.readOriginal(id);
       const asciiFallback = original.filename.replace(/[^A-Za-z0-9._-]/g, "_") || "submission";
-      const encoded = encodeURIComponent(original.filename);
+      const encoded = encodeURIComponent(original.filename)
+        .replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
       return reply
         .header("content-disposition", `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`)
         .type("application/octet-stream")
@@ -1051,8 +1061,7 @@ export function registerGradingApi(
       for (const session of pending) await finishReadySession(session.id);
     })().catch(() => undefined);
   }
-  void batches.recover().catch(() => undefined);
-  void uploads.recover().catch(() => undefined);
+  const recovery = Promise.all([batches.recover().catch(() => undefined), uploads.recover().catch(() => undefined)]);
 
   return {
     async cancel(runId) {
@@ -1078,24 +1087,18 @@ export function registerGradingApi(
       }
       return result;
     },
-    hasActiveCourseWork(courseId: string, assignmentIds: readonly string[]) {
-      return (
-        uploads.hasActiveUploadsForAssignments(assignmentIds)
-        || batches.hasActiveBatchesForCourse(courseId, assignmentIds)
-        || sessions.hasActiveSessionsForCourse(courseId)
-      );
-    },
     async deleteCourseData(courseId: string, assignmentIds: readonly string[]) {
+      await recovery;
       if (
         uploads.hasActiveUploadsForAssignments(assignmentIds)
         || batches.hasActiveBatchesForCourse(courseId, assignmentIds)
-        || sessions.hasActiveSessionsForCourse(courseId)
+        || sessions.hasActiveSessionsForCourse(courseId, assignmentIds)
       ) {
         throw new GradingConflictError("该课程存在正在运行的批改或解析任务，请等待完成或取消后再删除");
       }
       await uploads.deleteUploadsForAssignments(assignmentIds);
-      batches.deleteBatchesForCourse(courseId, assignmentIds);
-      for (const sessionId of sessions.listSessionIdsForCourse(courseId)) {
+      await batches.deleteBatchesForCourse(courseId, assignmentIds);
+      for (const sessionId of sessions.listSessionIdsForCourse(courseId, assignmentIds)) {
         await sessions.deleteSession(sessionId);
       }
     },

@@ -772,9 +772,9 @@ export function GradingExportPage() {
                   )}
                   {stats.totalCount > 0 && !(loadingOptions || previewLoading) && distribution.passRate !== null && (
                     <span
-                      title={`90+分：${distribution.bands.excellent} 人；80–89分：${distribution.bands.good} 人；70–79分：${distribution.bands.fair} 人；60–69分：${distribution.bands.pass} 人；<60分：${distribution.bands.fail} 人`}
+                      title={`按得分率统计。90% 及以上 ${distribution.bands.excellent} 份，80% 至不足 90% ${distribution.bands.good} 份，70% 至不足 80% ${distribution.bands.fair} 份，60% 至不足 70% ${distribution.bands.pass} 份，低于 60% ${distribution.bands.fail} 份。`}
                     >
-                      及格率 {distribution.passRate}% · 90+:{distribution.bands.excellent} / 80-89:{distribution.bands.good} / 70-79:{distribution.bands.fair} / 60-69:{distribution.bands.pass} / &lt;60:{distribution.bands.fail}
+                      及格率 {distribution.passRate}% · 得分率 ≥90% {distribution.bands.excellent} 份 · 80%–&lt;90% {distribution.bands.good} 份 · 70%–&lt;80% {distribution.bands.fair} 份 · 60%–&lt;70% {distribution.bands.pass} 份 · &lt;60% {distribution.bands.fail} 份
                     </span>
                   )}
                 </div>

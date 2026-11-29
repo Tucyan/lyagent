@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { withJsonHeaders, apiFetch, apiErrorFromResponse } from "../lib/api";
+import { LatestRequestGate } from "../lib/async-state.js";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import {
@@ -103,6 +104,7 @@ export function DashboardPage() {
   const [runtime, setRuntime] = useState<DashboardRuntime>();
   const [errorMessage, setErrorMessage] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
+  const refreshGate = useRef(new LatestRequestGate());
   const [activeCourseId, setActiveCourseId] = useState(() => readCourseFromUrl());
   const [newCourseName, setNewCourseName] = useState("");
   const [creatingCourse, setCreatingCourse] = useState(false);
@@ -118,21 +120,23 @@ export function DashboardPage() {
   }>();
 
   const refresh = async () => {
+    const lease = refreshGate.current.begin();
     setRefreshing(true);
     setErrorMessage(undefined);
+    void api<DashboardRuntime>("/api/system/runtime").then(
+      (nextRuntime) => { if (lease.isCurrent()) setRuntime(nextRuntime); },
+      () => { if (lease.isCurrent()) setRuntime(undefined); },
+    );
     try {
-      const [next, nextRuntime] = await Promise.all([
-        api<DashboardSnapshot>("/api/dashboard"),
-        api<DashboardRuntime>("/api/system/runtime"),
-      ]);
+      const next = await api<DashboardSnapshot>("/api/dashboard");
+      if (!lease.isCurrent()) return;
       setSnapshot(next);
-      setRuntime(nextRuntime);
       const activeList = next.courses.filter((course) => !course.archived);
       setActiveCourseId(resolveActiveCourseId(activeList, readCourseFromUrl()));
     } catch (error) {
-      setErrorMessage((error as Error).message);
+      if (lease.isCurrent()) setErrorMessage((error as Error).message);
     } finally {
-      setRefreshing(false);
+      if (lease.isCurrent()) setRefreshing(false);
     }
   };
 
@@ -151,6 +155,7 @@ export function DashboardPage() {
     window.addEventListener("popstate", syncCourse);
     window.addEventListener(COURSE_CHANGED_EVENT, syncCourse);
     return () => {
+      refreshGate.current.invalidate();
       window.removeEventListener("popstate", syncCourse);
       window.removeEventListener(COURSE_CHANGED_EVENT, syncCourse);
     };

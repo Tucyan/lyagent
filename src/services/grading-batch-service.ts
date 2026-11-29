@@ -569,16 +569,7 @@ export class GradingBatchService {
   }
 
   hasActiveBatchesForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
-    const clauses = ["course_id = ?"];
-    const params: string[] = [courseId];
-    if (assignmentIds.length > 0) {
-      clauses.push(`assignment_id IN (${assignmentIds.map(() => "?").join(", ")})`);
-      params.push(...assignmentIds);
-    }
-    const rows = this.database.prepare(
-      `SELECT id, status FROM grading_batches WHERE ${clauses.join(" OR ")}`,
-    ).all(...params) as Array<{ id: string; status: string }>;
-    for (const row of rows) {
+    for (const row of this.courseBatchRows(courseId, assignmentIds)) {
       const queue = this.queues.get(row.id);
       if (row.status === "running" || (queue && (queue.size > 0 || queue.pending > 0))) return true;
       const runningJob = this.database.prepare(
@@ -589,25 +580,23 @@ export class GradingBatchService {
     return false;
   }
 
-  deleteBatchesForCourse(courseId: string, assignmentIds: readonly string[]): void {
-    const clauses = ["course_id = ?"];
-    const params: string[] = [courseId];
-    if (assignmentIds.length > 0) {
-      clauses.push(`assignment_id IN (${assignmentIds.map(() => "?").join(", ")})`);
-      params.push(...assignmentIds);
-    }
-    const rows = this.database.prepare(
-      `SELECT id FROM grading_batches WHERE ${clauses.join(" OR ")}`,
-    ).all(...params) as Array<{ id: string }>;
-    for (const row of rows) {
+  async deleteBatchesForCourse(courseId: string, assignmentIds: readonly string[]): Promise<void> {
+    for (const row of this.courseBatchRows(courseId, assignmentIds)) {
       const queue = this.queues.get(row.id);
       if (queue) {
         queue.pause();
         queue.clear();
         this.queues.delete(row.id);
       }
+      await this.summaries.deleteArtifacts(row.id);
+      this.database.prepare("DELETE FROM grading_batches WHERE id = ?").run(row.id);
     }
-    this.database.prepare(`DELETE FROM grading_batches WHERE ${clauses.join(" OR ")}`).run(...params);
+  }
+
+  private courseBatchRows(courseId: string, assignmentIds: readonly string[]): Array<{ id: string; status: string }> {
+    return this.database.prepare(
+      "SELECT id, status FROM grading_batches WHERE course_id = ? OR assignment_id IN (SELECT value FROM json_each(?))",
+    ).all(courseId, JSON.stringify(assignmentIds)) as Array<{ id: string; status: string }>;
   }
 
   close(): void {
