@@ -171,6 +171,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       || gradingResource !== undefined && (url.endsWith(".csv") || url.startsWith("/api/grading/sessions/:id") || url === "/api/grading/batches/:batchId")
     );
     if (!readWithRepair && !["POST", "PUT", "PATCH", "DELETE"].includes(String(route.method))) return;
+    const allowUnresolvedUpload = gradingResource === "batch-uploads" && route.method === "DELETE";
     const handler = route.handler;
     route.handler = async function (request, reply) {
       return courseWrites.write(async () => {
@@ -201,8 +202,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         }
         const resourceId = params?.batchId ?? params?.id;
         if (gradingResource && validId(resourceId)) {
-          const courseId = await gradingApi.courseIdForResource(gradingResource, resourceId);
+          const courseId = await gradingApi.courseIdForResource(gradingResource, resourceId, allowUnresolvedUpload);
           if (courseId) courseIds.push(courseId);
+          else if (allowUnresolvedUpload) return undefined;
         }
         if (url === "/api/rubrics/assignments" && body?.courseId === undefined) return undefined;
         return [...new Set(courseIds)];
@@ -603,7 +605,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
   app.post("/api/courses/:courseId/imports/:importId/rerun", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
+    const { expectedVersion } = z.object({ expectedVersion: z.number().int().nonnegative().optional() }).parse(request.body ?? {});
     const imported = await materials.getImport(courseId, importId);
+    if (expectedVersion !== undefined && expectedVersion !== imported.draftVersion)
+      throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
     const plan = await planner(await materials.getSourceSections(courseId, importId));
     return materials.renderPlan(courseId, importId, plan, undefined, imported.draftVersion);
   });

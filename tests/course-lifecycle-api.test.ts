@@ -14,8 +14,9 @@ const servers: Array<{ app: App; root: string }> = [];
 async function setup(overrides: Partial<ServerOptions> = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "course-lifecycle-"));
   const app = await createServer({ workspaceRoot: root, ...overrides });
-  servers.push({ app, root });
-  return { app, root };
+  const fixture = { app, root };
+  servers.push(fixture);
+  return fixture;
 }
 
 afterEach(async () => {
@@ -97,6 +98,9 @@ describe("course lifecycle API", () => {
     if (legacy) {
       for (const id of unresolvedDrafts) {
         expect((await app.inject(`/api/grading/batch-uploads/${id}`)).statusCode).toBe(200);
+        const cancel = await app.inject({ method: "DELETE", url: `/api/grading/batch-uploads/${id}` });
+        expect(cancel.statusCode, cancel.body).toBe(200);
+        expect((await app.inject(`/api/grading/batch-uploads/${id}`)).statusCode).toBe(404);
       }
     }
   });
@@ -129,6 +133,13 @@ describe("course lifecycle API", () => {
       for (const uploadId of draftIds) {
         const ownership = database.prepare("SELECT course_id FROM grading_batch_uploads WHERE id = ?").get(uploadId);
         expect(ownership).toEqual({ course_id: null });
+        const uploadDirectory = path.join(root, "batch-uploads", uploadId);
+        await mkdir(uploadDirectory, { recursive: true });
+        await writeFile(path.join(uploadDirectory, "report.md"), "Synthetic report");
+        const cancel = await fixture.app.inject({ method: "DELETE", url: `/api/grading/batch-uploads/${uploadId}` });
+        expect(cancel.statusCode, cancel.body).toBe(200);
+        expect(cancel.json()).toEqual({ preservedSessionIds: [] });
+        await expect(stat(uploadDirectory)).rejects.toMatchObject({ code: "ENOENT" });
       }
     } finally {
       database.close();

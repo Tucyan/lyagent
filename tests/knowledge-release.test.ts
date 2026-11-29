@@ -262,6 +262,68 @@ describe("knowledge release", () => {
     expect(await service.readReleaseContent(course.id, first.id, "chapter.md")).toContain("第一版");
   });
 
+  it.each(["import.json", "active.json"])("recovers a pending publication after interruption before writing %s", async (stoppedFile) => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("发布中断后恢复");
+    const original = await service.createManualDraft(course.id, { relativePath: "first.md", content: "# First" });
+    const active = await service.publish(course.id, original.id, original.draftVersion, original.manifestHash!);
+    const pending = await service.createManualDraft(course.id, { relativePath: "next.md", content: "# Next" });
+    const draftsBeforePublication = await service.listDrafts(course.id);
+    const writeText = SafeFilesystem.prototype.writeText;
+    const moveDirectory = SafeFilesystem.prototype.moveDirectory;
+    const write = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(function (this: SafeFilesystem, target, content) {
+      if (target.endsWith("/" + stoppedFile)) return Promise.reject(new Error("publication interrupted"));
+      return writeText.call(this, target, content);
+    });
+    const move = vi.spyOn(SafeFilesystem.prototype, "moveDirectory").mockImplementation(function (this: SafeFilesystem, source, target) {
+      // Leave the disk in the state observed by a new process if no rollback ran.
+      if (source.includes("/releases/")) return Promise.reject(new Error("rollback interrupted"));
+      return moveDirectory.call(this, source, target);
+    });
+    try {
+      await expect(service.publish(course.id, pending.id, pending.draftVersion, pending.manifestHash!)).rejects.toThrow();
+    } finally {
+      write.mockRestore();
+      move.mockRestore();
+    }
+
+    const restarted = new MaterialService(service.root);
+    await expect(restarted.getActiveRelease(course.id)).resolves.toEqual(active);
+    await expect(restarted.listReleases(course.id)).resolves.toEqual([active]);
+    await expect(restarted.listDrafts(course.id)).resolves.toEqual(draftsBeforePublication);
+    const releaseDirectory = path.join(service.root, "knowledge", course.id, "releases");
+    const pendingReleaseId = (await readdir(releaseDirectory)).find((id) => id !== active.id)!;
+    expect(pendingReleaseId).toBeDefined();
+    await expect(restarted.getReleaseTree(course.id, pendingReleaseId)).rejects.toThrow("not been published");
+    await expect(restarted.readReleaseContent(course.id, pendingReleaseId, "next.md")).rejects.toThrow("not been published");
+    await expect(restarted.createRevisionDraft(course.id, pendingReleaseId)).rejects.toThrow("not been published");
+    await expect(restarted.getDraft(course.id, pending.id)).resolves.toMatchObject({
+      version: pending.draftVersion, manifestHash: pending.manifestHash,
+    });
+    await expect(restarted.readDraftContent(course.id, pending.id, "next.md")).resolves.toBe("# Next");
+    await expect(readdir(releaseDirectory)).resolves.toEqual([active.id]);
+    await expect(restarted.getReleaseTree(course.id, pendingReleaseId)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const published = await restarted.publish(course.id, pending.id, pending.draftVersion, pending.manifestHash!);
+    await expect(restarted.getActiveRelease(course.id)).resolves.toEqual(published);
+    await expect(restarted.listReleases(course.id)).resolves.toEqual([published, active]);
+  });
+
+  it("creates a revision of a release with more handouts than a single upload allows", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("多讲义修订");
+    const imported = await service.createManualDraft(course.id, { relativePath: "original.md", content: "# Original" });
+    const draft = await service.editDraft(course.id, imported.id, imported.draftVersion, Array.from({ length: 200 }, (_, index) => ({
+      type: "create" as const, path: "chapter-" + index + ".md", content: "# Chapter " + index,
+    })));
+    expect(draft.tree).toHaveLength(201);
+    const release = await service.publish(course.id, imported.id, draft.version, draft.manifestHash);
+
+    const revision = await service.createRevisionDraft(course.id, release.id);
+    expect(revision.draft.tree.map(({ path }) => path)).toEqual(draft.tree.map(({ path }) => path));
+    await expect(service.readDraftContent(course.id, revision.imported.id, "chapter-199.md")).resolves.toBe("# Chapter 199");
+  }, 30_000);
+
   it("creates an isolated revision draft from an immutable release", async () => {
     const service = await serviceForTest();
     const course = await service.createCourse("AI 与生活");

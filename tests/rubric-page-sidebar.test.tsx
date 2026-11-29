@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { RubricPage } from "../web/src/pages/RubricPage.js";
 import type { Rubric } from "../src/schemas/rubric.js";
+
+beforeEach(() => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+});
 
 it("can open and close scoring history at narrow widths", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -87,7 +91,6 @@ it("expands and collapses every preview detail and clears invalid manual edits",
     await act(async () => root.unmount());
     container.remove();
     window.history.replaceState(null, "", originalPath);
-    window.localStorage.clear();
     vi.unstubAllGlobals();
   }
 });
@@ -149,7 +152,6 @@ it.each(["preview", "picker"])("copies a frozen rubric from the %s to the select
     await act(async () => root.unmount());
     container.remove();
     window.history.replaceState(null, "", originalPath);
-    window.localStorage.clear();
     vi.unstubAllGlobals();
   }
 });

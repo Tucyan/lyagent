@@ -53,7 +53,14 @@ describe("material import API", () => {
     expect(edited.statusCode).toBe(200);
     expect(edited.json()).toMatchObject({ version: 2, tree: [{ path: "01-课程/课程资料.md" }] });
 
-    const rerun = await app.inject({ method: "POST", url: `/api/courses/${course.id}/imports/${imported.id}/rerun` });
+    const rerunUrl = `/api/courses/${course.id}/imports/${imported.id}/rerun`;
+    const staleRerun = await app.inject({ method: "POST", url: rerunUrl, payload: { expectedVersion: 1 } });
+    expect(staleRerun.statusCode, staleRerun.body).toBe(409);
+    expect(staleRerun.json()).toMatchObject({ code: "CONFLICT" });
+    const currentDraft = await app.inject(`/api/courses/${course.id}/imports/${imported.id}/tree`);
+    expect(currentDraft.json()).toMatchObject({ version: 2, tree: edited.json().tree });
+
+    const rerun = await app.inject({ method: "POST", url: rerunUrl, payload: { expectedVersion: 2 } });
     expect(rerun.statusCode).toBe(200);
     expect(rerun.json()).toMatchObject({ version: 3 });
     const rerunDraft = rerun.json() as { version: number; manifestHash: string };

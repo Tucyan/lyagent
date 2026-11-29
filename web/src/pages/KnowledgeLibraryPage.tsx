@@ -638,7 +638,7 @@ export function KnowledgeLibraryPage() {
     });
   };
 
-  const performRerun = async () => {
+  const performRerun = async (expectedVersion: number) => {
     if (!courseId || !currentImport) return;
     const requestCourseId = courseId;
     const importId = currentImport.id;
@@ -646,7 +646,10 @@ export function KnowledgeLibraryPage() {
     try {
       setBusy(true);
       showNotice("正在重新整理资料…");
-      const next = await api<Draft>(`/api/courses/${requestCourseId}/imports/${importId}/rerun`, { method: "POST" });
+      const next = await api<Draft>(`/api/courses/${requestCourseId}/imports/${importId}/rerun`, {
+        method: "POST",
+        body: JSON.stringify({ expectedVersion }),
+      });
       if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return;
       setDraft(next);
       setCurrentImport({ ...currentImport, draftVersion: next.version, manifestHash: next.manifestHash });
@@ -660,17 +663,14 @@ export function KnowledgeLibraryPage() {
   };
 
   const rerun = () => {
-    if (dirty) {
-      setConfirmState({
-        title: "重新整理资料？",
-        description: "重新整理会覆盖当前未保存的正文修改，但不会影响已发布的正式版本。",
-        confirmLabel: "继续重新整理",
-        tone: "danger",
-        onConfirm: () => performRerun(),
-      });
-      return;
-    }
-    void performRerun();
+    if (!draft) return;
+    setConfirmState({
+      title: "重新整理资料？",
+      description: "系统将根据原始导入资料重建草稿，覆盖正文、文件名和目录的所有修改，并还原文件的增删。",
+      confirmLabel: "继续重新整理",
+      tone: "danger",
+      onConfirm: () => performRerun(draft.version),
+    });
   };
 
   const performPublish = async () => {

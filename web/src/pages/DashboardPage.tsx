@@ -165,7 +165,7 @@ function DashboardCourseCard({ course, current, busy, onAction }: {
       <span>{course.gradingSessionCount ?? 0} 份批改</span>
       {active && (course.pendingReviewCount ?? 0) > 0 && <>
         <span aria-hidden="true">·</span>
-        <a className="dashboard-course-pending-link" href={withCourseQuery("/grading/batches", course.id)}>待复核 {course.pendingReviewCount} 份</a>
+        <span className="dashboard-course-pending-count">待复核 {course.pendingReviewCount} 份</span>
       </>}
     </p>
     <div className="dashboard-course-actions">

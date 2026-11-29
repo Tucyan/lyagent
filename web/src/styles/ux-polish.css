@@ -3998,10 +3998,7 @@ fieldset.rubric-guided-field.is-ready {
   font-size: 13px;
 }
 
-.dashboard-course-pending-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.dashboard-course-pending-count {
   padding: 2px 8px;
   border: 1px solid #f2cf9e;
   border-radius: 999px;
@@ -4009,12 +4006,6 @@ fieldset.rubric-guided-field.is-ready {
   color: var(--color-warning-text);
   font-size: 12px;
   font-weight: 600;
-  text-decoration: none;
-}
-
-.dashboard-course-pending-link:hover {
-  background: #fdebd0;
-  border-color: #e4b678;
 }
 
 .dashboard-course-card.is-active {

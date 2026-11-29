@@ -85,9 +85,9 @@ Safe Filesystem / SQLite / External Providers
 →答疑开始读取新版本
 ```
 
-发布操作最后替换 `active.json`。切换前若写入失败，服务保留旧生效版本并回滚本次发布，草稿可重试。release发布后不可修改。
+发布操作先写入课程发布记录 `publication.json`，最后替换 `active.json`。指针切换前若写入失败或进程中断，旧版本继续生效，版本记录隐藏未完成的发布，读取或操作对应草稿时按发布记录恢复。指针切换后如有残留发布记录，下一次协调发布状态时清理。release 发布后不可修改。
 
-已发布资料的修改走独立修订流程：管理页读取release目录树和正文，Service以该快照创建带`baseReleaseId`的新Import/staging；教师只编辑staging，发布前线上答疑仍读取原active release。草稿发布后生成新的不可变release并替换active指针。管理页可只读浏览任意release，但不能向release目录写入。
+已发布资料的修改走独立修订流程：管理页读取release目录树和正文，Service 以该快照创建带 `baseReleaseId` 的新 Import/staging，保留完整讲义集。单次外部导入的文件数与总大小限制适用于上传，不限制从已校验发布版本创建修订；教师只编辑staging，发布前线上答疑仍读取原active release。草稿发布后生成新的不可变release并替换active指针。管理页可只读浏览任意release，但不能向release目录写入。
 
 资料库的检索调试接口经 `KnowledgeService.forCourse` 读取当前 active release，沿用答疑的逐文件哈希校验，返回命中文件的行号和摘录。点击命中项可定位到讲义正文。
 

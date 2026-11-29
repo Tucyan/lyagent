@@ -166,7 +166,7 @@ export type GradingAgentBuilder = (
 
 export interface GradingApiControl {
   backfillBatchUploadCourses(resolveAssignmentCourse: (assignmentId: string) => Promise<string | undefined>): Promise<void>;
-  courseIdForResource(resource: string, id: string): Promise<string | undefined>;
+  courseIdForResource(resource: string, id: string, allowUnresolvedUpload?: boolean): Promise<string | undefined>;
   deleteCourseData(courseId: string, assignmentIds: string[], beginDeletion: () => Promise<void>): Promise<void>;
   cancel(runId: string): Promise<boolean | undefined>;
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number; batchCount: number }>;
@@ -1062,10 +1062,16 @@ export function registerGradingApi(
 
   return {
     backfillBatchUploadCourses: (resolveAssignmentCourse) => uploads.backfillCourseBindings(resolveAssignmentCourse),
-    async courseIdForResource(resource, id) {
+    async courseIdForResource(resource, id, allowUnresolvedUpload = false) {
       const binding = sessions.gradingResourceBinding(resource, id);
       if (!binding) return undefined;
-      return binding.courseId ?? (await options.rubrics.getAssignment(binding.assignmentId)).courseId;
+      if (binding.courseId) return binding.courseId;
+      if (allowUnresolvedUpload) {
+        if (!z.uuid().safeParse(binding.assignmentId).success) return undefined;
+        const courseId = await options.rubrics.findCourseForLegacyUpload(binding.assignmentId);
+        return z.uuid().safeParse(courseId).success ? courseId : undefined;
+      }
+      return (await options.rubrics.getAssignment(binding.assignmentId)).courseId;
     },
     async deleteCourseData(courseId, assignmentIds, beginDeletion) {
       await recovery;

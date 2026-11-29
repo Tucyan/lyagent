@@ -8,6 +8,7 @@ import { RubricDocument, RubricEditor, type RubricValue } from "../web/src/compo
 import { ToastProvider, recoveryActionForError, useToast } from "../web/src/components/ToastProvider.js";
 import { ApiError } from "../web/src/lib/api.js";
 import { filterBatchReviewJobs } from "../web/src/pages/GradingBatchReviewPage.js";
+import { DashboardPage } from "../web/src/pages/DashboardPage.js";
 import { ModelSettingsPage } from "../web/src/pages/ModelSettingsPage.js";
 
 let root: Root;
@@ -155,6 +156,7 @@ describe("UX resilience and restrained feedback components", () => {
 
   it("renders AdminShell without dead placeholder buttons and supports compact rail toggle", async () => {
     setupDom();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -175,6 +177,25 @@ describe("UX resilience and restrained feedback components", () => {
       toggle.click();
     });
     expect(container.querySelector(".admin-shell")?.classList.contains("nav-compact")).toBe(true);
+  });
+
+  it("shows course-wide pending reviews without linking the count to batch-only results", async () => {
+    setupDom();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/dashboard" ? {
+      generatedAt: "2026-11-29T00:00:00.000Z",
+      model: { provider: "openai", model: "test", configured: true },
+      totals: { courses: 1, publishedCourses: 0, activeDocuments: 0, qaSessions: 0 },
+      courses: [{
+        id: "course-a", name: "课程", knowledgeStatus: "unpublished", archived: false,
+        documentCount: 0, qaSessionCount: 0, gradingSessionCount: 1, pendingReviewCount: 1, batchCount: 0,
+      }],
+      recentActivity: [],
+    } : { converter: { status: "ready", device: "cpu" } })));
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(DashboardPage))));
+    const card = container.querySelector(".dashboard-course-card")!;
+    expect(card.textContent).toContain("待复核 1 份");
+    expect(card.querySelector('a[href^="/grading/batches"]')).toBeNull();
   });
 
   it("filters batch review jobs by status and student search query", () => {
