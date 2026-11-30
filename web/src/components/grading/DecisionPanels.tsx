@@ -133,8 +133,8 @@ export function DecisionCards({
               }
           : undefined;
         const openProp = expandEvidence ? true : undefined;
-        const itemOpenProp = expandEvidence || annotationMode ? true : undefined;
-        const citationOpenProp = expandEvidence || annotationMode ? true : undefined;
+        const itemOpenProp = expandEvidence ? true : undefined;
+        const citationOpenProp = expandEvidence ? true : undefined;
 
         return (
           <article

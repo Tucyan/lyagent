@@ -193,46 +193,56 @@ it("isolates confirmation notes while an earlier session's confirmation request 
   expect(editorFields().note?.value).toBe(secondNote);
 });
 
-it.each(["draft", "confirmed"] as const)("progressively discloses breakdown, citation/analysis layers, and distinguishes a %s revision reason", async (revisedState) => {
+it.each(["draft", "confirmed"] as const)("expands breakdown, citation/analysis layers by default, supports one-click collapse/expand, and distinguishes a %s revision reason", async (revisedState) => {
   await mount({ revisedState });
   await enterReview();
   const resultPane = container.querySelector(".grading-result");
   expect(resultPane).toBeTruthy();
   expect(resultPane!.textContent).toContain("6/10");
   expect(resultPane!.textContent).toContain("90%");
+  expect(resultPane!.textContent).not.toContain("点击按需展开");
 
   const breakdown = resultPane!.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure");
   expect(breakdown).toBeTruthy();
-  expect(breakdown!.open).toBe(false);
-
-  await act(async () => {
-    breakdown!.querySelector("summary")!.click();
-  });
   expect(breakdown!.open).toBe(true);
+
+  const toggleDetailsBtn = resultPane!.querySelector<HTMLButtonElement>("button.grading-breakdown-toggle-btn");
+  expect(toggleDetailsBtn).toBeTruthy();
+  expect(toggleDetailsBtn!.textContent?.trim()).toBe("一键折叠详细信息");
 
   const decision = breakdown!.querySelector(".decision-list article");
   expect(decision?.textContent).toContain("6 分");
 
   const itemDetails = decision?.querySelector<HTMLDetailsElement>("details.decision-item-details");
   expect(itemDetails).toBeTruthy();
-  expect(itemDetails!.open).toBe(false);
-
-  await act(async () => {
-    itemDetails!.querySelector("summary")!.click();
-  });
   expect(itemDetails!.open).toBe(true);
   expect(itemDetails?.textContent).toContain("当前评分理由：教师核对后调整为六分");
 
   const analysisDetails = itemDetails!.querySelector<HTMLDetailsElement>("details.decision-sub-details");
   expect(analysisDetails).toBeTruthy();
-  expect(analysisDetails!.open).toBe(false);
-  expect(analysisDetails!.querySelector("summary")?.textContent).toContain("Agent 分析");
-
-  await act(async () => {
-    analysisDetails!.querySelector("summary")!.click();
-  });
   expect(analysisDetails!.open).toBe(true);
+  expect(analysisDetails!.querySelector("summary")?.textContent).toContain("Agent 分析");
   expect(analysisDetails!.textContent).toContain("草稿分值理由：保留两分改进空间");
+
+  // One-click collapse keeps outer breakdown open and collapses item details
+  await act(async () => toggleDetailsBtn!.click());
+  expect(breakdown!.open).toBe(true);
+  expect(toggleDetailsBtn!.textContent?.trim()).toBe("一键展开详细信息");
+  const collapsedItemDetails = breakdown!.querySelector<HTMLDetailsElement>("details.decision-item-details");
+  expect(collapsedItemDetails!.open).toBe(false);
+  expect(collapsedItemDetails!.querySelector<HTMLDetailsElement>("details.decision-sub-details")!.open).toBe(false);
+
+  // Manual toggle of an individual item still works, then one-click expand restores all
+  await act(async () => {
+    collapsedItemDetails!.querySelector("summary")!.click();
+  });
+  expect(collapsedItemDetails!.open).toBe(true);
+
+  await act(async () => toggleDetailsBtn!.click());
+  expect(breakdown!.open).toBe(true);
+  expect(toggleDetailsBtn!.textContent?.trim()).toBe("一键折叠详细信息");
+  expect(breakdown!.querySelector<HTMLDetailsElement>("details.decision-item-details")!.open).toBe(true);
+  expect(breakdown!.querySelector<HTMLDetailsElement>("details.decision-sub-details")!.open).toBe(true);
 });
 
 it("collapses optional review note by default when requiresReview is false while keeping confirm primary action visible", async () => {
@@ -330,6 +340,19 @@ it("supports annotation mode inside fullscreen review where clicking evidence on
   expect(targetBlock!.classList.contains("is-highlighted")).toBe(true);
   expect(viewer!.querySelector("[data-line='3']")?.classList.contains("is-highlighted")).toBe(false);
   expect(scrollSpy).toHaveBeenCalled();
+
+  const jumpBanner = viewer!.querySelector(".annotated-jump-banner");
+  const markdownBody = viewer!.querySelector(".annotated-markdown-body");
+  expect(jumpBanner).toBeTruthy();
+  expect(markdownBody).toBeTruthy();
+  expect(jumpBanner!.nextElementSibling).toBe(markdownBody);
+
+  // One-click collapse still collapses details even while in annotation mode
+  const collapseBtn = container.querySelector<HTMLButtonElement>("button.grading-breakdown-toggle-btn");
+  expect(collapseBtn?.textContent?.trim()).toBe("一键折叠详细信息");
+  await act(async () => collapseBtn!.click());
+  expect(container.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure")!.open).toBe(true);
+  expect(container.querySelector<HTMLDetailsElement>("details.decision-item-details")!.open).toBe(false);
 });
 
 it.each(["assets/图表.png", "assets/图表%20.png"])("renders and highlights the original image asset %s", async (assetPath) => {
@@ -358,9 +381,9 @@ it("supports quick-fill review notes and jump-to-edit on a specific decision ite
   await act(async () => noteChip!.click());
   expect(editorFields().note?.value.trim().length).toBeGreaterThan(0);
 
-  // Open breakdown and click 调整此项 -> opens DecisionEditor focused on that item
+  // Breakdown is open by default and clicking 调整此项 -> opens DecisionEditor focused on that item
   const breakdown = container.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure")!;
-  await act(async () => breakdown.querySelector("summary")!.click());
+  expect(breakdown.open).toBe(true);
   const quickEditBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "调整此项");
   expect(quickEditBtn).toBeDefined();
   await act(async () => quickEditBtn!.click());

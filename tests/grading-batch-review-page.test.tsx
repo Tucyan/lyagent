@@ -187,7 +187,7 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     expect(originalLink?.textContent).toContain("下载原始文件");
   });
 
-  it("shows summary, review checklist, required note, and confirm actions inside fullscreen review while collapsing breakdown details", async () => {
+  it("shows summary, review checklist, required note, confirm actions, and all-expanded breakdown by default with one-click collapse", async () => {
     await mountBatchReview();
     await enterFullscreenReview();
 
@@ -203,16 +203,14 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     const noteField = resultPane!.querySelector<HTMLTextAreaElement>(".batch-review-note textarea");
     expect(noteField).toBeTruthy();
 
-    // Breakdown is collapsed by default
+    // Breakdown and all item/sub-details are expanded by default
     const breakdown = resultPane!.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure");
     expect(breakdown).toBeTruthy();
-    expect(breakdown!.open).toBe(false);
-
-    // Expand breakdown -> shows per-item score & confidence, while item reasons/evidence/analysis stay collapsed
-    await act(async () => {
-      breakdown!.querySelector("summary")!.click();
-    });
     expect(breakdown!.open).toBe(true);
+    expect(resultPane!.querySelector(".grading-breakdown-badges")?.textContent).toContain("1 项需关注");
+    const toggleBtn = resultPane!.querySelector<HTMLButtonElement>("button.grading-breakdown-toggle-btn");
+    expect(toggleBtn?.textContent?.trim()).toBe("一键折叠详细信息");
+
     const articles = [...breakdown!.querySelectorAll(".decision-list article")];
     expect(articles).toHaveLength(2);
     expect(articles[0]!.textContent).toContain("实验过程");
@@ -220,35 +218,31 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
 
     const itemDetails = articles[0]!.querySelector<HTMLDetailsElement>("details.decision-item-details");
     expect(itemDetails).toBeTruthy();
-    expect(itemDetails!.open).toBe(false);
-
-    // Expand item 1 -> reveals reason and independent citation + agent analysis sub-disclosures
-    await act(async () => {
-      itemDetails!.querySelector("summary")!.click();
-    });
     expect(itemDetails!.open).toBe(true);
     expect(itemDetails!.textContent).toContain("当前评分理由：实验步骤完整且可复现");
 
     const subDisclosures = [...itemDetails!.querySelectorAll<HTMLDetailsElement>("details.decision-sub-details")];
     expect(subDisclosures).toHaveLength(2);
-    expect(subDisclosures[0]!.open).toBe(false);
-    expect(subDisclosures[1]!.open).toBe(false);
+    expect(subDisclosures[0]!.open).toBe(true);
+    expect(subDisclosures[1]!.open).toBe(true);
     expect(subDisclosures[0]!.querySelector("summary")!.textContent).toContain("引用证据");
     expect(subDisclosures[1]!.querySelector("summary")!.textContent).toContain("Agent 分析");
-
-    // Expand citation and analysis independently
-    await act(async () => {
-      subDisclosures[0]!.querySelector("summary")!.click();
-    });
-    expect(subDisclosures[0]!.open).toBe(true);
-    expect(subDisclosures[1]!.open).toBe(false);
     expect(subDisclosures[0]!.textContent).toContain("实现了核心流程。");
-
-    await act(async () => {
-      subDisclosures[1]!.querySelector("summary")!.click();
-    });
-    expect(subDisclosures[1]!.open).toBe(true);
     expect(subDisclosures[1]!.textContent).toContain("满足实验过程要求");
+
+    // One-click collapse collapses item/sub-details while keeping breakdown open
+    await act(async () => toggleBtn!.click());
+    expect(breakdown!.open).toBe(true);
+    expect(toggleBtn!.textContent?.trim()).toBe("一键展开详细信息");
+    const collapsedItem = breakdown!.querySelector<HTMLDetailsElement>("details.decision-item-details")!;
+    expect(collapsedItem.open).toBe(false);
+    expect([...collapsedItem.querySelectorAll<HTMLDetailsElement>("details.decision-sub-details")].every((el) => !el.open)).toBe(true);
+
+    // One-click expand restores all details
+    await act(async () => toggleBtn!.click());
+    expect(breakdown!.open).toBe(true);
+    expect(toggleBtn!.textContent?.trim()).toBe("一键折叠详细信息");
+    expect(breakdown!.querySelector<HTMLDetailsElement>("details.decision-item-details")!.open).toBe(true);
   });
 
   it("opens DecisionEditor when editing and resets disclosure state when switching students", async () => {
@@ -256,10 +250,10 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await enterFullscreenReview();
 
     const breakdown = container.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure")!;
-    await act(async () => {
-      breakdown.querySelector("summary")!.click();
-    });
     expect(breakdown.open).toBe(true);
+    const collapseBtn = container.querySelector<HTMLButtonElement>(".batch-review-result button.grading-breakdown-toggle-btn")!;
+    await act(async () => collapseBtn.click());
+    expect(breakdown.querySelector<HTMLDetailsElement>("details.decision-item-details")!.open).toBe(false);
 
     // Click 修改评分结果 -> enters edit mode with DecisionEditor visible
     const editBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果");
@@ -272,7 +266,7 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await act(async () => cancelBtn!.click());
     expect(container.querySelector(".decision-editor")).toBeNull();
 
-    // Switch to session-2 (requiresReview: false) -> optional note collapsed, breakdown reset to closed
+    // Switch to session-2 (requiresReview: false) -> optional note collapsed, breakdown reset to expanded by default
     const secondStudentBtn = [...container.querySelectorAll<HTMLButtonElement>(".batch-review-sidebar nav button")].find((btn) => btn.textContent?.includes("李四"));
     expect(secondStudentBtn).toBeDefined();
     await act(async () => secondStudentBtn!.click());
@@ -284,7 +278,9 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     expect(resultPane.textContent).toContain("添加复核备注（可选）");
 
     const nextBreakdown = resultPane.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure");
-    expect(nextBreakdown?.open).toBe(false);
+    expect(nextBreakdown?.open).toBe(true);
+    expect(nextBreakdown?.querySelector<HTMLDetailsElement>("details.decision-item-details")?.open).toBe(true);
+    expect(resultPane.querySelector("button.grading-breakdown-toggle-btn")?.textContent?.trim()).toBe("一键折叠详细信息");
   });
 
   it("switches left report to annotation mode and highlights cited line when clicking evidence", async () => {

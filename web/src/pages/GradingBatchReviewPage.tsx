@@ -118,8 +118,6 @@ export function GradingBatchReviewPage() {
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const [sortBy, setSortBy] = useState<BatchReviewSort>("default");
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandEvidence, setExpandEvidence] = useState(false);
-  const [expandEpoch, setExpandEpoch] = useState(0);
   const [showOptionalNote, setShowOptionalNote] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -240,8 +238,6 @@ export function GradingBatchReviewPage() {
     setReviewNote("");
     setAcknowledgedReasons([]);
     setShowOptionalNote(false);
-    setExpandEvidence(false);
-    setExpandEpoch(0);
     setActiveEvidence(undefined);
     setFocusItemKey(undefined);
   }, [detail?.id, detail?.draft?.version, detail?.confirmed?.version]);
@@ -686,20 +682,6 @@ export function GradingBatchReviewPage() {
                   <h3>评分结果与复核</h3>
                   {batch && <span className="batch-review-pane-meta">评分标准 v{batch.rubricVersion}</span>}
                 </div>
-                <div className="batch-review-result-meta">
-                  {result && !editing && (
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => {
-                        setExpandEvidence((value) => !value);
-                        setExpandEpoch((epoch) => epoch + 1);
-                      }}
-                    >
-                      {expandEvidence ? "收起全部详情" : "展开全部详情"}
-                    </button>
-                  )}
-                </div>
               </header>
               <div className="batch-review-result-body">
               {loadingSessionDetail ? <p className="muted">正在加载学生评分详情…</p> : !result ? <p className="muted">尚无评分结果。</p> : (
@@ -715,12 +697,6 @@ export function GradingBatchReviewPage() {
                   acknowledgedReasons={acknowledgedReasons}
                   onChangeAcknowledgedReasons={setAcknowledgedReasons}
                   showHeader={true}
-                  externalExpandAll={expandEvidence}
-                  externalExpandEpoch={expandEpoch}
-                  onToggleExternalExpandAll={(next) => {
-                    setExpandEvidence(next);
-                    setExpandEpoch((epoch) => epoch + 1);
-                  }}
                   annotationMode={annotationMode}
                   activeEvidenceKey={activeEvidence?.key}
                   onSelectEvidence={(payload) => {
