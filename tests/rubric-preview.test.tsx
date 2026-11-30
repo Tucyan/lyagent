@@ -89,9 +89,11 @@ describe("rubric teacher preview", () => {
     expect(html).toContain("tier-mid");
     expect(html).toContain("tier-low");
     expect(html).toContain("tier-fail");
-    expect(html).toContain('<div class="rubric-card-toggle-row">');
-    expect(html).toContain('aria-expanded="false">查看评分说明摘要</button>');
-    expect(html).toContain('<p class="rubric-description-body" hidden="">格式与表达</p>');
+    expect(html).not.toContain("rubric-description-toggle");
+    expect(html).not.toContain("查看评分说明摘要");
+    expect(html).toContain('<p class="rubric-description-body">格式与表达</p>');
+    expect(html).toContain('class="rubric-levels-toggle"');
+    expect(html).toContain("<svg");
   });
 
   it("keeps description expanded when a criterion has no level breakdown", () => {
@@ -165,8 +167,9 @@ describe("rubric teacher preview", () => {
     />);
 
     expect(html).toContain("展开全部细则 (1)");
-    expect(html).toContain('<div class="rubric-card-toggle-row">');
-    expect(html).toContain('aria-expanded="false">展开评分细则（2 档）</button>');
+    expect(html).not.toContain("rubric-card-toggle-row");
+    expect(html).toContain('class="rubric-levels-toggle" aria-expanded="false" aria-label="展开评分细则（2 档）" title="展开评分细则（2 档）"><svg');
+    expect(html).not.toContain(">展开评分细则");
     expect(html).toContain('<div class="rubric-preview-levels" hidden="">');
     expect(html).toContain("✎ 编辑");
     expect(html).toContain("is-selected-target");
@@ -224,11 +227,12 @@ describe("rubric teacher preview", () => {
     ).toBe(false);
 
     const css = readFileSync(path.resolve("web", "src", "styles", "ux-polish.css"), "utf8");
-    expect(css).toContain(".rubric-card-toggle-row.is-sticky-open");
-    expect(css).toMatch(/\.rubric-card-toggle-row\.is-sticky-open\s*\{[^}]*position:\s*sticky/s);
-    expect(css).toContain(".rubric-card-toggle-row.is-sticky-open.is-stuck");
+    expect(css).toContain(".rubric-scorecard-head.is-sticky-open");
+    expect(css).toMatch(/\.rubric-scorecard-head\.is-sticky-open\s*\{[^}]*position:\s*sticky/s);
+    expect(css).toContain(".rubric-scorecard-head.is-sticky-open.is-stuck");
     expect(css).toMatch(/\.rubric-preview-body\s*\{[^}]*padding:\s*0\s+20px\s+20px\s*!important/s);
     expect(css).toContain("interpolate-size: allow-keywords");
+    expect(css).toMatch(/\.rubric-preview-panel\.fullscreen\s+\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
   });
 
   it("animates expand/collapse without !important height locks or programmatic scrollTop jumps", () => {
@@ -237,13 +241,9 @@ describe("rubric teacher preview", () => {
     expect(componentSource).not.toMatch(/\.scrollTop\s*[+]?=/);
 
     const css = readFileSync(path.resolve("web", "src", "styles", "ux-polish.css"), "utf8");
-    const descHiddenBlock = css.match(/\.rubric-description-body\[hidden\]\s*\{[^}]*\}/s)?.[0] ?? "";
     const levelsHiddenBlock = css.match(/\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\[hidden\]\s*\{[^}]*\}/s)?.[0] ?? "";
-    expect(descHiddenBlock).toContain("height: 0;");
-    expect(descHiddenBlock).not.toContain("height: 0 !important");
     expect(levelsHiddenBlock).toContain("height: 0;");
     expect(levelsHiddenBlock).not.toContain("height: 0 !important");
-    expect(css).toMatch(/\.rubric-description-body\s*\{[^}]*interpolate-size:\s*allow-keywords/s);
     expect(css).toMatch(/\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\s*\{[^}]*interpolate-size:\s*allow-keywords/s);
   });
 });

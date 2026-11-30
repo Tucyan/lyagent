@@ -381,8 +381,8 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           ) : (
             sessions.map((session) => (
               <div className={`session-row ${sessionId === session.id ? "active" : ""}`} key={session.id}>
-                <button className="session-link" onClick={() => void openSession(courseId, session.id)}>
-                  {session.summary}
+                <button className="session-link" title={session.summary} onClick={() => void openSession(courseId, session.id)}>
+                  <span className="session-link-text">{session.summary}</span>
                 </button>
                 <div className="session-actions">
                   <button
