@@ -21,6 +21,7 @@ export interface CourseQaSessionSummary {
   releaseId: string;
   updatedAt: string;
   summary: string;
+  title?: string;
 }
 
 export class SessionNotFoundError extends Error {
@@ -78,6 +79,18 @@ export class SessionService {
     });
   }
 
+  async renameIfUntitled(courseId: string, sessionId: string, title: string): Promise<CourseQaSession> {
+    const trimmed = title.trim();
+    if (!trimmed) return this.get(courseId, sessionId);
+    return this.mutateSession(courseId, sessionId, async () => {
+      const session = await this.get(courseId, sessionId);
+      if (session.title?.trim()) return session;
+      const updated: CourseQaSession = { ...session, title: trimmed, updatedAt: new Date().toISOString() };
+      await this.write(updated);
+      return updated;
+    });
+  }
+
   async delete(courseId: string, sessionId: string): Promise<void> {
     return this.mutateSession(courseId, sessionId, async () => {
       await this.get(courseId, sessionId);
@@ -97,7 +110,13 @@ export class SessionService {
     }));
     return sessions
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((session) => ({ id: session.id, releaseId: session.releaseId, updatedAt: session.updatedAt, summary: session.title ?? session.messages.find((message) => message.role === "user")?.content.slice(0, 80) ?? "新对话" }));
+      .map((session) => ({
+        id: session.id,
+        releaseId: session.releaseId,
+        updatedAt: session.updatedAt,
+        summary: session.title ?? session.messages.find((message) => message.role === "user")?.content.slice(0, 80) ?? "新对话",
+        ...(session.title ? { title: session.title } : {}),
+      }));
   }
 
   private async write(session: CourseQaSession): Promise<void> {

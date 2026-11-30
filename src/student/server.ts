@@ -4,6 +4,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import type { CourseQaAgentFactory } from "../api/server.js";
+import type { CourseQaTitleGenerator } from "../agents/course-qa/title-generator.js";
 import { KnowledgeAccessError } from "../services/knowledge-service.js";
 import { SessionNotFoundError } from "../services/session-service.js";
 import type { WebEvidenceService } from "../services/web-evidence-service.js";
@@ -21,6 +22,7 @@ import { QuotaExceededError, QuotaService } from "./services/quota-service.js";
 export interface StudentServerOptions {
   config: StudentServerConfig;
   courseQaAgentFactory?: CourseQaAgentFactory;
+  qaSessionTitleGenerator?: CourseQaTitleGenerator;
   webEvidenceFactory?: () => WebEvidenceService;
   now?: () => Date;
 }
@@ -187,6 +189,7 @@ export async function createStudentServer(options: StudentServerOptions): Promis
     requireAuth,
     requireCourseAccess,
     ...(options.courseQaAgentFactory ? { courseQaAgentFactory: options.courseQaAgentFactory } : {}),
+    ...(options.qaSessionTitleGenerator ? { qaSessionTitleGenerator: options.qaSessionTitleGenerator } : {}),
     ...(options.webEvidenceFactory ? { webEvidenceFactory: options.webEvidenceFactory } : {}),
   });
 

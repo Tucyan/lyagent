@@ -324,3 +324,20 @@ it("recovers from a temporary history read error without retaining the retry err
   expect(conversation()).toContain("已有答案");
   expect(input().disabled).toBe(false);
 });
+
+it("updates the sidebar title immediately when final includes an AI-generated title", async () => {
+  const stream = sse("run-rename");
+  await mount({
+    getStream: () => stream.response,
+    refreshSessions: async () => Response.json([
+      { id: "session-one", summary: "进程概念解析", updatedAt: "2026-11-30T10:00:00Z" },
+      { id: "session-two", summary: "另一会话", updatedAt: "2026-11-30T09:00:00Z" },
+    ]),
+  });
+  await typeQuestion("什么是进程？");
+  await button("发送");
+  await act(async () => stream.finish("final", { answer: "进程是正在执行的程序。", title: "进程概念解析" }));
+
+  const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+  expect(sidebarTexts).toContain("进程概念解析");
+});

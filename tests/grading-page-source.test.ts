@@ -49,4 +49,17 @@ describe("grading page state synchronization", () => {
     expect(source).toContain('detail.gradingStatus === "confirmed"');
     expect(source).not.toContain('setNotice("会话状态已恢复；不会自动重新调用模型。")');
   });
+
+  it("renders a vertically centered, pill-badged left title layout in single-grading fullscreen toolbar", async () => {
+    const source = await readFile(path.resolve("web", "src", "pages", "GradingPage.tsx"), "utf8");
+    const styles = await readFile(path.resolve("web", "src", "styles.css"), "utf8");
+    const polish = await readFile(path.resolve("web", "src", "styles", "ux-polish.css"), "utf8");
+
+    expect(source).toContain("grading-fullscreen-mode");
+    expect(source).toContain("grading-fullscreen-student");
+    expect(source).toContain("grading-fullscreen-assignment");
+    expect(styles).toMatch(/\.grading-preview-toolbar\s*\{[^}]*align-items:\s*center/s);
+    expect(styles).toMatch(/\.grading-preview-toolbar button\s*\{[^}]*margin:\s*0/s);
+    expect(polish).toMatch(/\.grading-fullscreen-title\s*\{[^}]*align-items:\s*center/s);
+  });
 });

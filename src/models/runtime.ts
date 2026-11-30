@@ -1,5 +1,6 @@
 import { createPiAssignmentGrader, type PiAssignmentGrader } from "../agents/assignment-grader/agent.js";
 import { createPiCourseQaAgent, type PiCourseQaAgent } from "../agents/course-qa/agent.js";
+import { createPiCourseQaTitleGenerator, type CourseQaTitleGenerator } from "../agents/course-qa/title-generator.js";
 import { createPiMaterialPlanner } from "../agents/material-import/agent.js";
 import { createPiRubricDesigner, type PiRubricDesigner } from "../agents/rubric-designer/agent.js";
 import type { GradingAgentBuilder } from "../api/grading-routes.js";
@@ -18,6 +19,7 @@ export function createPrimaryModelRuntime(options: {
 }): {
   materialPlanner: ReturnType<typeof createPiMaterialPlanner> | undefined;
   courseQaAgentFactory: ((knowledge: CourseKnowledgeService, web?: WebEvidenceService) => PiCourseQaAgent) | undefined;
+  qaSessionTitleGenerator: CourseQaTitleGenerator | undefined;
   rubricDesignerFactory: ((assignmentId: string, rubricService: RubricService) => PiRubricDesigner) | undefined;
   gradingAgentFactory: GradingAgentBuilder | undefined;
   status: { provider: string; model: string; configured: boolean };
@@ -25,7 +27,7 @@ export function createPrimaryModelRuntime(options: {
 } {
   const status = { provider: options.configured.primary.provider, model: options.configured.primary.id, configured: Boolean(options.apiKey) };
   const visionAvailable = Boolean(options.configured.vision && options.visionApiKey);
-  if (!options.apiKey) return { materialPlanner: undefined, courseQaAgentFactory: undefined, rubricDesignerFactory: undefined, gradingAgentFactory: undefined, status, visionAvailable: false };
+  if (!options.apiKey) return { materialPlanner: undefined, courseQaAgentFactory: undefined, qaSessionTitleGenerator: undefined, rubricDesignerFactory: undefined, gradingAgentFactory: undefined, status, visionAvailable: false };
   const apiKey = options.apiKey;
   const common = { models: options.configured.models, model: options.configured.primary, getApiKey: () => apiKey };
   const knowledge = new KnowledgeService(options.workspaceRoot);
@@ -57,6 +59,7 @@ export function createPrimaryModelRuntime(options: {
   return {
     materialPlanner: createPiMaterialPlanner(common),
     courseQaAgentFactory: (courseKnowledge, web) => createPiCourseQaAgent({ ...common, knowledge: courseKnowledge, ...(web ? { web } : {}) }),
+    qaSessionTitleGenerator: createPiCourseQaTitleGenerator(common),
     rubricDesignerFactory: (assignmentId, rubricService) => createPiRubricDesigner({ ...common, assignmentId, rubricService }),
     gradingAgentFactory,
     status,

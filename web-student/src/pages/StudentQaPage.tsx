@@ -260,6 +260,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           delta?: string;
           message?: string;
           answer?: { answer: string; citations?: Citation[]; insufficient?: boolean };
+          session?: { id: string; title?: string };
           quota?: QuotaSummary;
         };
         setMessages((prev) =>
@@ -297,6 +298,15 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
             return m;
           }),
         );
+        if (event === "final" && data.session?.title) {
+          setSessions((prev) =>
+            prev.map((item) =>
+              item.id === data.session!.id
+                ? { ...item, summary: data.session!.title! }
+                : item,
+            ),
+          );
+        }
         if (event === "final" && data.quota) {
           setQuota(data.quota);
         }

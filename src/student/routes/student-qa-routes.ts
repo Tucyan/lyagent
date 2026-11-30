@@ -11,6 +11,7 @@ import type { AuthenticatedUser } from "../services/auth-service.js";
 import { QuotaExceededError, QuotaService } from "../services/quota-service.js";
 import { StudentSessionService } from "../services/student-session-service.js";
 import type { CourseQaTokenUsage } from "../../agents/course-qa/agent.js";
+import type { CourseQaTitleGenerator } from "../../agents/course-qa/title-generator.js";
 
 const courseIdSchema = z.string().uuid();
 const sessionIdSchema = z.string().uuid();
@@ -32,6 +33,7 @@ export function registerStudentQaRoutes(
     workspaceRoot: string;
     quotas: QuotaService;
     courseQaAgentFactory?: CourseQaAgentFactory;
+    qaSessionTitleGenerator?: CourseQaTitleGenerator;
     webEvidenceFactory?: () => WebEvidenceService;
     requireAuth: (request: FastifyRequest, reply: FastifyReply) => Promise<AuthenticatedUser | undefined>;
     requireCourseAccess: (request: FastifyRequest, reply: FastifyReply, courseId: string) => Promise<AuthenticatedUser | undefined>;
@@ -218,7 +220,7 @@ export function registerStudentQaRoutes(
           return reply;
         }
 
-        const updatedSession = await sessions.appendCompletedTurn(
+        let updatedSession = await sessions.appendCompletedTurn(
           user.id,
           courseId,
           sessionId,
@@ -230,6 +232,23 @@ export function registerStudentQaRoutes(
             ...(answer.insufficient ? { insufficient: true } : {}),
           },
         );
+        if (!updatedSession.title?.trim() && deps.qaSessionTitleGenerator) {
+          try {
+            const generatedTitle = await deps.qaSessionTitleGenerator({
+              question,
+              answer: answer.answer,
+              signal: AbortSignal.timeout(8_000),
+              onUsage: (titleUsage) => {
+                usage = mergeTokenUsage(usage, titleUsage);
+              },
+            });
+            if (generatedTitle) {
+              updatedSession = await sessions.renameIfUntitled(user.id, courseId, sessionId, generatedTitle);
+            }
+          } catch {
+            // Best-effort auto-rename must not fail a completed QA turn.
+          }
+        }
         if (ledgerId) deps.quotas.completeQuota(ledgerId, usage);
         const quota = deps.quotas.getStudentQuotaSummary(user.id, courseId);
         emit("final", { answer, session: updatedSession, quota });
@@ -257,4 +276,15 @@ export function registerStudentQaRoutes(
       return reply;
     },
   );
+}
+
+function mergeTokenUsage(
+  base: CourseQaTokenUsage | undefined,
+  extra: CourseQaTokenUsage,
+): CourseQaTokenUsage {
+  return {
+    promptTokens: (base?.promptTokens ?? 0) + extra.promptTokens,
+    completionTokens: (base?.completionTokens ?? 0) + extra.completionTokens,
+    totalTokens: (base?.totalTokens ?? 0) + extra.totalTokens,
+  };
 }

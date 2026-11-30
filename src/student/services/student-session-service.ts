@@ -74,6 +74,18 @@ export class StudentSessionService {
     });
   }
 
+  async renameIfUntitled(userId: string, courseId: string, sessionId: string, title: string): Promise<StudentCourseQaSession> {
+    const trimmed = title.trim();
+    if (!trimmed) return this.get(userId, courseId, sessionId);
+    return this.mutateSession(userId, courseId, sessionId, async () => {
+      const session = await this.get(userId, courseId, sessionId);
+      if (session.title?.trim()) return session;
+      const updated: StudentCourseQaSession = { ...session, title: trimmed, updatedAt: new Date().toISOString() };
+      await this.write(updated);
+      return updated;
+    });
+  }
+
   async delete(userId: string, courseId: string, sessionId: string): Promise<void> {
     return this.mutateSession(userId, courseId, sessionId, async () => {
       await this.get(userId, courseId, sessionId);
@@ -102,6 +114,7 @@ export class StudentSessionService {
           session.title ??
           session.messages.find((message) => message.role === "user")?.content.slice(0, 80) ??
           "新对话",
+        ...(session.title ? { title: session.title } : {}),
       }));
   }
 

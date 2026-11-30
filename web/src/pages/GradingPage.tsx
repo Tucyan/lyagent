@@ -1138,9 +1138,12 @@ export function GradingPage() {
             <div className="grading-preview-toolbar">
               {dualPaneFullscreen && detail ? (
                 <div className="grading-fullscreen-title">
-                  <strong>{annotationMode ? "批注模式" : "双栏复核"}</strong>
-                  <span>
-                    {detail.studentName}（{detail.studentNumber}）· {detail.submissionTitle ?? detail.title}
+                  <span className="grading-fullscreen-mode">{annotationMode ? "批注模式" : "双栏复核"}</span>
+                  <strong className="grading-fullscreen-student">
+                    {detail.studentName}（{detail.studentNumber}）
+                  </strong>
+                  <span className="grading-fullscreen-assignment" title={detail.submissionTitle ?? detail.title}>
+                    {detail.submissionTitle ?? detail.title}
                   </span>
                 </div>
               ) : (

@@ -4,6 +4,7 @@ import { AgentExecutionLimitError } from "../core/agent-execution-budget.js";
 import { ZodError, z } from "zod";
 import { sseComment, sseFrame } from "./streaming/sse.js";
 import type { PiCourseQaAgent } from "../agents/course-qa/agent.js";
+import type { CourseQaTitleGenerator } from "../agents/course-qa/title-generator.js";
 import { type CourseQaEvent } from "../schemas/qa-stream.js";
 import { KnowledgeAccessError, KnowledgeService } from "../services/knowledge-service.js";
 import { DashboardService } from "../services/dashboard-service.js";
@@ -50,6 +51,7 @@ export interface ServerOptions {
   workspaceRoot: string;
   materialPlanner?: MaterialPlanner;
   courseQaAgentFactory?: CourseQaAgentFactory;
+  qaSessionTitleGenerator?: CourseQaTitleGenerator;
   webEvidenceFactory?: () => WebEvidenceService;
   rubricDesignerFactory?: RubricDesignerFactory;
   studentIdentityClient?: StudentIdentityClient;
@@ -645,8 +647,27 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         const answer = await options.courseQaAgentFactory(courseKnowledge, web).answer(question, emit, controller.signal);
         if (!controller.signal.aborted) {
           activeAgentRuns.delete(runId);
-          await sessions.appendCompletedTurn(courseId, sessionId, { role: "user", content: question }, { role: "assistant", content: answer.answer, citations: answer.citations, ...(answer.insufficient ? { insufficient: true } : {}) });
-          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId });
+          let savedSession = await sessions.appendCompletedTurn(
+            courseId,
+            sessionId,
+            { role: "user", content: question },
+            { role: "assistant", content: answer.answer, citations: answer.citations, ...(answer.insufficient ? { insufficient: true } : {}) },
+          );
+          if (!savedSession.title?.trim() && options.qaSessionTitleGenerator) {
+            try {
+              const generatedTitle = await options.qaSessionTitleGenerator({
+                question,
+                answer: answer.answer,
+                signal: AbortSignal.timeout(8_000),
+              });
+              if (generatedTitle) {
+                savedSession = await sessions.renameIfUntitled(courseId, sessionId, generatedTitle);
+              }
+            } catch {
+              // Best-effort auto-rename must not fail a completed QA turn.
+            }
+          }
+          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId, ...(savedSession.title ? { title: savedSession.title } : {}) });
         }
       } catch (error) {
         if (!controller.signal.aborted) emit({ type: "error", code: error instanceof AgentExecutionLimitError ? error.code : "QA_FAILED", message: error instanceof AgentExecutionLimitError ? error.message : "The course answer could not be completed" });

@@ -17,9 +17,9 @@ import { courseQaComposerState, type KnowledgeStatus } from "./course-qa-page-mo
 
 type Citation = { type: "knowledge"; path: string; startLine: number; endLine: number } | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
 type QaMessage = { id: string; role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean; steps?: ToolStep[]; process?: string };
-type Session = { id: string; releaseId: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
+type Session = { id: string; releaseId: string; title?: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
 type ActiveKnowledge = { releaseId: string; versionNumber?: number; versionLabel?: string; documents: Array<{ path: string; title: string }> };
-type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string };
+type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string; title?: string };
 type QaRequest = { courseId: string; sessionId: string; controller: AbortController; runId?: string | null; stopRequested: boolean; terminal?: "final" | "error" | "cancelled" };
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(url, withJsonHeaders(init));
@@ -184,6 +184,15 @@ export function CourseQaPage() {
       const session = await api<Session>(`/api/courses/${courseId}/qa/sessions/${sessionId}`);
       if (!ownsSession()) return;
       setMessages(session.messages.map((message, index) => ({ ...message, id: `${session.id}-${index}` })));
+      if (session.title) {
+        setSessions((items) =>
+          items.map((item) =>
+            item.id === session.id && item.summary !== session.title
+              ? { ...item, summary: session.title! }
+              : item,
+          ),
+        );
+      }
       setSessionTurnStatus(session.answerInProgress ? "pending" : "idle");
       if (session.answerInProgress) {
         stopPolling ??= startSerialPolling(readSession, {
@@ -311,6 +320,15 @@ export function CourseQaPage() {
         if (event.type === "final" || event.type === "error" || event.type === "cancelled") request.terminal = event.type;
         if (event.type === "final") {
           setRunNotice(undefined);
+          if (event.title) {
+            setSessions((items) =>
+              items.map((item) =>
+                item.id === request.sessionId
+                  ? { ...item, summary: event.title! }
+                  : item,
+              ),
+            );
+          }
         }
         if (event.type === "error") streamFailure = userErrorMessage(event.code ?? "QA_FAILED");
         setMessages((items) => items.map((message) => {

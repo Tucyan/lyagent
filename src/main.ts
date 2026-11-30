@@ -39,6 +39,7 @@ const app = await createServer({
   workspaceRoot,
   ...(runtime.materialPlanner ? { materialPlanner: runtime.materialPlanner } : {}),
   ...(runtime.courseQaAgentFactory ? { courseQaAgentFactory: runtime.courseQaAgentFactory } : {}),
+  ...(runtime.qaSessionTitleGenerator ? { qaSessionTitleGenerator: runtime.qaSessionTitleGenerator } : {}),
   ...(runtime.rubricDesignerFactory ? { rubricDesignerFactory: runtime.rubricDesignerFactory } : {}),
   ...(webFactory ? { webEvidenceFactory: webFactory } : {}),
   ...(primaryApiKey ? { studentIdentityClient: new OpenAICompatibleStudentIdentityClient({ apiKey: primaryApiKey, baseUrl: config.models.primary.baseUrl, model: config.models.primary.modelId }) } : {}),
