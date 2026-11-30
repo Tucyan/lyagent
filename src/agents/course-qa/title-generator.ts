@@ -94,7 +94,7 @@ export function sanitizeGeneratedQaTitle(raw: string): string | undefined {
   if (!firstLine) return undefined;
 
   let cleaned = firstLine
-    .replace(/^[-*#>\d.\s]+(?=\S)/u, "")
+    .replace(/^(?:[-*>#]+\s+|\d+[.)]\s+|\d+、\s*)/u, "")
     .replace(/^(?:标题|会话标题|对话标题|title)\s*[:：]\s*/iu, "")
     .replace(/\s+/gu, " ")
     .replace(/[。！？.!?]+$/u, "")

@@ -30,6 +30,26 @@ interface SessionSummary {
   releaseId: string;
   updatedAt: string;
   summary: string;
+  title?: string;
+}
+
+function upsertStudentSession(
+  items: SessionSummary[],
+  entry: { id: string; releaseId?: string; summary?: string; title?: string; updatedAt?: string },
+): SessionSummary[] {
+  const existing = items.find((item) => item.id === entry.id);
+  if (existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
+    return items;
+  }
+  const summary = entry.title?.trim() || entry.summary?.trim() || existing?.summary || "新对话";
+  const nextEntry: SessionSummary = {
+    id: entry.id,
+    releaseId: entry.releaseId ?? existing?.releaseId ?? "",
+    updatedAt: entry.updatedAt ?? existing?.updatedAt ?? new Date().toISOString(),
+    summary,
+    ...(entry.title ? { title: entry.title } : existing?.title ? { title: existing.title } : {}),
+  };
+  return [nextEntry, ...items.filter((item) => item.id !== entry.id)];
 }
 
 interface QuotaSummary {
@@ -61,6 +81,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const [source, setSource] = useState<{ citation: Extract<Citation, { type: "knowledge" }>; content: string }>();
   const controllerRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | undefined>(undefined);
+  const sessionsEpochRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
@@ -154,14 +175,23 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     if (!courseId || streaming) return;
     const nextTitle = window.prompt("重命名会话", s.summary);
     if (!nextTitle?.trim()) return;
-    await studentJson(`/api/student/courses/${encodeURIComponent(courseId)}/sessions/${encodeURIComponent(s.id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ title: nextTitle.trim() }),
-    });
-    const list = await studentJson<{ sessions: SessionSummary[] }>(
-      `/api/student/courses/${encodeURIComponent(courseId)}/sessions`,
+    sessionsEpochRef.current += 1;
+    const updated = await studentJson<{ id: string; title?: string; updatedAt?: string }>(
+      `/api/student/courses/${encodeURIComponent(courseId)}/sessions/${encodeURIComponent(s.id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ title: nextTitle.trim() }),
+      },
     );
-    setSessions(list.sessions);
+    sessionsEpochRef.current += 1;
+    setSessions((prev) =>
+      upsertStudentSession(prev, {
+        id: s.id,
+        summary: updated.title ?? nextTitle.trim(),
+        ...(updated.title ? { title: updated.title } : { title: nextTitle.trim() }),
+        ...(updated.updatedAt ? { updatedAt: updated.updatedAt } : {}),
+      }),
+    );
   };
 
   const deleteSession = async (sid: string) => {
@@ -260,7 +290,10 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           delta?: string;
           message?: string;
           answer?: { answer: string; citations?: Citation[]; insufficient?: boolean };
-          session?: { id: string; title?: string };
+          session?: { id: string; releaseId?: string; title?: string; updatedAt?: string };
+          sessionId?: string;
+          title?: string;
+          updatedAt?: string;
           quota?: QuotaSummary;
         };
         setMessages((prev) =>
@@ -298,13 +331,30 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
             return m;
           }),
         );
-        if (event === "final" && data.session?.title) {
+        if (event === "final") {
+          sessionsEpochRef.current += 1;
+          const sid = data.session?.id ?? targetSessionId;
+          setSessions((prev) => {
+            const existing = prev.find((item) => item.id === sid);
+            return upsertStudentSession(prev, {
+              id: sid,
+              ...(data.session?.releaseId ? { releaseId: data.session.releaseId } : {}),
+              summary: data.session?.title ?? existing?.summary ?? question.slice(0, 80),
+              ...(data.session?.title ? { title: data.session.title } : {}),
+              updatedAt: data.session?.updatedAt ?? new Date().toISOString(),
+            });
+          });
+        }
+        if (event === "session_title" && data.title) {
+          const sid = data.sessionId ?? targetSessionId;
+          sessionsEpochRef.current += 1;
           setSessions((prev) =>
-            prev.map((item) =>
-              item.id === data.session!.id
-                ? { ...item, summary: data.session!.title! }
-                : item,
-            ),
+            upsertStudentSession(prev, {
+              id: sid,
+              summary: data.title!,
+              title: data.title!,
+              ...(data.updatedAt ? { updatedAt: data.updatedAt } : {}),
+            }),
           );
         }
         if (event === "final" && data.quota) {
@@ -312,10 +362,15 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
         }
       });
 
-      const list = await studentJson<{ sessions: SessionSummary[] }>(
-        `/api/student/courses/${encodeURIComponent(courseId)}/sessions`,
-      );
-      setSessions(list.sessions);
+      const listEpoch = sessionsEpochRef.current;
+      try {
+        const list = await studentJson<{ sessions: SessionSummary[] }>(
+          `/api/student/courses/${encodeURIComponent(courseId)}/sessions`,
+        );
+        if (listEpoch === sessionsEpochRef.current) setSessions(list.sessions);
+      } catch {
+        // Keep the upserted session summary in the sidebar when list refresh fails.
+      }
     } catch (err) {
       if ((err as Error).name === "AbortError") {
         setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, stopped: true } : m)));

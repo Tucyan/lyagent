@@ -17,10 +17,27 @@ import { courseQaComposerState, type KnowledgeStatus } from "./course-qa-page-mo
 
 type Citation = { type: "knowledge"; path: string; startLine: number; endLine: number } | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
 type QaMessage = { id: string; role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean; steps?: ToolStep[]; process?: string };
-type Session = { id: string; releaseId: string; title?: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
+type Session = { id: string; releaseId: string; title?: string; updatedAt?: string; answerInProgress?: boolean; messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }> };
 type ActiveKnowledge = { releaseId: string; versionNumber?: number; versionLabel?: string; documents: Array<{ path: string; title: string }> };
-type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string; title?: string };
+type StreamEvent = { code?: string; type: string; id?: string; name?: string; label?: string; summary?: string; status?: "completed" | "failed"; delta?: string; answer?: string; citations?: Citation[]; insufficient?: boolean; message?: string; title?: string; sessionId?: string; releaseId?: string; updatedAt?: string };
 type QaRequest = { courseId: string; sessionId: string; controller: AbortController; runId?: string | null; stopRequested: boolean; terminal?: "final" | "error" | "cancelled" };
+
+function upsertQaSession(
+  items: QaSessionSummary[],
+  entry: { id: string; summary?: string; updatedAt?: string },
+): QaSessionSummary[] {
+  const existing = items.find((item) => item.id === entry.id);
+  if (existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
+    return items;
+  }
+  const summary = entry.summary?.trim() || existing?.summary || "新对话";
+  const nextEntry: QaSessionSummary = {
+    id: entry.id,
+    summary,
+    updatedAt: entry.updatedAt ?? existing?.updatedAt ?? new Date().toISOString(),
+  };
+  return [nextEntry, ...items.filter((item) => item.id !== entry.id)];
+}
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(url, withJsonHeaders(init));
   if (!response.ok) throw await apiErrorFromResponse(response);
@@ -58,6 +75,7 @@ export function CourseQaPage() {
   const streamGate = useRef(new LatestRequestGate());
   const courseIdRef = useRef(courseId);
   const sessionIdRef = useRef(sessionId);
+  const sessionsEpochRef = useRef(0);
   const messageListRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
   courseIdRef.current = courseId;
@@ -74,6 +92,7 @@ export function CourseQaPage() {
 
   const refreshCourse = async (id: string) => {
     const lease = courseGate.current.begin();
+    const epochAtStart = sessionsEpochRef.current;
     if (!id) {
       if (lease.isCurrent()) {
         setActive(undefined);
@@ -89,7 +108,7 @@ export function CourseQaPage() {
     ]);
     if (!lease.isCurrent() || id !== courseIdRef.current) return undefined;
     const nextSessions = sessionsResult.status === "fulfilled" ? sessionsResult.value : [];
-    setSessions(nextSessions);
+    if (epochAtStart === sessionsEpochRef.current) setSessions(nextSessions);
     if (activeResult.status === "rejected") {
       setActive(undefined);
       throw activeResult.reason;
@@ -181,16 +200,18 @@ export function CourseQaPage() {
       return true;
     };
     const readSession = async () => {
+      const epochAtStart = sessionsEpochRef.current;
       const session = await api<Session>(`/api/courses/${courseId}/qa/sessions/${sessionId}`);
       if (!ownsSession()) return;
       setMessages(session.messages.map((message, index) => ({ ...message, id: `${session.id}-${index}` })));
-      if (session.title) {
+      if (session.title && epochAtStart === sessionsEpochRef.current) {
         setSessions((items) =>
-          items.map((item) =>
-            item.id === session.id && item.summary !== session.title
-              ? { ...item, summary: session.title! }
-              : item,
-          ),
+          items.map((item) => {
+            if (item.id !== session.id) return item;
+            if (item.updatedAt && session.updatedAt && session.updatedAt < item.updatedAt) return item;
+            if (item.summary === session.title) return item;
+            return { ...item, summary: session.title!, ...(session.updatedAt ? { updatedAt: session.updatedAt } : {}) };
+          }),
         );
       }
       setSessionTurnStatus(session.answerInProgress ? "pending" : "idle");
@@ -227,8 +248,14 @@ export function CourseQaPage() {
     const title = renameTitle.trim();
     if (!title) { setSessionActionError("请输入会话名称"); return; }
     try {
-      await api(`/api/courses/${courseId}/qa/sessions/${sessionToRename.id}`, { method: "PATCH", body: JSON.stringify({ title }) });
-      await refreshCourse(courseId);
+      sessionsEpochRef.current += 1;
+      const updated = await api<{ id: string; title?: string; updatedAt?: string }>(`/api/courses/${courseId}/qa/sessions/${sessionToRename.id}`, { method: "PATCH", body: JSON.stringify({ title }) });
+      sessionsEpochRef.current += 1;
+      setSessions((items) => upsertQaSession(items, {
+        id: sessionToRename.id,
+        summary: updated.title ?? title,
+        ...(updated.updatedAt ? { updatedAt: updated.updatedAt } : {}),
+      }));
       setSessionToRename(undefined);
       setSessionActionError("");
     } catch (error) { setSessionActionError((error as Error).message); }
@@ -238,10 +265,11 @@ export function CourseQaPage() {
     try {
       const response = await apiFetch(`/api/courses/${courseId}/qa/sessions/${sessionToDelete.id}`, { method: "DELETE" });
       if (!response.ok) throw await apiErrorFromResponse(response, "删除会话失败");
+      sessionsEpochRef.current += 1;
+      setSessions((items) => items.filter((item) => item.id !== sessionToDelete.id));
       if (sessionId === sessionToDelete.id) {
         navigateWithinApp(`/qa?course=${encodeURIComponent(courseId)}`, true);
       }
-      await refreshCourse(courseId);
       setSessionToDelete(undefined);
       setSessionActionError("");
     } catch (error) { setSessionActionError((error as Error).message); }
@@ -320,15 +348,24 @@ export function CourseQaPage() {
         if (event.type === "final" || event.type === "error" || event.type === "cancelled") request.terminal = event.type;
         if (event.type === "final") {
           setRunNotice(undefined);
-          if (event.title) {
-            setSessions((items) =>
-              items.map((item) =>
-                item.id === request.sessionId
-                  ? { ...item, summary: event.title! }
-                  : item,
-              ),
-            );
-          }
+          sessionsEpochRef.current += 1;
+          setSessions((items) => {
+            const existing = items.find((item) => item.id === request.sessionId);
+            return upsertQaSession(items, {
+              id: request.sessionId,
+              summary: event.title ?? existing?.summary ?? question.slice(0, 80),
+              updatedAt: event.updatedAt ?? new Date().toISOString(),
+            });
+          });
+        }
+        if (event.type === "session_title" && event.title) {
+          const targetSessionId = event.sessionId ?? request.sessionId;
+          sessionsEpochRef.current += 1;
+          setSessions((items) => upsertQaSession(items, {
+            id: targetSessionId,
+            summary: event.title!,
+            ...(event.updatedAt ? { updatedAt: event.updatedAt } : {}),
+          }));
         }
         if (event.type === "error") streamFailure = userErrorMessage(event.code ?? "QA_FAILED");
         setMessages((items) => items.map((message) => {
@@ -348,8 +385,13 @@ export function CourseQaPage() {
         return;
       }
       if (streamFailure) throw new Error(streamFailure);
-      const nextSessions = await api<QaSessionSummary[]>(`/api/courses/${request.courseId}/qa/sessions`);
-      if (lease.isCurrent() && ownsRequest(request)) setSessions(nextSessions);
+      const listEpoch = sessionsEpochRef.current;
+      try {
+        const nextSessions = await api<QaSessionSummary[]>(`/api/courses/${request.courseId}/qa/sessions`);
+        if (lease.isCurrent() && ownsRequest(request) && listEpoch === sessionsEpochRef.current) setSessions(nextSessions);
+      } catch {
+        // Keep the upserted session summary in the sidebar when list refresh fails.
+      }
     } catch (error) {
       if (ownsRequest(request) && request.terminal !== "final") {
         preserveUnsubmittedQuestion((error as Error).message);

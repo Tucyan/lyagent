@@ -626,6 +626,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     activeQaTurns.set(scope, pending);
     try {
       const session = await sessions.get(courseId, sessionId);
+      const isFirstTurn = session.messages.length === 0 && !session.title?.trim();
       const courseKnowledge = await knowledge.forCourse(courseId);
       if (session.releaseId !== courseKnowledge.release.id) return reply.code(409).send({ code: "SESSION_RELEASE_CHANGED", message: "Create a new session for the current knowledge release" });
       if (!options.courseQaAgentFactory) return reply.code(503).send({ code: "MODEL_NOT_CONFIGURED", message: "The course QA model is not configured" });
@@ -647,13 +648,16 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         const answer = await options.courseQaAgentFactory(courseKnowledge, web).answer(question, emit, controller.signal);
         if (!controller.signal.aborted) {
           activeAgentRuns.delete(runId);
-          let savedSession = await sessions.appendCompletedTurn(
+          const savedSession = await sessions.appendCompletedTurn(
             courseId,
             sessionId,
             { role: "user", content: question },
             { role: "assistant", content: answer.answer, citations: answer.citations, ...(answer.insufficient ? { insufficient: true } : {}) },
           );
-          if (!savedSession.title?.trim() && options.qaSessionTitleGenerator) {
+          pending.delete(runId);
+          if (pending.size === 0) activeQaTurns.delete(scope);
+          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId, ...(savedSession.title ? { title: savedSession.title } : {}) });
+          if (isFirstTurn && !savedSession.title?.trim() && options.qaSessionTitleGenerator) {
             try {
               const generatedTitle = await options.qaSessionTitleGenerator({
                 question,
@@ -661,13 +665,15 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
                 signal: AbortSignal.timeout(8_000),
               });
               if (generatedTitle) {
-                savedSession = await sessions.renameIfUntitled(courseId, sessionId, generatedTitle);
+                const renamed = await sessions.renameIfUntitled(courseId, sessionId, generatedTitle);
+                if (renamed.title) {
+                  emit({ type: "session_title", sessionId, title: renamed.title, updatedAt: renamed.updatedAt });
+                }
               }
             } catch {
               // Best-effort auto-rename must not fail a completed QA turn.
             }
           }
-          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId, ...(savedSession.title ? { title: savedSession.title } : {}) });
         }
       } catch (error) {
         if (!controller.signal.aborted) emit({ type: "error", code: error instanceof AgentExecutionLimitError ? error.code : "QA_FAILED", message: error instanceof AgentExecutionLimitError ? error.message : "The course answer could not be completed" });

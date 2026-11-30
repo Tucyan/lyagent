@@ -144,6 +144,7 @@ export function registerStudentQaRoutes(
 
       const { question, allowWebSearch } = askSchema.parse(request.body);
       const existingSession = await sessions.get(user.id, courseId, sessionId);
+      const isFirstTurn = existingSession.messages.length === 0 && !existingSession.title?.trim();
       const courseKnowledge = await knowledge.forCourse(courseId);
 
       // Reserve quota before starting model execution (teachers bypass quota deduction)
@@ -220,7 +221,15 @@ export function registerStudentQaRoutes(
           return reply;
         }
 
-        let updatedSession = await sessions.appendCompletedTurn(
+        // Atomic commit boundary: check abort and remove runId from activeRuns synchronously together
+        if (controller.signal.aborted) {
+          if (ledgerId) deps.quotas.refundQuota(ledgerId, "client_aborted");
+          return reply;
+        }
+        activeRuns.delete(runId);
+        request.raw.removeListener("close", onClose);
+
+        const updatedSession = await sessions.appendCompletedTurn(
           user.id,
           courseId,
           sessionId,
@@ -232,26 +241,34 @@ export function registerStudentQaRoutes(
             ...(answer.insufficient ? { insufficient: true } : {}),
           },
         );
-        if (!updatedSession.title?.trim() && deps.qaSessionTitleGenerator) {
+        if (ledgerId) deps.quotas.completeQuota(ledgerId, usage);
+        const quota = deps.quotas.getStudentQuotaSummary(user.id, courseId);
+        emit("final", { answer, session: updatedSession, quota });
+
+        if (isFirstTurn && !updatedSession.title?.trim() && deps.qaSessionTitleGenerator) {
           try {
+            let titleUsage: CourseQaTokenUsage | undefined;
             const generatedTitle = await deps.qaSessionTitleGenerator({
               question,
               answer: answer.answer,
               signal: AbortSignal.timeout(8_000),
-              onUsage: (titleUsage) => {
-                usage = mergeTokenUsage(usage, titleUsage);
+              onUsage: (collected) => {
+                titleUsage = collected;
               },
             });
+            if (titleUsage && ledgerId) {
+              deps.quotas.addCompletedTokens(ledgerId, titleUsage);
+            }
             if (generatedTitle) {
-              updatedSession = await sessions.renameIfUntitled(user.id, courseId, sessionId, generatedTitle);
+              const renamed = await sessions.renameIfUntitled(user.id, courseId, sessionId, generatedTitle);
+              if (renamed.title) {
+                emit("session_title", { sessionId, title: renamed.title, updatedAt: renamed.updatedAt });
+              }
             }
           } catch {
             // Best-effort auto-rename must not fail a completed QA turn.
           }
         }
-        if (ledgerId) deps.quotas.completeQuota(ledgerId, usage);
-        const quota = deps.quotas.getStudentQuotaSummary(user.id, courseId);
-        emit("final", { answer, session: updatedSession, quota });
       } catch (error) {
         if (ledgerId) {
           deps.quotas.refundQuota(ledgerId, controller.signal.aborted ? "client_aborted" : "agent_error");
@@ -276,15 +293,4 @@ export function registerStudentQaRoutes(
       return reply;
     },
   );
-}
-
-function mergeTokenUsage(
-  base: CourseQaTokenUsage | undefined,
-  extra: CourseQaTokenUsage,
-): CourseQaTokenUsage {
-  return {
-    promptTokens: (base?.promptTokens ?? 0) + extra.promptTokens,
-    completionTokens: (base?.completionTokens ?? 0) + extra.completionTokens,
-    totalTokens: (base?.totalTokens ?? 0) + extra.totalTokens,
-  };
 }

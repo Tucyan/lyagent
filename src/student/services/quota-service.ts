@@ -341,6 +341,19 @@ export class QuotaService {
     `).run(promptTokens, completionTokens, totalTokens, nowIso, ledgerId);
   }
 
+  addCompletedTokens(ledgerId: string, usage?: Partial<TokenUsage>): void {
+    const promptTokens = Math.max(0, Math.floor(usage?.promptTokens ?? 0));
+    const completionTokens = Math.max(0, Math.floor(usage?.completionTokens ?? 0));
+    const totalTokens = Math.max(promptTokens + completionTokens, Math.floor(usage?.totalTokens ?? 0));
+    if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0) return;
+
+    this.db.prepare(`
+      UPDATE qa_usage_ledger
+      SET prompt_tokens = prompt_tokens + ?, completion_tokens = completion_tokens + ?, total_tokens = total_tokens + ?
+      WHERE id = ? AND status = 'completed'
+    `).run(promptTokens, completionTokens, totalTokens, ledgerId);
+  }
+
   refundQuota(ledgerId: string, reason: string): void {
     const nowIso = this.now().toISOString();
     this.db.prepare(`

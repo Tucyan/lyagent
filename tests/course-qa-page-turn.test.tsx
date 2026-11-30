@@ -341,3 +341,100 @@ it("updates the sidebar title immediately when final includes an AI-generated ti
   const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
   expect(sidebarTexts).toContain("进程概念解析");
 });
+
+it("upserts a brand-new conversation into the sidebar on final/session_title even when list refresh returns 500", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+  window.history.replaceState(null, "", "/qa?course=course-one");
+  const stream = sse("run-new");
+  let listCount = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/model") return Response.json({ configured: true });
+    if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
+    if (url === "/api/courses/course-one/qa/sessions" && (!init?.method || init.method === "GET")) {
+      listCount += 1;
+      if (listCount === 1) return Response.json([]);
+      return Response.json({ message: "server error" }, { status: 500 });
+    }
+    if (url === "/api/courses/course-one/qa/sessions" && init?.method === "POST") {
+      return Response.json({ id: "session-brand-new", releaseId: "active", messages: [] }, { status: 201 });
+    }
+    if (url === "/api/courses/course-one/qa/sessions/session-brand-new/messages/stream" && init?.method === "POST") {
+      return stream.response;
+    }
+    if (url === "/api/courses/course-one/qa/sessions/session-brand-new") {
+      return Response.json({
+        id: "session-brand-new",
+        releaseId: "active",
+        title: "新对话自动标题",
+        messages: [{ role: "user", content: "全新问题" }, { role: "assistant", content: "全新答案" }],
+      });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(createElement(CourseQaPage)));
+
+  await typeQuestion("全新问题");
+  await button("发送");
+  await act(async () => stream.finish("final", { answer: "全新答案", title: "新对话自动标题" }));
+
+  expect(conversation()).toContain("全新答案");
+  const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+  expect(sidebarTexts).toContain("新对话自动标题");
+});
+
+it("does not revert a manual rename when an older session detail request resolves afterwards", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+  window.history.replaceState(null, "", "/qa?course=course-one&session=session-one");
+  const delayedDetail = pendingResponse();
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/model") return Response.json({ configured: true });
+    if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
+    if (url === "/api/courses/course-one/qa/sessions") {
+      return Response.json([{ id: "session-one", summary: "旧标题", updatedAt: "2026-11-30T09:00:00Z" }]);
+    }
+    if (url === sessionUrl && (!init?.method || init.method === "GET")) {
+      return delayedDetail.response;
+    }
+    if (url === sessionUrl && init?.method === "PATCH") {
+      return Response.json({ id: "session-one", title: "教师手动新标题", updatedAt: "2026-11-30T10:00:00Z" });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(createElement(CourseQaPage)));
+
+  // Rename while initial session detail fetch is still pending
+  const renameBtn = container.querySelector<HTMLButtonElement>('button[title="重命名"]')!;
+  await act(async () => renameBtn.click());
+  const renameInput = container.querySelector<HTMLInputElement>(".session-modal input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(renameInput, "教师手动新标题");
+    renameInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await button("保存");
+  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
+
+  // Resolve the delayed detail request carrying the old title
+  await act(async () => delayedDetail.resolve(Response.json({
+    id: "session-one",
+    releaseId: "active",
+    title: "旧标题",
+    updatedAt: "2026-11-30T09:00:00Z",
+    messages: previousTurn,
+  })));
+
+  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
+});
