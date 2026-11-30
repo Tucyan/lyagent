@@ -1572,9 +1572,9 @@ textarea:focus-visible {
 
 .rubric-scorecard > article > div:first-child {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .rubric-scorecard > article > div:first-child strong {
@@ -4602,6 +4602,41 @@ fieldset.rubric-guided-field.is-ready {
   cursor: not-allowed;
 }
 
+.chat-sidebar .session-row {
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+  padding: 2px 4px 2px 2px;
+  border-radius: 8px;
+}
+
+.chat-sidebar .session-link {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.4;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.chat-sidebar .session-link-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
 .admin-main .chat-sidebar .session-action {
   width: 26px;
   height: 26px;
@@ -4792,149 +4827,116 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 /* ==========================================================================
-   Rubric Criterion Collapsible Summary (keep preview focused on title + levels)
+   Rubric Criterion Permanent Summary & Icon-Only Levels Toggle
    ========================================================================== */
 
-.rubric-scorecard > article > small {
+.rubric-scorecard > article {
+  border-radius: 10px;
+  border-color: #e2e7ef;
+  background: #fcfdff;
+  padding: 16px 18px;
+}
+
+.rubric-scorecard > article > small,
+.rubric-scorecard-meta {
   display: block;
   margin-top: 4px;
+  color: #6b7685;
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
-.rubric-scorecard > article > div.rubric-card-toggle-row {
+.rubric-scorecard-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  margin-top: 10px;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.rubric-scorecard > article > div.rubric-card-toggle-row.is-sticky-open {
+.rubric-scorecard-head > strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.rubric-scorecard-head.is-sticky-open {
   position: sticky;
   top: 0;
   z-index: 4;
-  margin: 4px -14px 0;
-  padding: 8px 14px;
+  margin: -16px -18px 0;
+  padding: 14px 18px 10px;
   border-bottom: 1px solid transparent;
-  border-bottom-left-radius: 9px;
-  border-bottom-right-radius: 9px;
-  background: #fbfcfd;
+  border-radius: 10px 10px 0 0;
+  background: #fcfdff;
   transition:
     border-color var(--ease-standard),
     box-shadow var(--ease-standard);
 }
 
-.rubric-scorecard > article > div.rubric-card-toggle-row.is-sticky-open.is-stuck {
-  background: #fbfcfd;
+.rubric-scorecard-head.is-sticky-open.is-stuck {
+  background: #fcfdff;
   border-bottom-color: var(--border-subtle);
-  box-shadow: 0 6px 14px -4px rgba(24, 34, 48, 0.12);
+  box-shadow: 0 6px 14px -4px rgba(24, 34, 48, 0.1);
 }
 
-.rubric-card-toggle-row > .rubric-description-toggle,
-.rubric-card-toggle-row > .rubric-levels-toggle {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  width: auto;
+.rubric-criterion-score {
+  color: #214f8d;
+  font-size: 14px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--ease-standard), color var(--ease-standard), border-color var(--ease-standard);
-}
-
-.rubric-description-toggle {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-weight: 500;
 }
 
 .rubric-levels-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
-  color: var(--color-primary);
-  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--ease-standard),
+    color var(--ease-standard),
+    border-color var(--ease-standard);
 }
 
-.rubric-description-toggle::before,
-.rubric-levels-toggle::before {
-  content: "▸";
-  font-size: 10px;
-  line-height: 1;
-  transition: transform var(--ease-standard);
+.rubric-levels-toggle svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.rubric-description-toggle.is-open::before,
-.rubric-levels-toggle.is-open::before {
-  transform: rotate(90deg);
-}
-
-.rubric-description-toggle:hover,
-.rubric-description-toggle.is-open {
-  background: #e6ecf5;
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+.rubric-levels-toggle.is-open svg {
+  transform: rotate(180deg);
 }
 
 .rubric-levels-toggle:hover,
 .rubric-levels-toggle.is-open {
   background: var(--color-primary-soft);
   border-color: var(--color-primary-border);
+  color: var(--color-primary);
 }
 
 .rubric-description-body {
-  display: block !important;
-  interpolate-size: allow-keywords;
-  overflow: hidden;
-  height: auto;
-  margin: 10px 0 0;
-  padding: 10px 12px;
+  display: block;
+  margin: 10px 0 0 !important;
+  padding: 10px 13px;
   border-radius: 8px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
+  border: 1px solid #e6ebf2;
+  border-left: 3px solid #b8cbe3;
+  background: #f5f8fc;
+  color: #3c4757 !important;
   font-size: 13px;
-  line-height: 1.55;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    height 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 220ms ease,
-    transform 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    margin-top 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    padding-top 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    padding-bottom 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    border-width 220ms ease,
-    border-color 220ms ease,
-    visibility 260ms step-start;
-}
-
-.rubric-description-body[hidden] {
-  display: block !important;
-  height: 0;
-  margin-top: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  border-width: 0;
-  border-color: transparent;
-  opacity: 0;
-  transform: translateY(-4px);
-  pointer-events: none;
-  visibility: hidden;
-  transition:
-    height 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 180ms ease,
-    transform 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    margin-top 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    padding-top 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    padding-bottom 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    border-width 180ms ease,
-    border-color 180ms ease,
-    visibility 260ms step-end;
+  line-height: 1.6;
 }
 
 .rubric-scorecard > article > .rubric-preview-levels {
@@ -4978,13 +4980,6 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 @supports not (interpolate-size: allow-keywords) {
-  .rubric-description-body {
-    max-height: 360px;
-    transition: max-height 260ms ease, opacity 220ms ease, transform 260ms ease, margin-top 260ms ease, padding 260ms ease;
-  }
-  .rubric-description-body[hidden] {
-    max-height: 0;
-  }
   .rubric-scorecard > article > .rubric-preview-levels {
     max-height: 1800px;
     transition: max-height 280ms ease, opacity 220ms ease, transform 280ms ease, margin-top 280ms ease, padding-top 280ms ease;
@@ -4995,8 +4990,7 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rubric-description-body,
-  .rubric-description-body[hidden],
+  .rubric-levels-toggle svg,
   .rubric-scorecard > article > .rubric-preview-levels,
   .rubric-scorecard > article > .rubric-preview-levels[hidden] {
     transition-duration: 0.01ms !important;
@@ -5017,7 +5011,7 @@ fieldset.rubric-guided-field.is-ready {
 
 .rubric-preview-panel.fullscreen .rubric-document,
 .rubric-preview-panel.fullscreen .rubric-structured-editor {
-  width: min(1240px, 100%);
+  width: min(1160px, 100%);
   margin: 24px auto 0;
 }
 
@@ -5040,23 +5034,55 @@ fieldset.rubric-guided-field.is-ready {
   margin-right: auto;
 }
 
-@container rubric-preview (min-width: 900px) {
+.rubric-frozen-footer-note {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.rubric-export-links a {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--color-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--ease-standard), border-color var(--ease-standard);
+}
+
+.rubric-export-links a:hover {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+
+@container rubric-preview (min-width: 820px) {
   .rubric-preview-panel.fullscreen .rubric-scorecard {
     gap: 14px;
   }
 
   .rubric-preview-panel.fullscreen .rubric-scorecard > article {
-    padding: 18px 20px;
+    padding: 18px 22px;
   }
 
-  .rubric-preview-panel.fullscreen .rubric-scorecard > article > div.rubric-card-toggle-row.is-sticky-open {
-    margin: 6px -20px 0;
-    padding: 8px 20px;
+  .rubric-preview-panel.fullscreen .rubric-scorecard-head > strong {
+    font-size: 15.5px;
+  }
+
+  .rubric-preview-panel.fullscreen .rubric-criterion-score {
+    font-size: 15px;
+  }
+
+  .rubric-preview-panel.fullscreen .rubric-scorecard-head.is-sticky-open {
+    margin: -18px -22px 0;
+    padding: 16px 22px 10px;
   }
 
   .rubric-preview-panel.fullscreen .rubric-scorecard > article > .rubric-preview-levels {
-    grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)) !important;
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px;
     align-items: stretch;
   }
 
@@ -5066,7 +5092,7 @@ fieldset.rubric-guided-field.is-ready {
     align-content: start;
     align-items: center;
     gap: 8px;
-    padding: 12px 13px;
+    padding: 13px 15px;
   }
 
   .rubric-preview-panel.fullscreen .rubric-scorecard > article > .rubric-preview-levels > .rubric-level-card > .rubric-level-score {
@@ -5076,6 +5102,7 @@ fieldset.rubric-guided-field.is-ready {
   .rubric-preview-panel.fullscreen .rubric-scorecard > article > .rubric-preview-levels > .rubric-level-card > p {
     align-self: start;
     margin-top: 2px;
+    line-height: 1.6;
   }
 
   .rubric-preview-panel.fullscreen .rubric-levels {
@@ -5383,6 +5410,12 @@ fieldset.rubric-guided-field.is-ready {
   justify-content: flex-end;
 }
 
+@container rubric-preview (max-width: 520px) {
+  .rubric-preview-toolbar > div:last-child {
+    justify-content: flex-start;
+  }
+}
+
 .rubric-expand-all-btn {
   padding: 5px 11px !important;
   border-radius: 7px !important;
@@ -5403,13 +5436,6 @@ fieldset.rubric-guided-field.is-ready {
 .rubric-expand-all-btn:hover {
   background: #e1ecfc !important;
   border-color: #a9c5eb !important;
-}
-
-.rubric-scorecard-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
 }
 
 .rubric-scorecard-head-right {

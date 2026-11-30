@@ -252,14 +252,12 @@ export function RubricDocument({
     [sections],
   );
   const [expandedLevels, setExpandedLevels] = useState<Record<string, boolean>>({});
-  const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
   const [stuckKeys, setStuckKeys] = useState<Record<string, boolean>>({});
 
-  const hasExpandedRow =
-    Object.values(expandedLevels).some(Boolean) || Object.values(expandedDescriptions).some(Boolean);
+  const hasExpandedLevels = Object.values(expandedLevels).some(Boolean);
 
   useEffect(() => {
-    if (!hasExpandedRow) {
+    if (!hasExpandedLevels) {
       setStuckKeys((current) => (Object.keys(current).length > 0 ? {} : current));
       return;
     }
@@ -267,25 +265,24 @@ export function RubricDocument({
     if (!scrollContainer) return;
 
     let rafId: number | undefined;
-    const syncStuckRows = () => {
+    const syncStuckHeads = () => {
       rafId = undefined;
       const rootEl = rootRef.current;
       if (!rootEl) return;
       const containerTop = scrollContainer.getBoundingClientRect().top;
       const next: Record<string, boolean> = {};
-      const toggleRows = rootEl.querySelectorAll<HTMLElement>(".rubric-card-toggle-row.is-sticky-open");
-      for (const toggleRow of toggleRows) {
-        const articleEl = toggleRow.parentElement;
+      const stickyHeads = rootEl.querySelectorAll<HTMLElement>(".rubric-scorecard-head.is-sticky-open");
+      for (const cardHead of stickyHeads) {
+        const articleEl = cardHead.parentElement;
         const rowKey = articleEl?.dataset.anchorKey;
         if (!rowKey || !articleEl) continue;
-        const anchorEl = toggleRow.previousElementSibling as HTMLElement | null;
-        const anchorBottom = anchorEl ? anchorEl.getBoundingClientRect().bottom : containerTop + 999;
+        const articleRect = articleEl.getBoundingClientRect();
         if (
           isRubricToggleRowStuck({
             containerTop,
-            anchorBottom,
-            articleBottom: articleEl.getBoundingClientRect().bottom,
-            toggleHeight: toggleRow.offsetHeight,
+            anchorBottom: articleRect.top,
+            articleBottom: articleRect.bottom,
+            toggleHeight: cardHead.offsetHeight,
           })
         ) {
           next[rowKey] = true;
@@ -306,10 +303,10 @@ export function RubricDocument({
 
     const scheduleSync = () => {
       if (rafId !== undefined) return;
-      rafId = window.requestAnimationFrame(syncStuckRows);
+      rafId = window.requestAnimationFrame(syncStuckHeads);
     };
 
-    syncStuckRows();
+    syncStuckHeads();
     scrollContainer.addEventListener("scroll", scheduleSync, { passive: true });
     scrollContainer.addEventListener("transitionend", scheduleSync);
     window.addEventListener("resize", scheduleSync);
@@ -319,7 +316,7 @@ export function RubricDocument({
       scrollContainer.removeEventListener("transitionend", scheduleSync);
       window.removeEventListener("resize", scheduleSync);
     };
-  }, [hasExpandedRow, expandedLevels, expandedDescriptions, rubric]);
+  }, [hasExpandedLevels, expandedLevels, rubric]);
 
   const allLevelsExpanded =
     levelRowKeys.length > 0 && levelRowKeys.every((key) => Boolean(expandedLevels[key]));
@@ -366,19 +363,17 @@ export function RubricDocument({
       <div className="rubric-scorecard">{section.rows.map((row, index) => {
         const rowKey = row.targetKey ?? `${sIdx}:${index}`;
         const isLevelsOpen = Boolean(expandedLevels[rowKey]);
-        const isDescriptionOpen = Boolean(expandedDescriptions[rowKey]);
-        const isRowExpanded = isLevelsOpen || isDescriptionOpen;
-        const isStuck = isRowExpanded && Boolean(stuckKeys[rowKey]);
+        const isStuck = isLevelsOpen && Boolean(stuckKeys[rowKey]);
         const isSelected = Boolean(activeTargetKey && row.targetKey && activeTargetKey === row.targetKey);
         return <article
           key={`${section.title}-${index}`}
           data-anchor-key={rowKey}
           className={`${onSelectTarget && row.targetKey ? "is-selectable" : ""} ${isSelected ? "is-selected-target" : ""}`}
         >
-          <div className="rubric-scorecard-head">
+          <div className={`rubric-scorecard-head${isLevelsOpen ? " is-sticky-open" : ""}${isStuck ? " is-stuck" : ""}`}>
             <strong>{row.title}</strong>
             <div className="rubric-scorecard-head-right">
-              <span>{row.score}</span>
+              <span className="rubric-criterion-score">{row.score}</span>
               {onSelectTarget && row.targetKey && (
                 <button
                   type="button"
@@ -389,38 +384,43 @@ export function RubricDocument({
                   ✎ 编辑
                 </button>
               )}
-            </div>
-          </div>
-          <small>{row.detail}</small>
-          {row.levels ? (
-            <>
-              <div className={`rubric-card-toggle-row${isRowExpanded ? " is-sticky-open" : ""}${isStuck ? " is-stuck" : ""}`}>
-                {row.description.trim() && (
-                  <button
-                    type="button"
-                    className={`rubric-description-toggle${isDescriptionOpen ? " is-open" : ""}`}
-                    aria-expanded={isDescriptionOpen}
-                    onClick={() => setExpandedDescriptions((prev) => ({ ...prev, [rowKey]: !isDescriptionOpen }))}
-                  >
-                    查看评分说明摘要
-                  </button>
-                )}
+              {row.levels && (
                 <button
                   type="button"
                   className={`rubric-levels-toggle${isLevelsOpen ? " is-open" : ""}`}
                   aria-expanded={isLevelsOpen}
+                  aria-label={isLevelsOpen ? "收起评分细则" : `展开评分细则（${row.levels.length} 档）`}
+                  title={isLevelsOpen ? "收起评分细则" : `展开评分细则（${row.levels.length} 档）`}
                   onClick={() => setExpandedLevels((prev) => ({ ...prev, [rowKey]: !isLevelsOpen }))}
                 >
-                  {isLevelsOpen ? "收起评分细则" : `展开评分细则（${row.levels.length} 档）`}
+                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                    <path
+                      d="M4 6l4 4 4-4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
-              </div>
-              {row.description.trim() && (
-                <p className="rubric-description-body" hidden={!isDescriptionOpen}>{row.description}</p>
               )}
-              <div className="rubric-preview-levels" hidden={!isLevelsOpen}>{row.levels.map((level) => <div className={`rubric-level-card ${level.tone}`} data-level-id={level.id} title={level.id} key={level.id}><span className="rubric-level-badge">{level.label}</span><span className="rubric-level-score">{level.score}</span><p>{level.condition}</p></div>)}</div>
-            </>
-          ) : (
-            <p>{row.description}</p>
+            </div>
+          </div>
+          <small className="rubric-scorecard-meta">{row.detail}</small>
+          {row.description.trim() && (
+            <p className="rubric-description-body">{row.description}</p>
+          )}
+          {row.levels && (
+            <div className="rubric-preview-levels" hidden={!isLevelsOpen}>
+              {row.levels.map((level) => (
+                <div className={`rubric-level-card ${level.tone}`} data-level-id={level.id} title={level.id} key={level.id}>
+                  <span className="rubric-level-badge">{level.label}</span>
+                  <span className="rubric-level-score">{level.score}</span>
+                  <p>{level.condition}</p>
+                </div>
+              ))}
+            </div>
           )}
         </article>;
       })}</div>

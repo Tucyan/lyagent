@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminShell } from "../web/src/components/AdminShell.js";
+import { ChatSidebar } from "../web/src/components/ChatSidebar.js";
 import { ConfirmDialog } from "../web/src/components/ConfirmDialog.js";
 import { RubricDocument, RubricEditor, type RubricValue } from "../web/src/components/RubricPreviewEditor.js";
 import { ToastProvider, recoveryActionForError, useToast } from "../web/src/components/ToastProvider.js";
@@ -151,7 +154,7 @@ describe("UX resilience and restrained feedback components", () => {
     expect(filterBatchReviewJobs(jobs, "all", "2026002").map((j) => j.id)).toEqual(["2"]);
   });
 
-  it("marks RubricDocument toggle row sticky only while description or levels are expanded", async () => {
+  it("keeps criterion summary permanently visible and toggles levels via icon-only SVG sticky header", async () => {
     setupDom();
     await act(async () => {
       root.render(
@@ -180,27 +183,55 @@ describe("UX resilience and restrained feedback components", () => {
       );
     });
 
-    const toggleRow = container.querySelector<HTMLDivElement>(".rubric-card-toggle-row")!;
+    const cardHead = container.querySelector<HTMLDivElement>(".rubric-scorecard-head")!;
     const levelsBtn = container.querySelector<HTMLButtonElement>(".rubric-levels-toggle")!;
-    const descBtn = container.querySelector<HTMLButtonElement>(".rubric-description-toggle")!;
+    const descBody = container.querySelector<HTMLParagraphElement>(".rubric-description-body")!;
 
-    expect(toggleRow.classList.contains("is-sticky-open")).toBe(false);
+    expect(container.querySelector(".rubric-description-toggle")).toBeNull();
+    expect(descBody.hidden).toBe(false);
+    expect(descBody.textContent).toBe("说明缺失值和异常值的清洗步骤。");
+    expect(levelsBtn.textContent?.trim()).toBe("");
+    expect(levelsBtn.querySelector("svg")).not.toBeNull();
+    expect(levelsBtn.getAttribute("aria-label")).toBe("展开评分细则（2 档）");
+    expect(cardHead.classList.contains("is-sticky-open")).toBe(false);
 
     await act(async () => {
       levelsBtn.click();
     });
-    expect(toggleRow.classList.contains("is-sticky-open")).toBe(true);
-    expect(levelsBtn.textContent).toBe("收起评分细则");
+    expect(cardHead.classList.contains("is-sticky-open")).toBe(true);
+    expect(levelsBtn.classList.contains("is-open")).toBe(true);
+    expect(levelsBtn.getAttribute("aria-label")).toBe("收起评分细则");
 
     await act(async () => {
-      descBtn.click();
       levelsBtn.click();
     });
-    expect(toggleRow.classList.contains("is-sticky-open")).toBe(true);
+    expect(cardHead.classList.contains("is-sticky-open")).toBe(false);
+  });
 
+  it("renders two-line clamped session titles in ChatSidebar", async () => {
+    setupDom();
     await act(async () => {
-      descBtn.click();
+      root.render(
+        createElement(ChatSidebar, {
+          courses: [{ id: "c1", name: "Python 数据分析" }],
+          courseId: "c1",
+          sessions: [{ id: "s1", summary: "实验一中 AQI 超标判定口径与缺失值处理对比说明", updatedAt: "2026-11-30T10:00:00Z" }],
+          activeSessionId: "s1",
+          onCourseChange: () => undefined,
+          onNewChat: () => undefined,
+          onRename: () => undefined,
+          onDelete: () => undefined,
+          open: true,
+          onClose: () => undefined,
+        }),
+      );
     });
-    expect(toggleRow.classList.contains("is-sticky-open")).toBe(false);
+
+    const linkText = container.querySelector<HTMLSpanElement>(".session-link .session-link-text")!;
+    expect(linkText).not.toBeNull();
+    expect(linkText.textContent).toBe("实验一中 AQI 超标判定口径与缺失值处理对比说明");
+
+    const css = readFileSync(path.resolve("web", "src", "styles", "ux-polish.css"), "utf8");
+    expect(css).toMatch(/\.chat-sidebar\s+\.session-link-text\s*\{[^}]*-webkit-line-clamp:\s*2/s);
   });
 });
