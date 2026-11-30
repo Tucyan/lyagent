@@ -27,6 +27,12 @@ function sse(runId: string) {
   const body = new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } });
   return {
     response: new Response(body, { headers: { "x-agent-run-id": runId } }),
+    send(type: string, payload: Record<string, unknown> = {}) {
+      stream.enqueue(new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`));
+    },
+    close() {
+      stream.close();
+    },
     finish(type: string, payload: Record<string, unknown> = {}) {
       stream.enqueue(new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`));
       stream.close();
@@ -437,4 +443,25 @@ it("does not revert a manual rename when an older session detail request resolve
   })));
 
   expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
+});
+
+it("hides stop button immediately on final and applies session_title even if server timestamp precedes client clock", async () => {
+  const stream = sse("run-clock");
+  const sidebar = pendingResponse();
+  await mount({ getStream: () => stream.response, refreshSessions: () => sidebar.response });
+  await typeQuestion("第一轮自动命名测试");
+  await button("发送");
+  expect([...container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(true);
+
+  await act(async () => {
+    stream.send("final", { answer: "已完成回答", updatedAt: "2099-01-01T00:00:00Z" });
+  });
+  expect([...container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(false);
+
+  await act(async () => {
+    stream.send("session_title", { sessionId: "session-one", title: "服务端生成标题", updatedAt: "2026-11-30T08:00:00Z" });
+    stream.close();
+  });
+  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("服务端生成标题");
+  await act(async () => sidebar.resolve(Response.json([])));
 });

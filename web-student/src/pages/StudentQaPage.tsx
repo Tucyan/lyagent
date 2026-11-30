@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { RichMarkdown } from "../components/RichMarkdown";
 import { consumeSse, StudentApiError, studentFetch, studentJson } from "../lib/api";
 
 type Citation =
@@ -35,10 +34,10 @@ interface SessionSummary {
 
 function upsertStudentSession(
   items: SessionSummary[],
-  entry: { id: string; releaseId?: string; summary?: string; title?: string; updatedAt?: string },
+  entry: { id: string; releaseId?: string; summary?: string; title?: string; updatedAt?: string; forceTitleUpdate?: boolean },
 ): SessionSummary[] {
   const existing = items.find((item) => item.id === entry.id);
-  if (existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
+  if (!entry.forceTitleUpdate && existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
     return items;
   }
   const summary = entry.title?.trim() || entry.summary?.trim() || existing?.summary || "新对话";
@@ -82,6 +81,9 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const controllerRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | undefined>(undefined);
   const sessionsEpochRef = useRef(0);
+  const courseEpochRef = useRef(0);
+  const courseIdRef = useRef(courseId);
+  courseIdRef.current = courseId;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
@@ -104,6 +106,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
 
   const loadCourseState = async (cid: string) => {
     if (!cid) return;
+    const expectedCourseEpoch = courseEpochRef.current;
     setError("");
     const [quotaRes, sessionsRes, treeRes] = await Promise.all([
       studentJson<{
@@ -117,6 +120,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
         `/api/student/courses/${encodeURIComponent(cid)}/tree`,
       ),
     ]);
+    if (cid !== courseIdRef.current || expectedCourseEpoch !== courseEpochRef.current) return;
     setQuota(quotaRes.quota);
     setRole(quotaRes.role);
     setModelConfigured(quotaRes.modelConfigured);
@@ -133,11 +137,13 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   };
 
   const openSession = async (cid: string, sid: string) => {
+    const expectedCourseEpoch = courseEpochRef.current;
     const detail = await studentJson<{
       id: string;
       releaseId: string;
       messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }>;
     }>(`/api/student/courses/${encodeURIComponent(cid)}/sessions/${encodeURIComponent(sid)}`);
+    if (cid !== courseIdRef.current || expectedCourseEpoch !== courseEpochRef.current) return;
     setSessionId(detail.id);
     setMessages(detail.messages.map((m, idx) => ({ ...m, id: `${detail.id}-${idx}` })));
     setSource(undefined);
@@ -146,8 +152,12 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
 
   useEffect(() => {
     controllerRef.current?.abort();
+    courseEpochRef.current += 1;
     setStreamingMessageId(undefined);
     setSource(undefined);
+    setSessions([]);
+    setSessionId("");
+    setMessages([]);
     if (courseId) {
       void loadCourseState(courseId).catch((err) => {
         setError(err instanceof StudentApiError ? err.message : "加载答疑状态失败");
@@ -231,6 +241,8 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const sendQuestion = async () => {
     const question = input.trim();
     if (!question || !courseId || streaming) return;
+    const requestCourseId = courseId;
+    const requestCourseEpoch = courseEpochRef.current;
     setError("");
     const assistantMsgId = `a-${Date.now()}`;
     const userMsgId = `u-${Date.now()}`;
@@ -240,9 +252,10 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     try {
       if (!targetSessionId) {
         const created = await studentJson<{ id: string }>(
-          `/api/student/courses/${encodeURIComponent(courseId)}/sessions`,
+          `/api/student/courses/${encodeURIComponent(requestCourseId)}/sessions`,
           { method: "POST" },
         );
+        if (requestCourseId !== courseIdRef.current || requestCourseEpoch !== courseEpochRef.current) return;
         targetSessionId = created.id;
         setSessionId(created.id);
       }
@@ -332,6 +345,8 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           }),
         );
         if (event === "final") {
+          if (requestCourseId !== courseIdRef.current || requestCourseEpoch !== courseEpochRef.current) return;
+          setStreamingMessageId(undefined);
           sessionsEpochRef.current += 1;
           const sid = data.session?.id ?? targetSessionId;
           setSessions((prev) => {
@@ -341,11 +356,12 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
               ...(data.session?.releaseId ? { releaseId: data.session.releaseId } : {}),
               summary: data.session?.title ?? existing?.summary ?? question.slice(0, 80),
               ...(data.session?.title ? { title: data.session.title } : {}),
-              updatedAt: data.session?.updatedAt ?? new Date().toISOString(),
+              ...(data.session?.updatedAt ? { updatedAt: data.session.updatedAt } : existing?.updatedAt ? { updatedAt: existing.updatedAt } : {}),
             });
           });
         }
         if (event === "session_title" && data.title) {
+          if (requestCourseId !== courseIdRef.current || requestCourseEpoch !== courseEpochRef.current) return;
           const sid = data.sessionId ?? targetSessionId;
           sessionsEpochRef.current += 1;
           setSessions((prev) =>
@@ -353,6 +369,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
               id: sid,
               summary: data.title!,
               title: data.title!,
+              forceTitleUpdate: true,
               ...(data.updatedAt ? { updatedAt: data.updatedAt } : {}),
             }),
           );
@@ -362,12 +379,15 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
         }
       });
 
+      if (requestCourseId !== courseIdRef.current || requestCourseEpoch !== courseEpochRef.current) return;
       const listEpoch = sessionsEpochRef.current;
       try {
         const list = await studentJson<{ sessions: SessionSummary[] }>(
-          `/api/student/courses/${encodeURIComponent(courseId)}/sessions`,
+          `/api/student/courses/${encodeURIComponent(requestCourseId)}/sessions`,
         );
-        if (listEpoch === sessionsEpochRef.current) setSessions(list.sessions);
+        if (requestCourseId === courseIdRef.current && requestCourseEpoch === courseEpochRef.current && listEpoch === sessionsEpochRef.current) {
+          setSessions(list.sessions);
+        }
       } catch {
         // Keep the upserted session summary in the sidebar when list refresh fails.
       }
@@ -568,7 +588,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
                   )}
                   {message.content &&
                     (message.role === "assistant" ? (
-                      <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+                      <RichMarkdown>{message.content}</RichMarkdown>
                     ) : (
                       <p>{message.content}</p>
                     ))}
@@ -652,7 +672,11 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           <p>
             L{source.citation.startLine}–L{source.citation.endLine}
           </p>
-          <pre>{source.content}</pre>
+          <div className="source-drawer-body">
+            <RichMarkdown components={{ img: ({ alt }) => <>{alt}</>, a: ({ children }) => <>{children}</> }}>
+              {source.content}
+            </RichMarkdown>
+          </div>
         </aside>
       )}
     </div>

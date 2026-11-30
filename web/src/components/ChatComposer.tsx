@@ -1,6 +1,28 @@
 import { useEffect, useRef } from "react";
 
-export function ChatComposer({ value, onChange, onSend, onStop, allowWebSearch, onAllowWebSearchChange, disabled, placeholder, streaming }: { value: string; onChange(value: string): void; onSend(): void; onStop(): void; allowWebSearch: boolean; onAllowWebSearchChange(value: boolean): void; disabled: boolean; placeholder: string; streaming: boolean }) {
+export function ChatComposer({
+  value,
+  onChange,
+  onSend,
+  onStop,
+  allowWebSearch,
+  onAllowWebSearchChange,
+  webSearchEnabled = true,
+  disabled,
+  placeholder,
+  streaming,
+}: {
+  value: string;
+  onChange(value: string): void;
+  onSend(): void;
+  onStop(): void;
+  allowWebSearch: boolean;
+  onAllowWebSearchChange(value: boolean): void;
+  webSearchEnabled?: boolean;
+  disabled: boolean;
+  placeholder: string;
+  streaming: boolean;
+}) {
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const element = input.current;
@@ -26,7 +48,22 @@ export function ChatComposer({ value, onChange, onSend, onStop, allowWebSearch, 
         if (!disabled && !streaming && value.trim()) onSend();
       }}
     />
-    <label className="web-search-toggle"><input type="checkbox" checked={allowWebSearch} onChange={(event) => onAllowWebSearchChange(event.target.checked)} disabled={disabled || streaming} />联网搜索</label>
+    <label
+      className="web-search-toggle"
+      title={
+        webSearchEnabled
+          ? "仅在课程资料未覆盖且需要外部或最新公开信息时由模型按需检索网页；课程内部规定与讲义仍以已发布资料为准"
+          : "系统配置已关闭联网搜索（需在 workspace/config/app.json 开启 webSearch.enabled）"
+      }
+    >
+      <input
+        type="checkbox"
+        checked={webSearchEnabled && allowWebSearch}
+        onChange={(event) => onAllowWebSearchChange(event.target.checked)}
+        disabled={disabled || streaming || !webSearchEnabled}
+      />
+      {webSearchEnabled ? "联网搜索" : "联网已关闭"}
+    </label>
     {streaming ? <button type="button" className="stop-button" onClick={onStop}>停止生成</button> : <button type="submit" disabled={disabled || !value.trim()}>发送</button>}
   </form>;
 }

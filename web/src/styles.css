@@ -3320,7 +3320,8 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
   .grading-sessions {
-    max-height: 220px;
+    min-height: 220px;
+    max-height: min(48vh, 380px);
     border-bottom: 1px solid #e5e7eb;
   }
   .sidebar-collapsed .grading-sessions {
@@ -3406,7 +3407,7 @@ code {
 .batch-job-table th, .batch-job-table td { padding: 9px 10px; border-bottom: 1px solid #edf0f3; text-align: left; vertical-align: top; }
 .batch-job-table th { position: sticky; z-index: 1; top: 0; background: #f7f9fb; }
 .batch-job-table td small { display: block; margin-top: 3px; color: #7b8590; }
-.batch-status { display: inline-block; padding: 3px 7px; border-radius: 12px; background: #edf1f5; }
+.batch-status { display: inline-block; padding: 3px 7px; border-radius: 12px; background: #edf1f5; white-space: nowrap; }
 .batch-status.running { color: #245d96; background: #e9f3fd; }
 .batch-status.needs_review, .batch-status.waiting_for_teacher { color: #8b5b16; background: #fff3dc; }
 .batch-status.failed { color: #9c3434; background: #fdeaea; }

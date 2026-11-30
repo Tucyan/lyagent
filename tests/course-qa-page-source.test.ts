@@ -28,9 +28,11 @@ describe("course QA page state synchronization", () => {
 
   it("defaults allowWebSearch to false, shows teacher debug preview + version label, and avoids empty-course flash on load", () => {
     const source = readFileSync(new URL("../web/src/pages/CourseQaPage.tsx", import.meta.url), "utf8");
+    const richMarkdown = readFileSync(new URL("../web/src/components/RichMarkdown.tsx", import.meta.url), "utf8");
     expect(source).toContain("useState(false)");
     expect(source).toContain("教师调试预览");
-    expect(source).toContain("remarkCjkStrong");
+    expect(source).toContain("cjkStrong");
+    expect(richMarkdown).toContain("remarkCjkStrong");
     expect(source).toContain("coursesLoaded");
   });
 });

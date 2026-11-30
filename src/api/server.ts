@@ -1,5 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import multipart from "@fastify/multipart";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { AgentExecutionLimitError } from "../core/agent-execution-budget.js";
 import { ZodError, z } from "zod";
 import { sseComment, sseFrame } from "./streaming/sse.js";
@@ -22,10 +24,19 @@ import { RUBRIC_SAFE_PROCESS_SUMMARY, RubricConflictError, RubricService, Rubric
 import { summarizeRubricDraftUpdate } from "../services/rubric-diff-summary.js";
 import { registerGradingApi } from "./grading-routes.js";
 import { StudentIdentityError, type StudentIdentityClient } from "../services/student-identity-service.js";
-import type { DocumentConversionClient } from "../services/document-conversion-client.js";
+import {
+  ConversionError,
+  ConversionTaskFailedError,
+  ConversionUnavailableError,
+  type DocumentConversionClient,
+} from "../services/document-conversion-client.js";
+import {
+  convertBinaryDocumentToMarkdown,
+  sanitizeKnowledgeConvertedMarkdown,
+} from "../services/document-markdown-converter.js";
 import type { SubmissionConversionOptions } from "../services/submission-conversion-service.js";
 import type { GradingAgentBuilder } from "./grading-routes.js";
-import { GradingConflictError, GradingSessionError, GradingSessionNotFoundError, SubmissionAssetError, SubmissionContentMismatchError, SubmissionConverterNotConfiguredError, UnsupportedSubmissionTypeError } from "../services/grading-session-service.js";
+import { GradingConflictError, GradingSessionError, GradingSessionNotFoundError, SubmissionAssetError, SubmissionContentMismatchError, SubmissionConverterNotConfiguredError, UnsupportedSubmissionTypeError, validateFileSignature } from "../services/grading-session-service.js";
 import { GradingDraftConflictError, GradingResultServiceError, GradingReviewRequiredError } from "../services/grading-result-service.js";
 import { GradingResultValidationError } from "../schemas/grading.js";
 import { GradingBatchConflictError, GradingBatchError } from "../services/grading-batch-service.js";
@@ -97,6 +108,10 @@ const importSchema = z.object({
     relativePath: z.string().min(1).max(240),
     content: z.string().max(10 * 1024 * 1024),
   })).min(1).max(200),
+});
+const addDraftFilesSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  files: importSchema.shape.files,
 });
 const publishSchema = z.object({ expectedVersion: z.number().int().nonnegative(), expectedManifestHash: z.string().regex(/^[a-f0-9]{64}$/) });
 const activateSchema = z.object({ releaseId: z.string().uuid() });
@@ -212,6 +227,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     if (error instanceof UnsupportedSubmissionTypeError) return reply.code(415).send({ code: error.code, message: error.message });
     if (error instanceof SubmissionContentMismatchError) return reply.code(422).send({ code: error.code });
     if (error instanceof SubmissionConverterNotConfiguredError) return reply.code(503).send({ code: error.code, message: error.message });
+    if (error instanceof ConversionUnavailableError) return reply.code(503).send({ code: "CONVERTER_UNAVAILABLE", message: "文档转换服务（Docling）当前不可用，请确认服务已启动后重试" });
+    if (error instanceof ConversionTaskFailedError || error instanceof ConversionError) return reply.code(422).send({ code: "CONVERSION_FAILED", message: "文档转换失败，请检查文件是否损坏、加密或不受支持" });
     if (error instanceof StudentIdentityError) return reply.code(422).send({
       code: error.code,
       message: error.message,
@@ -329,9 +346,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     return reply;
   });
   app.get("/api/system/model", async () => {
-    if (!options.modelConfigService) return modelStatus;
+    const webSearchEnabled = Boolean(options.webEvidenceFactory);
+    if (!options.modelConfigService) return { ...modelStatus, webSearchEnabled };
     const status = (await options.modelConfigService.status()).primary;
-    return { provider: status.providerId, model: status.modelId, configured: status.configured };
+    return { provider: status.providerId, model: status.modelId, configured: status.configured, webSearchEnabled };
   });
   app.get("/api/system/student-sync", async (_request, reply) => {
     if (options.modelApiSecurity) {
@@ -383,6 +401,21 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     return reply.code(201).send(await rubrics.createAssignment({ ...input, courseId }));
   });
   app.get("/api/rubrics/assignments/:assignmentId", async (request) => rubrics.getAssignment(rubricAssignmentIdSchema.parse(request.params).assignmentId));
+  app.put("/api/rubrics/assignments/:assignmentId", async (request) => {
+    const { assignmentId } = rubricAssignmentIdSchema.parse(request.params);
+    const { courseId, ...rest } = rubricAssignmentSchema.parse(request.body);
+    return rubrics.updateAssignment(assignmentId, {
+      ...rest,
+      ...(courseId ? { courseId } : {}),
+    });
+  });
+  app.get("/api/rubrics/assignments/:assignmentId/sources/:sourceId", async (request) => {
+    const { assignmentId, sourceId } = z.object({ assignmentId: z.string().uuid(), sourceId: z.string().uuid() }).parse(request.params);
+    const assignment = await rubrics.getAssignment(assignmentId);
+    const meta = assignment.sources.find((item) => item.id === sourceId);
+    if (!meta) throw new RubricServiceError("Rubric source was not found");
+    return { ...meta, content: await rubrics.readSource(assignmentId, sourceId) };
+  });
   app.get("/api/rubrics/assignments/:assignmentId/session", async (request) => (await rubrics.getDesignSession(rubricAssignmentIdSchema.parse(request.params).assignmentId)) ?? null);
   app.patch("/api/rubrics/assignments/:assignmentId", async (request) => {
     const { assignmentId } = rubricAssignmentIdSchema.parse(request.params);
@@ -496,7 +529,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     return reply.code(204).send();
   });
 
-  app.post("/api/courses/:courseId/imports", async (request, reply) => {
+  app.post("/api/courses/:courseId/imports", { bodyLimit: 64 * 1024 * 1024 }, async (request, reply) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const payload = importSchema.parse(request.body);
     const imported = await materials.createImport(courseId, payload.files);
@@ -504,9 +537,88 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     return reply.code(201).send({ ...imported, draftVersion: draft.version, manifestHash: draft.manifestHash, status: "ready" });
   });
 
+  await app.register(async (scoped) => {
+    await scoped.register(multipart, {
+      limits: { fileSize: 10 * 1024 * 1024, files: 50, fields: 100, parts: 150 },
+    });
+    scoped.post("/api/courses/:courseId/convert-documents", async (request) => {
+      const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
+      await materials.listDrafts(courseId);
+      const uploaded: Array<{ relativePath: string; bytes: Buffer }> = [];
+      let totalBytes = 0;
+      for await (const part of request.parts()) {
+        if (part.type !== "file") continue;
+        if (part.fieldname !== "file" && part.fieldname !== "files") {
+          part.file.resume();
+          continue;
+        }
+        const bytes = await part.toBuffer();
+        totalBytes += bytes.byteLength;
+        if (totalBytes > 50 * 1024 * 1024) {
+          throw new KnowledgeReleaseError("单次上传转换文件总大小不能超过 50 MiB");
+        }
+        uploaded.push({ relativePath: part.filename || "document.md", bytes });
+      }
+      if (uploaded.length === 0) {
+        throw new KnowledgeReleaseError("请选择至少一个要导入的讲义文件");
+      }
+      const converted: Array<{ relativePath: string; content: string }> = [];
+      const supported = new Set([".md", ".markdown", ".txt", ".docx", ".pdf"]);
+      for (const item of uploaded) {
+        const normalizedRel = item.relativePath.replaceAll("\\", "/").replace(/^\/+/, "");
+        const ext = path.posix.extname(normalizedRel).toLowerCase();
+        if (!supported.has(ext)) {
+          throw new KnowledgeReleaseError(`不支持的课程资料格式：${item.relativePath}（仅支持 .md、.markdown、.txt、.docx、.pdf）`);
+        }
+        if (item.bytes.byteLength === 0) {
+          throw new KnowledgeReleaseError(`文件内容为空：${item.relativePath}`);
+        }
+        validateFileSignature(ext, item.bytes);
+        const targetPath = normalizedRel.slice(0, normalizedRel.length - ext.length) + (ext === ".markdown" ? ".markdown" : ".md");
+        if (ext === ".md" || ext === ".markdown" || ext === ".txt") {
+          let content: string;
+          try {
+            content = new TextDecoder("utf-8", { fatal: true }).decode(item.bytes);
+          } catch {
+            throw new KnowledgeReleaseError(`文本文件不是有效的 UTF-8 编码：${item.relativePath}`);
+          }
+          converted.push({ relativePath: targetPath, content });
+          continue;
+        }
+        if (!options.conversionClient) {
+          throw new SubmissionConverterNotConfiguredError();
+        }
+        const basename = path.posix.basename(normalizedRel);
+        const rawMarkdown = await convertBinaryDocumentToMarkdown(
+          options.conversionClient,
+          { filename: basename, bytes: item.bytes },
+          {
+            pollIntervalMs: options.submissionConversionOptions?.pollIntervalMs ?? 500,
+            timeoutMs: (options.submissionConversionOptions?.taskTimeoutSeconds ?? 300) * 1000,
+          },
+        );
+        converted.push({
+          relativePath: targetPath,
+          content: sanitizeKnowledgeConvertedMarkdown(rawMarkdown),
+        });
+      }
+      return { files: converted };
+    });
+  });
+
   app.get("/api/courses/:courseId/imports/:importId", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
     return materials.getImport(courseId, importId);
+  });
+  app.delete("/api/courses/:courseId/imports/:importId", async (request) => {
+    const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
+    await materials.deleteDraft(courseId, importId);
+    return { deleted: true };
+  });
+  app.post("/api/courses/:courseId/imports/:importId/files", { bodyLimit: 64 * 1024 * 1024 }, async (request) => {
+    const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
+    const payload = addDraftFilesSchema.parse(request.body);
+    return materials.addFilesToDraft(courseId, importId, payload.expectedVersion, payload.files);
   });
   app.get("/api/courses/:courseId/imports/:importId/tree", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
@@ -517,7 +629,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { path: relativePath } = z.object({ path: z.string().min(1).max(240) }).parse(request.query);
     return { content: await materials.readDraftContent(courseId, importId, relativePath) };
   });
-  app.patch("/api/courses/:courseId/imports/:importId/content", async (request) => {
+  app.patch("/api/courses/:courseId/imports/:importId/content", { bodyLimit: 16 * 1024 * 1024 }, async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
     const payload = contentEditSchema.parse(request.body);
     return materials.updateDraftContent(courseId, importId, payload.expectedVersion, payload.path, payload.content);
@@ -624,6 +736,12 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const pending = activeQaTurns.get(scope) ?? new Set<string>();
     pending.add(runId);
     activeQaTurns.set(scope, pending);
+    const releaseQaTurn = () => {
+      const current = activeQaTurns.get(scope);
+      if (!current) return;
+      current.delete(runId);
+      if (current.size === 0) activeQaTurns.delete(scope);
+    };
     try {
       const session = await sessions.get(courseId, sessionId);
       const isFirstTurn = session.messages.length === 0 && !session.title?.trim();
@@ -654,9 +772,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
             { role: "user", content: question },
             { role: "assistant", content: answer.answer, citations: answer.citations, ...(answer.insufficient ? { insufficient: true } : {}) },
           );
-          pending.delete(runId);
-          if (pending.size === 0) activeQaTurns.delete(scope);
-          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId, ...(savedSession.title ? { title: savedSession.title } : {}) });
+          releaseQaTurn();
+          emit({ type: "final", ...answer, releaseId: courseKnowledge.release.id, sessionId, ...(savedSession.updatedAt ? { updatedAt: savedSession.updatedAt } : {}), ...(savedSession.title ? { title: savedSession.title } : {}) });
           if (isFirstTurn && !savedSession.title?.trim() && options.qaSessionTitleGenerator) {
             try {
               const generatedTitle = await options.qaSessionTitleGenerator({
@@ -687,8 +804,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       return reply;
     } finally {
       activeAgentRuns.delete(runId);
-      pending.delete(runId);
-      if (pending.size === 0) activeQaTurns.delete(scope);
+      releaseQaTurn();
     }
   });
 

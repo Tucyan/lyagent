@@ -9,7 +9,7 @@ const identitySchema = z.object({
 export type StudentIdentity = z.infer<typeof identitySchema>;
 
 export interface StudentIdentityClient {
-  identify(filename: string): Promise<StudentIdentity>;
+  identify(filename: string, bodyExcerpt?: string): Promise<StudentIdentity>;
 }
 
 export type StudentIdentityErrorCode =
@@ -33,6 +33,7 @@ export async function resolveStudentIdentity(input: {
   studentName: string;
   studentNumber: string;
   filename: string;
+  bodyExcerpt?: string;
   client?: StudentIdentityClient;
 }): Promise<StudentIdentity> {
   const studentName = input.studentName.trim();
@@ -46,13 +47,18 @@ export async function resolveStudentIdentity(input: {
   const filename = boundedBasename(input.filename);
   const local = parseStandardFilename(filename);
   if (local) return local;
+  const excerpt = boundedExcerpt(input.bodyExcerpt);
+  if (excerpt) {
+    const fromBody = parseBodyIdentity(excerpt);
+    if (fromBody) return fromBody;
+  }
   if (!input.client)
     throw new StudentIdentityError(
-      "无法从标准文件名识别学生，请补填姓名和学号",
+      excerpt ? "无法从文件名或正文提取完整学生身份，请补填姓名和学号" : "无法从标准文件名识别学生，请补填姓名和学号",
       "STUDENT_IDENTITY_NOT_FOUND",
     );
   try {
-    return parseIdentity(await input.client.identify(filename));
+    return parseIdentity(await input.client.identify(filename, excerpt));
   } catch (error: unknown) {
     if (error instanceof StudentIdentityError) throw error;
     throw new StudentIdentityError(
@@ -78,7 +84,24 @@ export class OpenAICompatibleStudentIdentityClient implements StudentIdentityCli
     this.timeoutMs = options.timeoutMs ?? 15_000;
   }
 
-  async identify(filename: string): Promise<StudentIdentity> {
+  async identify(filename: string, bodyExcerpt?: string): Promise<StudentIdentity> {
+    const excerpt = boundedExcerpt(bodyExcerpt);
+    const messages = excerpt
+      ? [
+          {
+            role: "system",
+            content:
+              "Extract studentName and studentNumber from the filename or report body excerpt. Return only strict JSON with exactly those two string fields. Leave missing fields as empty string without guessing.",
+          },
+          { role: "user", content: `Filename: ${boundedBasename(filename)}\n\nReport excerpt:\n${excerpt}` },
+        ]
+      : [
+          {
+            role: "system",
+            content: "Extract studentName and studentNumber from the filename. Return only strict JSON with exactly those two string fields.",
+          },
+          { role: "user", content: boundedBasename(filename) },
+        ];
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -88,10 +111,7 @@ export class OpenAICompatibleStudentIdentityClient implements StudentIdentityCli
           model: this.model,
           temperature: 0,
           response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: "Extract studentName and studentNumber from the filename. Return only strict JSON with exactly those two string fields." },
-            { role: "user", content: boundedBasename(filename) },
-          ],
+          messages,
         }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
@@ -146,6 +166,52 @@ function parseStandardFilename(filename: string): StudentIdentity | undefined {
     studentNumber: match[1],
     studentName: match[2]?.trim(),
   });
+}
+
+export function parseBodyIdentity(bodyExcerpt: string): StudentIdentity | undefined {
+  const normalized = bodyExcerpt
+    .slice(0, 4000)
+    .replace(/\r/g, "")
+    .replace(/[*_`]/g, "");
+  const nameMatch =
+    /(?:^|[\n|])\s*(?:[-•·+]\s*|\d+[.)、]\s*)?(?:学生姓名|姓\s*名|Student\s*Name)\s*(?:[:：|]\s*|\s{2,})([^\n|;；,，]{1,40})/iu.exec(normalized)
+    ?? /(?:^|[\n|])\s*(?:[-•·+]\s*|\d+[.)、]\s*)?Name\s*(?:[:：|]\s*|\s{2,})([^\n|;；,，]{1,40})/iu.exec(normalized);
+  const numberMatch =
+    /(?:^|[\n|])\s*(?:[-•·+]\s*|\d+[.)、]\s*)?(?:学生学号|学\s*号|Student\s*(?:ID|No\.?|Number))\s*(?:[:：|]\s*|\s{2,})([A-Za-z0-9][A-Za-z0-9_-]{2,40})/iu.exec(normalized)
+    ?? /(?:^|[\n|])\s*(?:[-•·+]\s*|\d+[.)、]\s*)?ID\s*(?:[:：|]\s*|\s{2,})(\d{5,20})(?=\s*(?:$|[|\n;；,，]))/iu.exec(normalized);
+  if (!nameMatch || !numberMatch) return undefined;
+  const studentName = cleanBodyField(nameMatch[1] ?? "");
+  const studentNumber = cleanBodyField(numberMatch[1] ?? "");
+  if (!isPlausibleStudentName(studentName) || !isPlausibleStudentNumber(studentNumber)) {
+    return undefined;
+  }
+  return parseIdentity({ studentName, studentNumber });
+}
+
+function cleanBodyField(value: string): string {
+  return value
+    .replace(/\s*(?:学\s*号|姓\s*名|班\s*级|专\s*业|学\s*院|日\s*期|成\s*绩).*$/iu, "")
+    .replace(/^[:：|\-\s]+|[:：|\s]+$/g, "")
+    .trim();
+}
+
+function isPlausibleStudentName(value: string): boolean {
+  if (!value || value.length > 30) return false;
+  if (/^(?:无|未填|待填|空|n\/a|none|null|xxx+|[-—]+|姓名|学生姓名|学号)$/iu.test(value)) return false;
+  if (/^\d+$/.test(value)) return false;
+  return true;
+}
+
+function isPlausibleStudentNumber(value: string): boolean {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,40}$/.test(value)) return false;
+  return /\d/.test(value);
+}
+
+function boundedExcerpt(bodyExcerpt?: string): string | undefined {
+  if (typeof bodyExcerpt !== "string") return undefined;
+  const cleaned = bodyExcerpt.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
+  if (!cleaned) return undefined;
+  return cleaned.slice(0, 3000);
 }
 
 function boundedBasename(filename: string): string {

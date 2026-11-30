@@ -102,6 +102,34 @@ export function AnnotatedSubmissionViewer({
       pre: withBlock("pre"),
       table: withBlock("table"),
       li: withBlock("li"),
+      div: function AnnotatedDiv({ node, className, children, ...rest }) {
+        const currentTarget = useContext(AnnotationTargetContext);
+        const rawClassName: unknown = node?.properties?.className;
+        const classTokens = Array.isArray(rawClassName)
+          ? rawClassName.map(String)
+          : typeof rawClassName === "string"
+            ? rawClassName.split(/\s+/)
+            : [];
+        const isMathDisplay =
+          classTokens.includes("math-block-wrapper")
+          || classTokens.includes("math-display")
+          || (className ?? "").includes("math-block-wrapper")
+          || (className ?? "").includes("math-display");
+        if (!isMathDisplay) {
+          return <div {...rest} className={className}>{children}</div>;
+        }
+        const ann = blockAnnotationProps(node, currentTarget);
+        return (
+          <div
+            {...rest}
+            data-line={ann["data-line"]}
+            data-end-line={ann["data-end-line"]}
+            className={[className, ann.className].filter(Boolean).join(" ")}
+          >
+            {children}
+          </div>
+        );
+      },
       img: function AnnotatedImage({ node, className, alt, ...props }) {
         const currentTarget = useContext(AnnotationTargetContext);
         const isImageHighlighted =

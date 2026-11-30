@@ -69,5 +69,141 @@ describe("M5 deterministic batch acceptance", () => {
     expect(await service.getBatch(batch.id)).toMatchObject({ status: "completed", counts: { needs_review: 120 } });
     service.close();
   }, 30_000);
+
+  it("returns an atomic SQLite snapshot from getBatch even when a job settles during async result reads", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-snapshot-"));
+    roots.push(root);
+    const database = new Database(path.join(root, "grading.sqlite"));
+    database.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY)");
+    database.prepare("INSERT INTO grading_sessions (id) VALUES (?)").run("s-snap-1");
+    database.close();
+
+    let signalExecute!: () => void;
+    const executeStarted = new Promise<void>((resolve) => { signalExecute = resolve; });
+    let finishExecute!: () => void;
+    const executeGate = new Promise<void>((resolve) => { finishExecute = resolve; });
+    let executeCompleted = false;
+    let delayedOnce = false;
+
+    const service = new GradingBatchService(root, {
+      getSession: async (id) => ({
+        id,
+        assignmentId: "a-snap",
+        rubricVersion: 1,
+        conversionStatus: "ready",
+        gradingStatus: "not_started",
+        studentName: "测试生",
+        studentNumber: "20260001",
+        submissionTitle: "快照报告",
+      }),
+      async execute() {
+        signalExecute();
+        await executeGate;
+        executeCompleted = true;
+        return { status: "completed" };
+      },
+      async readResult() {
+        if (!delayedOnce) {
+          delayedOnce = true;
+          finishExecute();
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return undefined;
+        }
+        if (!executeCompleted) return undefined;
+        return {
+          reviewStatus: "needs_review",
+          version: 1,
+          result: {
+            score: { earned: 88, possible: 100 },
+            confidence: { overall: 0.9, minimum: 0.85, lowCount: 0 },
+            review: { requiresReview: false, reasons: [] },
+            decisions: {},
+          },
+          updatedAt: "2026-11-30T10:00:00.000Z",
+        };
+      },
+    });
+    try {
+      const batch = await service.createBatch({
+        title: "快照一致性测试",
+        assignmentId: "a-snap",
+        rubricVersion: 1,
+        concurrency: 1,
+        sessionIds: ["s-snap-1"],
+      });
+      await service.startBatch(batch.id);
+      await executeStarted;
+
+      const detail = await service.getBatch(batch.id);
+      expect(detail.status).toBe("running");
+      expect(detail.jobs[0]!.status).toBe("running");
+
+      await service.waitForIdle(batch.id);
+      const completedDetail = await service.getBatch(batch.id);
+      expect(completedDetail.status).toBe("completed");
+      expect(completedDetail.jobs[0]!.status).toBe("needs_review");
+    } finally {
+      service.close();
+    }
+  });
+
+  it("does not double-count confirmed jobs in batch summary counts when SQL already reflects confirmation", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-double-count-"));
+    roots.push(root);
+    const batchDatabase = new Database(path.join(root, "grading.sqlite"));
+    batchDatabase.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY, grading_status TEXT, deletion_pending INTEGER NOT NULL DEFAULT 0)");
+    batchDatabase.prepare("INSERT INTO grading_sessions (id, grading_status) VALUES (?, ?)").run("s-confirmed", "not_started");
+    batchDatabase.prepare("INSERT INTO grading_sessions (id, grading_status) VALUES (?, ?)").run("s-review", "not_started");
+
+    const service = new GradingBatchService(root, {
+      getSession: async (id) => ({
+        id,
+        assignmentId: "a-counts",
+        rubricVersion: 1,
+        conversionStatus: "ready",
+        gradingStatus: "not_started",
+        studentName: id === "s-confirmed" ? "学生甲" : "学生乙",
+        studentNumber: id === "s-confirmed" ? "20260001" : "20260002",
+        submissionTitle: "统计核对",
+      }),
+      async execute() {
+        return { status: "completed" };
+      },
+      async readResult(sessionId) {
+        return {
+          reviewStatus: sessionId === "s-confirmed" ? "confirmed" : "needs_review",
+          version: 1,
+          result: {
+            score: { earned: 90, possible: 100 },
+            confidence: { overall: 0.9, minimum: 0.85, lowCount: 0 },
+            review: { requiresReview: sessionId !== "s-confirmed", reasons: [] },
+            decisions: {},
+          },
+          updatedAt: "2026-11-30T10:00:00.000Z",
+        };
+      },
+    });
+    try {
+      const batch = await service.createBatch({
+        title: "计数校验批次",
+        assignmentId: "a-counts",
+        rubricVersion: 1,
+        concurrency: 2,
+        sessionIds: ["s-confirmed", "s-review"],
+      });
+      await service.startBatch(batch.id);
+      await service.waitForIdle(batch.id);
+      batchDatabase.prepare("UPDATE grading_sessions SET grading_status = ? WHERE id = ?").run("confirmed", "s-confirmed");
+      batchDatabase.prepare("UPDATE grading_sessions SET grading_status = ? WHERE id = ?").run("needs_review", "s-review");
+
+      const detail = await service.getBatch(batch.id);
+      expect(detail.jobs.map((job) => job.status)).toEqual(["completed", "needs_review"]);
+      expect(detail.counts.completed).toBe(1);
+      expect(detail.counts.needs_review).toBe(1);
+    } finally {
+      batchDatabase.close();
+      service.close();
+    }
+  });
 });
 

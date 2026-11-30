@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { ChatComposer } from "../components/ChatComposer";
+import { RichMarkdown } from "../components/RichMarkdown";
 import { ChatSidebar, type QaCourse, type QaSessionSummary } from "../components/ChatSidebar";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import { ToolActivity, type ToolStep } from "../components/ToolActivity";
 import { ApiError, apiErrorFromResponse, withJsonHeaders, apiFetch, userErrorMessage, reviewReasonLabel, rubricProblemMessage } from "../lib/api";
 import { navigateWithinApp } from "../lib/app-navigation";
-import { COURSE_CHANGED_EVENT, readCourseFromUrl, resolveActiveCourseId } from "../lib/course-context";
+import { COURSE_CHANGED_EVENT, readCourseFromUrl, resolveActiveCourseId, withCourseQuery } from "../lib/course-context";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
 import { consumeSse } from "../lib/consume-sse";
 import { appendProcessText, shouldOpenProcess } from "../lib/qa-presentation";
-import { remarkCjkStrong } from "../lib/markdown-cjk.js";
 import { courseQaComposerState, type KnowledgeStatus } from "./course-qa-page-model";
 
 type Citation = { type: "knowledge"; path: string; startLine: number; endLine: number } | { type: "web"; sourceId: string; title: string; url: string; startLine: number; endLine: number };
@@ -24,10 +22,10 @@ type QaRequest = { courseId: string; sessionId: string; controller: AbortControl
 
 function upsertQaSession(
   items: QaSessionSummary[],
-  entry: { id: string; summary?: string; updatedAt?: string },
+  entry: { id: string; summary?: string; updatedAt?: string; forceTitleUpdate?: boolean },
 ): QaSessionSummary[] {
   const existing = items.find((item) => item.id === entry.id);
-  if (existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
+  if (!entry.forceTitleUpdate && existing && entry.updatedAt && existing.updatedAt && entry.updatedAt < existing.updatedAt) {
     return items;
   }
   const summary = entry.summary?.trim() || existing?.summary || "新对话";
@@ -58,6 +56,7 @@ export function CourseQaPage() {
   const [messages, setMessages] = useState<QaMessage[]>([]);
   const [input, setInput] = useState("");
   const [allowWebSearch, setAllowWebSearch] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
   const [modelReady, setModelReady] = useState(false);
   const [notice, setNotice] = useState("正在加载课程…");
   const [runNotice, setRunNotice] = useState<string>();
@@ -75,6 +74,7 @@ export function CourseQaPage() {
   const streamGate = useRef(new LatestRequestGate());
   const courseIdRef = useRef(courseId);
   const sessionIdRef = useRef(sessionId);
+  const skipNextReloadSessionRef = useRef("");
   const sessionsEpochRef = useRef(0);
   const messageListRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
@@ -89,6 +89,13 @@ export function CourseQaPage() {
     if (!el || !stickToBottomRef.current) return;
     el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
   }, [messages, streaming]);
+
+  const formatQaScopeNotice = (webAllowed: boolean, webEnabled: boolean) => {
+    if (!webEnabled) return "系统配置已关闭联网搜索；仅依据已发布课程资料回答";
+    return webAllowed
+      ? "课程资料优先；需要外部或最新公开信息时按需联网补充"
+      : "仅依据已发布课程资料回答";
+  };
 
   const refreshCourse = async (id: string) => {
     const lease = courseGate.current.begin();
@@ -116,15 +123,19 @@ export function CourseQaPage() {
     const nextActive = activeResult.value;
     setActive(nextActive);
     setKnowledgeStatus("ready");
-    setNotice(allowWebSearch ? "课程资料优先；可使用网络补充当前信息" : "仅依据已发布课程资料回答");
+    setNotice(formatQaScopeNotice(allowWebSearch, webSearchEnabled));
     return { nextActive, nextSessions };
   };
 
   useEffect(() => {
-    Promise.all([api<QaCourse[]>("/api/courses"), api<{ configured: boolean }>("/api/system/model")])
+    Promise.all([api<QaCourse[]>("/api/courses"), api<{ configured: boolean; webSearchEnabled?: boolean }>("/api/system/model")])
       .then(([nextCourses, model]) => {
         setCourses(nextCourses);
         setModelReady(model.configured);
+        if (model.webSearchEnabled === false) {
+          setWebSearchEnabled(false);
+          setAllowWebSearch(false);
+        }
         const selected = resolveActiveCourseId(nextCourses, courseIdRef.current || readCourseFromUrl());
         if (selected !== courseIdRef.current) navigateWithinApp(selected ? `/qa?course=${encodeURIComponent(selected)}` : "/qa", true);
       })
@@ -188,7 +199,11 @@ export function CourseQaPage() {
       if (lease.isCurrent()) setMessages([]);
       return;
     }
-    if (streaming) return;
+    if (skipNextReloadSessionRef.current === sessionId) {
+      skipNextReloadSessionRef.current = "";
+      return;
+    }
+    if (currentRequest.current?.sessionId === sessionId) return;
     const ownsSession = () => lease.isCurrent() && courseId === courseIdRef.current && sessionId === sessionIdRef.current;
     let stopPolling: (() => void) | undefined;
     const leaveMissingSession = (error: unknown) => {
@@ -233,7 +248,7 @@ export function CourseQaPage() {
       stopPolling?.();
       if (lease.isCurrent()) sessionGate.current.invalidate();
     };
-  }, [courseId, sessionId, streaming]);
+  }, [courseId, sessionId]);
 
   const examples = useMemo(() => active?.documents.slice(0, 3).map((document) => `请解释“${document.title}”中的核心概念`) ?? [], [active]);
   const beginNewChat = () => {
@@ -329,6 +344,7 @@ export function CourseQaPage() {
         const created = await api<{ id: string }>(`/api/courses/${request.courseId}/qa/sessions`, { method: "POST", signal: request.controller.signal });
         if (!ownsRequest(request)) return;
         request.sessionId = created.id;
+        skipNextReloadSessionRef.current = created.id;
         navigateWithinApp(`/qa?course=${encodeURIComponent(request.courseId)}&session=${encodeURIComponent(request.sessionId)}`, true);
         if (request.stopRequested) {
           preserveUnsubmittedQuestion(stoppedNotice);
@@ -343,29 +359,35 @@ export function CourseQaPage() {
       request.runId = response.headers.get("x-agent-run-id");
       if (request.stopRequested) void cancelRequest(request);
       const result = await consumeSse(response, (_event, raw) => {
-        if (!lease.isCurrent() || !ownsRequest(request)) return;
         const event = raw as StreamEvent;
+        if (event.type === "session_title" && event.title) {
+          if (request.courseId !== courseIdRef.current) return;
+          const targetSessionId = event.sessionId ?? request.sessionId;
+          if (targetSessionId !== request.sessionId && targetSessionId !== sessionIdRef.current) return;
+          sessionsEpochRef.current += 1;
+          setSessions((items) => upsertQaSession(items, {
+            id: targetSessionId,
+            summary: event.title!,
+            forceTitleUpdate: true,
+            ...(event.updatedAt ? { updatedAt: event.updatedAt } : {}),
+          }));
+          return;
+        }
+        if (!lease.isCurrent() || !ownsRequest(request)) return;
         if (event.type === "final" || event.type === "error" || event.type === "cancelled") request.terminal = event.type;
         if (event.type === "final") {
           setRunNotice(undefined);
+          setStreamingMessageId(undefined);
+          if (currentRequest.current === request) currentRequest.current = undefined;
           sessionsEpochRef.current += 1;
           setSessions((items) => {
             const existing = items.find((item) => item.id === request.sessionId);
             return upsertQaSession(items, {
               id: request.sessionId,
               summary: event.title ?? existing?.summary ?? question.slice(0, 80),
-              updatedAt: event.updatedAt ?? new Date().toISOString(),
+              ...(event.updatedAt ? { updatedAt: event.updatedAt } : existing?.updatedAt ? { updatedAt: existing.updatedAt } : {}),
             });
           });
-        }
-        if (event.type === "session_title" && event.title) {
-          const targetSessionId = event.sessionId ?? request.sessionId;
-          sessionsEpochRef.current += 1;
-          setSessions((items) => upsertQaSession(items, {
-            id: targetSessionId,
-            summary: event.title!,
-            ...(event.updatedAt ? { updatedAt: event.updatedAt } : {}),
-          }));
         }
         if (event.type === "error") streamFailure = userErrorMessage(event.code ?? "QA_FAILED");
         setMessages((items) => items.map((message) => {
@@ -378,7 +400,7 @@ export function CourseQaPage() {
           return message;
         }));
       });
-      if (!ownsRequest(request)) return;
+      if (!lease.isCurrent() || request.courseId !== courseIdRef.current || request.sessionId !== sessionIdRef.current) return;
       if (!result.terminalEvent) throw new Error("答疑连接已中断，请重试");
       if (result.terminalEvent === "cancelled") {
         preserveUnsubmittedQuestion(stoppedNotice);
@@ -388,7 +410,7 @@ export function CourseQaPage() {
       const listEpoch = sessionsEpochRef.current;
       try {
         const nextSessions = await api<QaSessionSummary[]>(`/api/courses/${request.courseId}/qa/sessions`);
-        if (lease.isCurrent() && ownsRequest(request) && listEpoch === sessionsEpochRef.current) setSessions(nextSessions);
+        if (lease.isCurrent() && request.courseId === courseIdRef.current && listEpoch === sessionsEpochRef.current) setSessions(nextSessions);
       } catch {
         // Keep the upserted session summary in the sidebar when list refresh fails.
       }
@@ -398,10 +420,12 @@ export function CourseQaPage() {
         toast.fromError(error);
       }
     } finally {
-      if (ownsRequest(request)) {
+      if (currentRequest.current === request) {
         currentRequest.current = undefined;
-        if (request.sessionId) setSessionTurnStatus("loading");
         setStreamingMessageId(undefined);
+      }
+      if (request.courseId === courseIdRef.current && request.sessionId === sessionIdRef.current && request.sessionId) {
+        setSessionTurnStatus("loading");
       }
     }
   };
@@ -422,6 +446,13 @@ export function CourseQaPage() {
       if (lease.isCurrent() && requestCourseId === courseIdRef.current) setSource({ citation, content: result.content });
     } catch (error) {
       if (lease.isCurrent()) setNotice((error as Error).message);
+    }
+  };
+
+  const handleAllowWebSearchChange = (next: boolean) => {
+    setAllowWebSearch(next);
+    if (knowledgeStatus === "ready") {
+      setNotice(formatQaScopeNotice(next, webSearchEnabled));
     }
   };
 
@@ -452,10 +483,24 @@ export function CourseQaPage() {
           stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
         }}
       >
-        {messages.length === 0 ? <div className="qa-welcome"><h1>{!coursesLoaded ? "正在加载课程资料…" : currentCourse ? `你好，准备学习 ${currentCourse.name}` : "选择一门课程开始答疑"}</h1><p>{knowledgeStatus === "missing" || knowledgeStatus === "error" ? notice : "我会优先依据当前已发布的课程资料作答，并附上可核查的引用。"}</p>{courseId && (knowledgeStatus === "missing" || knowledgeStatus === "error") && <a className="primary-button qa-recovery-link" href={`/knowledge?course=${encodeURIComponent(courseId)}`}>前往整理课程资料</a>}{examples.map((example) => <button key={example} onClick={() => editInput(example)}>{example}</button>)}</div> : messages.map((message) => <article className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <><ToolActivity steps={message.steps ?? []} streaming={isCurrentAssistantMessage(message)} />{message.process && <details className="assistant-process" open={shouldOpenProcess(isCurrentAssistantMessage(message))}><summary>模型处理过程 <small>非最终回答</small></summary><p>{message.process}</p></details>}</>}{message.content && (message.role === "assistant" ? <Markdown remarkPlugins={[remarkGfm, remarkCjkStrong]}>{message.content}</Markdown> : <p>{message.content}</p>)}{message.insufficient && <p className="insufficient">资料不足：当前可用资料无法支持这个问题。</p>}{message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}</article>)}</section>
-      <ChatComposer value={input} onChange={editInput} onSend={() => void send()} onStop={stopCurrentRun} allowWebSearch={allowWebSearch} onAllowWebSearchChange={setAllowWebSearch} disabled={composerState.disabled || sessionTurnStatus !== "idle"} placeholder={composerPlaceholder} streaming={streaming} />
+        {messages.length === 0 ? <div className="qa-welcome"><h1>{!coursesLoaded ? "正在加载课程资料…" : currentCourse ? `你好，准备学习 ${currentCourse.name}` : "选择一门课程开始答疑"}</h1><p>{knowledgeStatus === "missing" || knowledgeStatus === "error" ? notice : "我会优先依据当前已发布的课程资料作答，并附上可核查的引用。"}</p>{courseId && (knowledgeStatus === "missing" || knowledgeStatus === "error") && <a className="primary-button qa-recovery-link" href={`/knowledge?course=${encodeURIComponent(courseId)}`}>前往整理课程资料</a>}{examples.map((example) => <button key={example} onClick={() => editInput(example)}>{example}</button>)}</div> : messages.map((message) => {
+          const webSearchFailed = message.steps?.some((step) => step.label === "搜索网络" && step.status === "failed");
+          const webSearchRan = message.steps?.some((step) => step.label === "搜索网络");
+          const insufficientText = webSearchFailed
+            ? "资料不足：课程资料未覆盖该问题，且本次联网检索失败（请检查网络或 Python ddgs 环境配置）。"
+            : webSearchRan
+              ? "资料不足：当前课程资料与公开网页检索结果均无法支持该问题。"
+              : allowWebSearch && webSearchEnabled
+                ? "资料不足：当前可用资料无法支持这个问题（仅在需要外部公开信息时按需触发联网检索；课程内部规定与讲义请前往课程资料库补充）。"
+                : "资料不足：当前可用资料无法支持这个问题。";
+          return <article className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <><ToolActivity steps={message.steps ?? []} streaming={isCurrentAssistantMessage(message)} />{message.process && <details className="assistant-process" open={shouldOpenProcess(isCurrentAssistantMessage(message))}><summary>模型处理过程 <small>非最终回答</small></summary><p>{message.process}</p></details>}</>}{message.content && (message.role === "assistant" ? <RichMarkdown cjkStrong>{message.content}</RichMarkdown> : <p>{message.content}</p>)}{message.insufficient && <p className="insufficient">{insufficientText}</p>}{message.citations?.map((citation) => <button className="citation" key={citation.type === "knowledge" ? `${citation.path}-${citation.startLine}` : `${citation.sourceId}-${citation.startLine}`} onClick={() => void openCitation(citation)}>{citation.type === "knowledge" ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}` : `${citation.title || new URL(citation.url).hostname} · 网络来源`}</button>)}</article>;
+        })}</section>
+      <ChatComposer value={input} onChange={editInput} onSend={() => void send()} onStop={stopCurrentRun} allowWebSearch={allowWebSearch} onAllowWebSearchChange={handleAllowWebSearchChange} webSearchEnabled={webSearchEnabled} disabled={composerState.disabled || sessionTurnStatus !== "idle"} placeholder={composerPlaceholder} streaming={streaming} />
     </section>
-    {source?.citation.type === "knowledge" && <aside className="source-drawer" aria-label="引用原文"><button onClick={() => setSource(undefined)} aria-label="关闭原文">×</button><h2>{source.citation.path.split("/").at(-1)}</h2><p className="source-drawer-range">L{source.citation.startLine}–L{source.citation.endLine}</p><div className="source-drawer-body"><Markdown remarkPlugins={[remarkGfm, remarkCjkStrong]} components={{ img: ({ alt }) => <>{alt}</>, a: ({ children }) => <>{children}</> }}>{source.content}</Markdown></div></aside>}
+    {source?.citation.type === "knowledge" && (() => {
+      const citation = source.citation;
+      return <aside className="source-drawer" aria-label="引用原文"><button onClick={() => setSource(undefined)} aria-label="关闭原文">×</button><h2>{citation.path.split("/").at(-1)}</h2><div className="source-drawer-meta"><p className="source-drawer-range">L{citation.startLine}–L{citation.endLine}</p>{courseId && <button type="button" className="source-drawer-edit-link" onClick={() => navigateWithinApp(withCourseQuery(`/knowledge?path=${encodeURIComponent(citation.path)}`, courseId))}>在资料库中查看 / 编辑</button>}</div><div className="source-drawer-body"><RichMarkdown cjkStrong components={{ img: ({ alt }) => <>{alt}</>, a: ({ children }) => <>{children}</> }}>{source.content}</RichMarkdown></div></aside>;
+    })()}
     <PromptDialog
       open={Boolean(sessionToRename)}
       title="重命名会话"

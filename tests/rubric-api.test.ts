@@ -418,4 +418,77 @@ describe("rubric HTTP API", () => {
     expect(invalid.json()).toMatchObject({ code: "RUBRIC_VALIDATION_FAILED" });
     await app.close();
   });
+
+  it("reads assignment source content and updates an unstarted assignment in place", async () => {
+    const app = await serverForTest();
+    const created = (await app.inject({
+      method: "POST",
+      url: "/api/rubrics/assignments",
+      payload: {
+        title: "初版作业",
+        totalScore: 100,
+        requirements: "初版要求",
+        sources: [{ role: "note", name: "说明.md", content: "初始参考内容" }],
+      },
+    })).json() as { id: string; sources: Array<{ id: string }> };
+
+    const sourceResponse = await app.inject({
+      method: "GET",
+      url: `/api/rubrics/assignments/${created.id}/sources/${created.sources[0]!.id}`,
+    });
+    expect(sourceResponse.statusCode).toBe(200);
+    expect(sourceResponse.json()).toMatchObject({ name: "说明.md", content: "初始参考内容" });
+
+    const updatedResponse = await app.inject({
+      method: "PUT",
+      url: `/api/rubrics/assignments/${created.id}`,
+      payload: {
+        title: "修改后作业",
+        totalScore: 120,
+        requirements: "修改后要求",
+        sources: [{ role: "rubric_draft", name: "标准.md", content: "新评分标准" }],
+      },
+    });
+    expect(updatedResponse.statusCode).toBe(200);
+    expect(updatedResponse.json()).toMatchObject({
+      id: created.id,
+      title: "修改后作业",
+      totalScore: 120,
+      requirements: "修改后要求",
+      sources: [expect.objectContaining({ name: "标准.md" })],
+    });
+    expect((await app.inject({ method: "GET", url: "/api/rubrics/assignments" })).json()).toHaveLength(1);
+    await app.close();
+  });
+
+  it("keeps original source files intact if assignment metadata write fails during update", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "rubric-update-safety-"));
+    roots.push(root);
+    const service = new RubricService(root);
+    const created = await service.createAssignment({
+      title: "初始任务",
+      totalScore: 100,
+      requirements: "要求A",
+      sources: [
+        { role: "rubric_draft", name: "draft1.md", content: "原始资料一" },
+        { role: "note", name: "note2.md", content: "原始资料二" },
+      ],
+    });
+    const spy = vi.spyOn(service as unknown as { writeAssignment: (a: unknown) => Promise<void> }, "writeAssignment")
+      .mockRejectedValueOnce(new Error("simulated disk failure"));
+
+    await expect(service.updateAssignment(created.id, {
+      title: "新标题",
+      totalScore: 100,
+      requirements: "新要求",
+      sources: [{ role: "note", name: "new.md", content: "覆盖资料" }],
+    })).rejects.toThrow("simulated disk failure");
+    spy.mockRestore();
+
+    const restored = await service.getAssignment(created.id);
+    expect(restored.title).toBe("初始任务");
+    expect(restored.sources).toHaveLength(2);
+    expect(await service.readSource(created.id, created.sources[0]!.id)).toBe("原始资料一");
+    expect(await service.readSource(created.id, created.sources[1]!.id)).toBe("原始资料二");
+  });
 });

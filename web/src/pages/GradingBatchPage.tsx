@@ -279,8 +279,9 @@ export function GradingBatchPage() {
       }
     });
   }, [selectedId]);
+  const pollingBatch = detail ? shouldPollBatch(detail) : false;
   useEffect(() => {
-    if (!detail || !shouldPollBatch(detail)) return;
+    if (!detail?.id || !pollingBatch) return;
     return startSerialPolling(
       async () => {
         const next = await refreshDetail(detail.id);
@@ -291,7 +292,7 @@ export function GradingBatchPage() {
         onError: (error) => setNotice((error as Error).message),
       },
     );
-  }, [detail?.id, detail?.status, rubricKey]);
+  }, [detail?.id, pollingBatch, rubricKey]);
   useEffect(() => {
     if (!uploadDraft || !shouldPollBatchUpload(uploadDraft)) return;
     return startSerialPolling(
@@ -766,7 +767,7 @@ export function GradingBatchPage() {
               {files.length > 0 && <small className="batch-file-preview">{files.slice(0, 3).map((file) => file.name).join("、")}{files.length > 3 ? ` 等 ${files.length} 份` : ""}</small>}
             </label>
             <p className="batch-naming-hint">
-              推荐文件命名格式：<code>学号_姓名_作业名.docx</code>（例如 <code>20230105_陈七_需求分析报告.docx</code>），上传时将自动提取学号与姓名。
+              推荐文件命名格式：<code>学号_姓名_作业名.docx</code>（例如 <code>20230105_陈七_需求分析报告.docx</code>）。若文件名缺少学号或姓名，系统将自动读取正文补充识别。
             </p>
           </section>
 
@@ -799,7 +800,7 @@ export function GradingBatchPage() {
           </section>
 
           <footer className="batch-guided-footer">
-            {(!selectedRubric || files.length < 1 || files.length > 120) ? <span className="inline-requirement-hint">{!selectedRubric ? "请先在第 1 步选择冻结评分标准" : files.length > 120 ? "单批次最多支持 120 份报告，请减少文件数" : "请在第 2 步选择至少 1 份学生报告"}</span> : <span className="batch-ready-hint">已就绪，点击后将上传并逐份识别学生姓名与学号</span>}
+            {(!selectedRubric || files.length < 1 || files.length > 120) ? <span className="inline-requirement-hint">{!selectedRubric ? "请先在第 1 步选择冻结评分标准" : files.length > 120 ? "单批次最多支持 120 份报告，请减少文件数" : "请在第 2 步选择至少 1 份学生报告"}</span> : <span className="batch-ready-hint">已就绪，点击后将上传并自动从文件名或正文提取学生姓名与学号</span>}
             <button className="primary-button" disabled={busy || !selectedRubric || files.length < 1 || files.length > 120} type="submit">{busy ? "正在上传报告…" : "下一步：上传并准备批次"}</button>
           </footer>
         </form>}

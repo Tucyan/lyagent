@@ -162,4 +162,105 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
     expect(sidebarTexts).toContain("进程与线程对比");
   });
+
+  it("renders inline and block LaTeX formulas via KaTeX in AnnotatedSubmissionViewer", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        createElement(AnnotatedSubmissionViewer, {
+          sessionId: "s-latex",
+          markdown: "内联公式 $x^2 + y^2 = z^2$ 与块级公式：\n\n$$\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n$$\n",
+        }),
+      );
+    });
+    expect(container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector(".katex-display")).not.toBeNull();
+  });
+
+  it("preserves line numbers and highlights standalone display equations as grading evidence", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        createElement(AnnotatedSubmissionViewer, {
+          sessionId: "s-latex-jump",
+          markdown: [
+            "# 公式推导",
+            "",
+            "$$",
+            "E = mc^2",
+            "$$",
+            "",
+            "结论部分。",
+          ].join("\n"),
+          activeTarget: {
+            key: "math-1",
+            kind: "text",
+            path: "submission-v1.md",
+            startLine: 3,
+            endLine: 5,
+            quote: "E = mc^2",
+            itemLabel: "质能公式",
+            nonce: 1,
+          },
+        }),
+      );
+    });
+    const highlighted = container.querySelector<HTMLElement>(".math-block-wrapper.annotated-md-block.is-highlighted");
+    expect(highlighted).not.toBeNull();
+    expect(highlighted?.getAttribute("data-line")).toBe("3");
+    expect(highlighted?.getAttribute("data-end-line")).toBe("5");
+    expect(highlighted?.querySelector(".katex-display")).not.toBeNull();
+  });
+
+  it("ignores stale course session refreshes when switching courses in StudentQaPage", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let resolveCourseASessions!: (res: Response) => void;
+    const courseASessionsPending = new Promise<Response>((resolve) => { resolveCourseASessions = resolve; });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/student/courses/c-a/quota") {
+          return Response.json({ role: "student", modelConfigured: true, webSearchAvailable: false, quota: { emergencyQaPaused: false, dailyUsed: 0, dailyRemaining: 10, totalUsed: 0, totalRemaining: 10, perMinuteLimit: 10 } });
+        }
+        if (url === "/api/student/courses/c-a/sessions") return courseASessionsPending;
+        if (url === "/api/student/courses/c-a/tree") return Response.json({ documents: [] });
+        if (url === "/api/student/courses/c-b/quota") {
+          return Response.json({ role: "student", modelConfigured: true, webSearchAvailable: false, quota: { emergencyQaPaused: false, dailyUsed: 0, dailyRemaining: 10, totalUsed: 0, totalRemaining: 10, perMinuteLimit: 10 } });
+        }
+        if (url === "/api/student/courses/c-b/sessions") {
+          return Response.json({ sessions: [{ id: "sb-1", releaseId: "rb-1", summary: "课程B专属会话", updatedAt: "2026-11-30T10:00:00Z" }] });
+        }
+        if (url === "/api/student/courses/c-b/tree") return Response.json({ documents: [] });
+        if (url === "/api/student/courses/c-b/sessions/sb-1") {
+          return Response.json({ id: "sb-1", releaseId: "rb-1", messages: [] });
+        }
+        throw new Error(`Unexpected student API call: ${url}`);
+      }),
+    );
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(StudentQaPage, { courseId: "c-a", courseName: "课程A" }));
+    });
+    await act(async () => {
+      root!.render(createElement(StudentQaPage, { courseId: "c-b", courseName: "课程B" }));
+    });
+    await act(async () => {
+      resolveCourseASessions(Response.json({ sessions: [{ id: "sa-stale", releaseId: "ra-1", summary: "课程A陈旧会话", updatedAt: "2026-11-30T12:00:00Z" }] }));
+    });
+
+    const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+    expect(sidebarTexts).toContain("课程B专属会话");
+    expect(sidebarTexts).not.toContain("课程A陈旧会话");
+  });
 });

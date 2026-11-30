@@ -6,9 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
-import Markdown from "react-markdown";
+import { RichMarkdown } from "../components/RichMarkdown";
 import { SubmissionMarkdown } from "../components/grading/SubmissionMarkdown.js";
-import remarkGfm from "remark-gfm";
 import { consumeSse } from "../lib/consume-sse";
 import { ApiError, apiErrorFromResponse, withJsonHeaders, apiFetch, userErrorMessage, rubricProblemMessage } from "../lib/api";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
@@ -1364,7 +1363,7 @@ export function ConversationBubble({
   return (
     <article className={`grading-message ${message.role}`}>
       <div>
-        <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+        <RichMarkdown>{message.content}</RichMarkdown>
         {message.options && message.options.length > 0 && (canAnswer ? (
           <div className="preview-actions">
             {message.options.map((option) => (
@@ -1406,7 +1405,7 @@ function LiveBubble({ message }: { message: LiveGradingMessage }) {
         </details>
         <ToolList tools={message.tools} />
         {message.content && (
-          <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+          <RichMarkdown>{message.content}</RichMarkdown>
         )}
       </div>
     </article>

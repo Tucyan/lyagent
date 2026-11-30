@@ -153,5 +153,15 @@ describe("batch grading page model", () => {
     });
     expect(sortBatchReviewJobs(jobs, "confidence_asc").map((j) => j.id)).toEqual(["j2", "j3", "j1", "j4"]);
     expect(sortBatchReviewJobs(jobs, "score_asc").map((j) => j.id)).toEqual(["j2", "j1", "j3", "j4"]);
+    expect(shouldPollBatch({
+      status: "completed",
+      counts: { running: 0 },
+      jobs: [{ status: "completed" }, { status: "running" }],
+    })).toBe(true);
+    expect(shouldPollBatch({
+      status: "completed",
+      counts: { running: 0 },
+      jobs: [{ status: "completed" }],
+    })).toBe(false);
   });
 });

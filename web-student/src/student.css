@@ -926,3 +926,16 @@
     border-top: 1px solid var(--border-subtle);
   }
 }
+
+.source-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}

@@ -136,8 +136,15 @@ export function batchActions(batch: { status: string; totalJobs: number; counts:
   };
 }
 
-export function shouldPollBatch(batch: { status: string; counts: Pick<BatchJobCounts, "running"> }): boolean {
-  return batch.status === "running" || (batch.status === "paused" && batch.counts.running > 0);
+export function shouldPollBatch(batch: {
+  status: string;
+  counts: Pick<BatchJobCounts, "running">;
+  jobs?: Array<{ status: string }>;
+}): boolean {
+  if (batch.status === "running") return true;
+  const hasRunningJobs = batch.counts.running > 0 || Boolean(batch.jobs?.some((job) => job.status === "running"));
+  if (batch.status === "paused") return hasRunningJobs;
+  return hasRunningJobs;
 }
 
 export function shouldPollBatchUpload(upload: { status: string; items: Array<{ status: string }> }): boolean {

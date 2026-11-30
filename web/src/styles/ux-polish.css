@@ -261,15 +261,17 @@ textarea:focus-visible {
   z-index: auto;
 }
 
-/* Toast notifications (top-right so bottom composers and primary actions are never covered) */
+/* Toast notifications (top-center so top-right toolbar buttons and bottom composers stay unobstructed) */
 .toast-viewport {
   position: fixed;
-  top: 16px;
-  right: 20px;
+  top: 12px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
   z-index: 80;
   display: grid;
   gap: 10px;
-  width: min(400px, calc(100vw - 32px));
+  width: min(380px, calc(100vw - 32px));
   pointer-events: none;
 }
 
@@ -853,6 +855,10 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
+.batch-status {
+  white-space: nowrap;
+}
+
 .batch-status.completed {
   color: var(--color-success-text);
   background: var(--color-success-bg);
@@ -860,11 +866,16 @@ textarea:focus-visible {
 
 .batch-job-table {
   max-height: min(62vh, 520px);
+  overflow-x: auto;
 }
 
 .batch-job-table table {
-  min-width: 0;
+  min-width: 680px;
   width: 100%;
+}
+
+.batch-job-table th {
+  white-space: nowrap;
 }
 
 .batch-job-table th,
@@ -5363,9 +5374,16 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 /* Fullscreen Side-by-Side Edit + Live Preview */
+.rubric-step2-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .rubric-fullscreen-edit-split {
   display: grid;
-  grid-template-columns: minmax(420px, 1.05fr) minmax(380px, 0.95fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   gap: 20px;
   align-items: start;
   width: min(1440px, 100%);
@@ -5386,12 +5404,19 @@ fieldset.rubric-guided-field.is-ready {
 
 .rubric-fullscreen-preview-pane .rubric-document {
   width: 100%;
+  margin-top: 0;
   padding: 20px 22px !important;
 }
 
-@media (max-width: 1024px) {
+.rubric-fullscreen-edit-pane .rubric-structured-editor {
+  width: 100%;
+  margin-top: 0;
+}
+
+@media (max-width: 760px) {
   .rubric-fullscreen-edit-split {
     grid-template-columns: 1fr;
+    height: auto !important;
   }
   .rubric-fullscreen-preview-pane {
     position: static;
@@ -5481,7 +5506,22 @@ fieldset.rubric-guided-field.is-ready {
 /* Independent Scrollable Split Panes in Fullscreen Edit Mode */
 .rubric-preview-panel.fullscreen:has(.rubric-fullscreen-edit-split) .rubric-preview-body {
   overflow: hidden;
-  padding: 16px 28px;
+  padding: 16px 28px !important;
+}
+
+@media (max-width: 760px) {
+  .rubric-preview-panel.fullscreen:has(.rubric-fullscreen-edit-split) .rubric-preview-body {
+    overflow-y: auto;
+    padding: 12px 16px 24px !important;
+  }
+
+  .rubric-preview-panel.fullscreen .rubric-fullscreen-edit-pane,
+  .rubric-preview-panel.fullscreen .rubric-fullscreen-preview-pane {
+    height: auto;
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
 }
 
 .rubric-preview-panel.fullscreen .rubric-fullscreen-edit-split {
@@ -5948,18 +5988,20 @@ fieldset.rubric-guided-field.is-ready {
   gap: 12px;
 }
 
-/* Dual-pane fullscreen preview in single grading */
+/* Dual-pane fullscreen preview in single grading and rubric design */
+.rubric-preview-panel.fullscreen,
 .grading-preview.fullscreen {
   z-index: 60;
   border-left: 0;
 }
 
+.rubric-page > .modal-backdrop,
 .grading-page > .modal-backdrop,
 .batch-review-page > .modal-backdrop {
   z-index: 70;
 }
 
-.admin-shell:has(.grading-preview.fullscreen, .batch-review-main.is-fullscreen) :is(.admin-nav, .admin-menu-toggle) {
+.admin-shell:has(.grading-preview.fullscreen, .batch-review-main.is-fullscreen, .rubric-preview-panel.fullscreen) :is(.admin-nav, .admin-menu-toggle) {
   visibility: hidden;
 }
 
@@ -7316,4 +7358,60 @@ details.review-alert.review-completed[open] > summary strong::before {
     overflow-y: visible;
     padding-right: 0;
   }
+}
+
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.danger-outline-button {
+  color: var(--color-danger-text, #9c3434);
+  border-color: var(--color-danger-border, #e5b8b8);
+  background: var(--color-danger-bg, #fdeaea);
+}
+
+.danger-outline-button:hover:not(:disabled) {
+  background: #fbd9d9;
+  border-color: #d68c8c;
+}
+
+.source-drawer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.source-drawer-range {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.source-drawer-edit-link {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.source-drawer-edit-link:hover {
+  background: #e1ecfc;
+}
+
+.rubric-step2-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
 }

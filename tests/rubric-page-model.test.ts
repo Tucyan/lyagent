@@ -10,7 +10,8 @@ describe("rubric page selection", () => {
     expect(source).toContain('api<Course[]>("/api/courses")');
     expect(source).toContain("resolveActiveCourseId");
     expect(source).toContain("当前课程");
-    expect(source).toContain('JSON.stringify({ courseId, title');
+    expect(source).toContain("courseId,");
+    expect(source).toContain("JSON.stringify(payload)");
   });
 
   it("reads the selected assignment ID from the session link", () => {

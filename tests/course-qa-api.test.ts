@@ -249,4 +249,68 @@ describe("course QA API", () => {
     expect(noModel.statusCode).toBe(503);
     await app.close();
   });
+
+  it("keeps second turn answerInProgress active when first turn title generation finishes", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-turn-race-"));
+    roots.push(root);
+    let signalTitleGen!: () => void;
+    const titleGenStarted = new Promise<void>((resolve) => { signalTitleGen = resolve; });
+    let releaseTitleGen!: () => void;
+    const titleGenGate = new Promise<void>((resolve) => { releaseTitleGen = resolve; });
+    let signalTurn2!: () => void;
+    const turn2Started = new Promise<void>((resolve) => { signalTurn2 = resolve; });
+    let releaseTurn2!: () => void;
+    const turn2Gate = new Promise<void>((resolve) => { releaseTurn2 = resolve; });
+    let callCount = 0;
+
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
+      courseQaAgentFactory: () => ({
+        answer: async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return { answer: "首轮回答", citations: [], insufficient: false };
+          }
+          signalTurn2();
+          await turn2Gate;
+          return { answer: "次轮回答", citations: [], insufficient: false };
+        },
+      }),
+      qaSessionTitleGenerator: async () => {
+        signalTitleGen();
+        await titleGenGate;
+        return "首轮命名";
+      },
+    });
+    const course = await publishedCourse(app);
+    const session = (await app.inject({ method: "POST", url: `/api/courses/${course.id}/qa/sessions` })).json() as { id: string };
+
+    const turn1Promise = app.inject({
+      method: "POST",
+      url: `/api/courses/${course.id}/qa/sessions/${session.id}/messages/stream`,
+      payload: { question: "第一轮问题" },
+    });
+    await titleGenStarted;
+
+    const turn2Promise = app.inject({
+      method: "POST",
+      url: `/api/courses/${course.id}/qa/sessions/${session.id}/messages/stream`,
+      payload: { question: "第二轮问题" },
+    });
+    await turn2Started;
+
+    releaseTitleGen();
+    await turn1Promise;
+
+    const sessionState = (await app.inject({
+      method: "GET",
+      url: `/api/courses/${course.id}/qa/sessions/${session.id}`,
+    })).json() as { answerInProgress: boolean };
+    expect(sessionState.answerInProgress).toBe(true);
+
+    releaseTurn2();
+    await turn2Promise;
+    await app.close();
+  });
 });

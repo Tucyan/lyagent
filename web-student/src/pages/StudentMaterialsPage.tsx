@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { RichMarkdown } from "../components/RichMarkdown";
 import { StudentApiError, studentJson } from "../lib/api";
 
 interface KnowledgeDoc {
@@ -260,12 +259,11 @@ export function StudentMaterialsPage({ courseId }: { courseId: string }) {
           {selectedPath ? (
             <div className="st-reader-body">
               <div className="markdown-body st-reader-prose">
-                <Markdown
-                  remarkPlugins={[remarkGfm]}
+                <RichMarkdown
                   urlTransform={(url) => resolveReleaseAssetUrl(url, courseId, releaseId, selectedPath)}
                 >
                   {content}
-                </Markdown>
+                </RichMarkdown>
               </div>
             </div>
           ) : (

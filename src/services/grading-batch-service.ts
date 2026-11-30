@@ -281,7 +281,11 @@ export class GradingBatchService {
   }
 
   async getBatch(batchId: string): Promise<GradingBatchDetail> {
-    const jobs = await Promise.all(this.listJobs(batchId).map(async (job) => {
+    const { summary, rawJobs } = this.database.transaction(() => ({
+      summary: this.getBatchSummarySync(batchId),
+      rawJobs: this.listJobs(batchId),
+    }))();
+    const jobs = await Promise.all(rawJobs.map(async (job) => {
       const source = await this.dependencies.readResult(job.sessionId);
       if (!source) return job;
       const result = source.result as {
@@ -292,9 +296,10 @@ export class GradingBatchService {
       if (typeof result.score?.earned !== "number" || typeof result.score.possible !== "number"
         || typeof result.confidence?.overall !== "number" || typeof result.confidence.minimum !== "number"
         || typeof result.confidence.lowCount !== "number") return job;
+      const promotedCompleted = source.reviewStatus === "confirmed" && job.status === "needs_review";
       return {
         ...job,
-        ...(source.reviewStatus === "confirmed" && job.status === "needs_review" ? { status: "completed" as const } : {}),
+        ...(promotedCompleted ? { status: "completed" as const } : {}),
         score: { earned: result.score.earned, possible: result.score.possible },
         confidence: {
           overall: result.confidence.overall,
@@ -310,7 +315,11 @@ export class GradingBatchService {
         resultVersion: source.version,
       };
     }));
-    return { ...(await this.getBatchSummary(batchId)), jobs };
+    const counts = Object.fromEntries(ALL_JOB_STATUSES.map((status) => [status, 0])) as Record<GradingBatchJobStatus, number>;
+    for (const job of jobs) {
+      counts[job.status] = (counts[job.status] ?? 0) + 1;
+    }
+    return { ...summary, counts, totalJobs: jobs.length, jobs };
   }
 
   async renameBatch(batchId: string, title: string): Promise<GradingBatch> {
@@ -730,12 +739,20 @@ export class GradingBatchService {
   }
 
   private async getBatchSummary(batchId: string): Promise<GradingBatch> {
+    return this.getBatchSummarySync(batchId);
+  }
+
+  private getBatchSummarySync(batchId: string): GradingBatch {
     const row = this.database.prepare("SELECT * FROM grading_batches WHERE id = ?").get(batchId) as BatchRow | undefined;
     if (!row) throw new GradingBatchError("Grading batch was not found");
-    return this.batchFromRow(row);
+    return this.batchFromRowSync(row);
   }
 
   private async batchFromRow(row: BatchRow): Promise<GradingBatch> {
+    return this.batchFromRowSync(row);
+  }
+
+  private batchFromRowSync(row: BatchRow): GradingBatch {
     const counts = Object.fromEntries(ALL_JOB_STATUSES.map((status) => [status, 0])) as Record<GradingBatchJobStatus, number>;
     const sessionColumns = this.database
       .prepare("PRAGMA table_info(grading_sessions)")

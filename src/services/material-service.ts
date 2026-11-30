@@ -198,8 +198,12 @@ export class MaterialService {
   async createImport(courseId: string, files: Array<{ relativePath: string; content: string }>): Promise<ImportRecord> {
     await this.getCourse(courseId);
     if (files.length === 0 || files.length > 200) throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
-    const sourceFiles = [...new Set(files.map((file) => file.relativePath))].sort();
+    const normalizedPaths = files.map((file) => file.relativePath.replaceAll("\\", "/"));
+    const sourceFiles = [...new Set(normalizedPaths)].sort();
     if (sourceFiles.length !== files.length) throw new KnowledgeReleaseError("An import cannot contain duplicate paths");
+    if (new Set(normalizedPaths.map((p) => p.toLowerCase())).size !== files.length) {
+      throw new KnowledgeReleaseError("导入中存在仅大小写不同的重复文件路径");
+    }
     const totalSize = files.reduce((total, file) => total + Buffer.byteLength(file.content), 0);
     if (totalSize > 100 * 1024 * 1024) throw new KnowledgeReleaseError("Import exceeds the 100 MB limit");
 
@@ -323,6 +327,108 @@ export class MaterialService {
     const survivingSectionIds = new Set(documents.flatMap((document) => document.sectionIds));
     const survivingSections = imported.sections.filter((section) => survivingSectionIds.has(section.id));
     return this.renderPlan(courseId, importId, { documents }, nextContents, survivingSections);
+  }
+
+  async addFilesToDraft(
+    courseId: string,
+    importId: string,
+    expectedVersion: number,
+    files: Array<{ relativePath: string; content: string }>,
+  ): Promise<DraftSummary> {
+    const imported = await this.readImport(importId);
+    this.assertImportCourse(imported, courseId);
+    if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
+    if (files.length === 0) throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
+    const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
+    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+    if (draft.plan.documents.length + files.length > 200) {
+      throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
+    }
+
+    const existingPaths = new Set(draft.plan.documents.map((document) => document.path.replaceAll("\\", "/").toLowerCase()));
+    const addedPaths = new Set<string>();
+    const addedPathsLower = new Set<string>();
+    let addedBytes = 0;
+    for (const file of files) {
+      const normalized = file.relativePath.replaceAll("\\", "/");
+      const normalizedLower = normalized.toLowerCase();
+      validateDocumentPath(normalized);
+      if (addedPathsLower.has(normalizedLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${normalized}`);
+      if (existingPaths.has(normalizedLower)) throw new KnowledgeReleaseError(`草稿中已存在同名路径（请勿重名或仅改大小写）：${normalized}`);
+      const size = Buffer.byteLength(file.content);
+      if (size > 10 * 1024 * 1024) throw new KnowledgeReleaseError(`File is too large: ${normalized}`);
+      addedBytes += size;
+      addedPaths.add(normalized);
+      addedPathsLower.add(normalizedLower);
+    }
+
+    const existingContents = await Promise.all(
+      draft.plan.documents.map((document) => this.readDraftContent(courseId, importId, document.path)),
+    );
+    const existingBytes = existingContents.reduce((total, content) => total + Buffer.byteLength(content), 0);
+    if (existingBytes + addedBytes > 100 * 1024 * 1024) {
+      throw new KnowledgeReleaseError("Import exceeds the 100 MB limit");
+    }
+
+    const survivingSectionIds = new Set(draft.plan.documents.flatMap((document) => document.sectionIds));
+    const survivingSections = imported.sections.filter((section) => survivingSectionIds.has(section.id));
+    const usedSectionIds = new Set(survivingSections.map((section) => section.id));
+    const addedSections: SourceSection[] = [];
+    const addedDocs: KnowledgePlan["documents"] = [];
+    const addedContents: string[] = [];
+
+    for (const file of files) {
+      const normalized = file.relativePath.replaceAll("\\", "/");
+      const rawSections = splitSections(normalized, file.content);
+      const uniqueSections = rawSections.map((section, index) => {
+        let candidateId = section.id;
+        let suffix = 1;
+        while (usedSectionIds.has(candidateId)) {
+          candidateId = `${normalized}#v${draft.version + 1}-${index}-${suffix}`;
+          suffix += 1;
+        }
+        usedSectionIds.add(candidateId);
+        return { ...section, id: candidateId };
+      });
+      await this.filesystem.writeText(this.sourceFile(importId, normalized), file.content);
+      addedSections.push(...uniqueSections);
+      addedDocs.push({
+        path: normalized,
+        title: extractMarkdownTitle(file.content, normalized),
+        sectionIds: uniqueSections.map((section) => section.id),
+      });
+      addedContents.push(file.content);
+    }
+
+    const allSections = [...survivingSections, ...addedSections];
+    const allDocuments = [
+      ...draft.plan.documents.map((document) => ({ ...document, sectionIds: [...document.sectionIds] })),
+      ...addedDocs,
+    ];
+    const sourceFiles = [...new Set([...imported.sourceFiles, ...addedPaths])].sort();
+    await this.writeImport({
+      ...imported,
+      sourceFiles,
+      sections: allSections,
+      updatedAt: new Date().toISOString(),
+    });
+    return this.renderPlan(courseId, importId, { documents: allDocuments }, [...existingContents, ...addedContents], allSections);
+  }
+
+  async deleteDraft(courseId: string, importId: string): Promise<void> {
+    const imported = await this.readImport(importId);
+    this.assertImportCourse(imported, courseId);
+    if (imported.status === "published") {
+      throw new KnowledgeReleaseError("已发布的草稿记录不能删除");
+    }
+    const staging = this.stagingRelativeDirectory(courseId, importId);
+    if (await this.filesystem.directoryExists(staging)) {
+      await this.filesystem.removeDirectory(staging);
+    }
+    const importDir = `inbox/materials/${importId}`;
+    if (await this.filesystem.directoryExists(importDir)) {
+      await this.filesystem.removeDirectory(importDir);
+    }
   }
 
   async updateDraftContent(courseId: string, importId: string, expectedVersion: number, relativePath: string, content: string): Promise<DraftSummary> {
@@ -641,17 +747,26 @@ function splitSections(sourcePath: string, content: string): SourceSection[] {
   });
 }
 
+function extractMarkdownTitle(content: string, fallbackPath: string): string {
+  const heading = /^\uFEFF?(?:[ \t]*\r?\n)* {0,3}#{1,6}[ \t]+([^\r\n]+)/.exec(content)?.[1];
+  const cleaned = heading?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+  if (cleaned) return cleaned;
+  const base = path.posix.basename(fallbackPath, path.posix.extname(fallbackPath)).trim();
+  return base || path.posix.basename(fallbackPath);
+}
+
 function validatePlan(sections: readonly SourceSection[], plan: KnowledgePlan): KnowledgeTreeEntry[] {
   if (plan.documents.length === 0) throw new KnowledgeReleaseError("Knowledge plan must contain at least one document");
   const known = new Set(sections.map((section) => section.id));
   const assigned = new Set<string>();
-  const paths = new Set<string>();
+  const pathsLower = new Set<string>();
   const tree: KnowledgeTreeEntry[] = [];
   for (const document of plan.documents) {
     if (!document.title.trim()) throw new KnowledgeReleaseError("Document title is required");
     const documentPath = document.path.replaceAll("\\", "/");
-    if (paths.has(documentPath)) throw new KnowledgeReleaseError(`Duplicate target path: ${document.path}`);
-    paths.add(documentPath);
+    const documentPathLower = documentPath.toLowerCase();
+    if (pathsLower.has(documentPathLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${document.path}`);
+    pathsLower.add(documentPathLower);
     validateDocumentPath(documentPath);
     if (document.sectionIds.length === 0) throw new KnowledgeReleaseError(`Document ${document.path} has no source sections`);
     for (const sectionId of document.sectionIds) {

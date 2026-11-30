@@ -57,7 +57,8 @@ export interface BatchUploadSessionSummary {
 }
 
 export interface GradingBatchUploadDependencies {
-  resolveIdentity(input: { studentName: string; studentNumber: string; filename: string }): Promise<StudentIdentity>;
+  resolveIdentity(input: { studentName: string; studentNumber: string; filename: string; bodyExcerpt?: string }): Promise<StudentIdentity>;
+  extractBodyText?(input: { reportPath: string; filename: string; extension: string }): Promise<string | undefined>;
   createSession(input: {
     assignmentId: string;
     rubricVersion: number;
@@ -491,7 +492,37 @@ export class GradingBatchUploadService {
     let studentNumber = row.student_number ?? "";
     if (!studentName || !studentNumber) {
       try {
-        const identity = await this.dependencies.resolveIdentity({ studentName, studentNumber, filename: row.filename });
+        let identity: StudentIdentity;
+        try {
+          identity = await this.dependencies.resolveIdentity({ studentName, studentNumber, filename: row.filename });
+        } catch (error: unknown) {
+          if (
+            !(error instanceof StudentIdentityError)
+            || error.code !== "STUDENT_IDENTITY_NOT_FOUND"
+            || studentName
+            || studentNumber
+            || !this.dependencies.extractBodyText
+          ) {
+            throw error;
+          }
+          const extension = path.extname(row.filename).toLowerCase();
+          if (![".md", ".markdown", ".txt"].includes(extension)) {
+            this.updateStatus(row, "converting");
+          }
+          const reportPath = path.join(this.root, ...row.report_path.split("/"));
+          const bodyExcerpt = await this.dependencies.extractBodyText({
+            reportPath,
+            filename: row.filename,
+            extension,
+          }).catch(() => undefined);
+          if (!bodyExcerpt?.trim()) throw error;
+          identity = await this.dependencies.resolveIdentity({
+            studentName: "",
+            studentNumber: "",
+            filename: row.filename,
+            bodyExcerpt,
+          });
+        }
         studentName = identity.studentName;
         studentNumber = identity.studentNumber;
         this.database.prepare(

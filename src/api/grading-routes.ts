@@ -1,7 +1,7 @@
 import multipart from "@fastify/multipart";
 import { MultipartAttachmentBudget, rejectMultipartFile } from "./multipart-upload-budget.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -20,6 +20,7 @@ import {
   SubmissionAssetError,
 } from "../services/grading-session-service.js";
 import type { DocumentConversionClient } from "../services/document-conversion-client.js";
+import { convertBinaryDocumentToMarkdown } from "../services/document-markdown-converter.js";
 import type { SubmissionConversionOptions } from "../services/submission-conversion-service.js";
 import { SubmissionConversionService } from "../services/submission-conversion-service.js";
 import { SubmissionTitleService } from "../services/submission-title-service.js";
@@ -263,6 +264,23 @@ export function registerGradingApi(
       ...input,
       ...(options.identityClient ? { client: options.identityClient } : {}),
     }),
+    extractBodyText: async ({ reportPath, filename, extension }) => {
+      try {
+        if ([".md", ".markdown", ".txt"].includes(extension)) {
+          const text = await readFile(reportPath, "utf8");
+          return text.slice(0, 4000);
+        }
+        if (!options.conversionClient) return undefined;
+        const bytes = new Uint8Array(await readFile(reportPath));
+        const markdown = await convertBinaryDocumentToMarkdown(options.conversionClient, {
+          filename,
+          bytes,
+        });
+        return markdown.slice(0, 4000);
+      } catch {
+        return undefined;
+      }
+    },
     createSession: (input) => sessions.createSession(input),
     getSession: (id) => sessions.getSession(id),
     deleteSession: (id) => sessions.deleteSession(id),

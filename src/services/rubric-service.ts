@@ -125,6 +125,69 @@ export class RubricService {
   }
 
   async createAssignment(input: { courseId?: string; title: string; totalScore: number; requirements: string; sources: RubricSourceInput[] }): Promise<RubricAssignment> {
+    const validated = this.validateAssignmentInput(input);
+    const assignmentId = randomUUID();
+    const sources = await this.writeAssignmentSources(assignmentId, validated.sources);
+    const now = new Date().toISOString();
+    const assignment: RubricAssignment = {
+      id: assignmentId,
+      ...(input.courseId ? { courseId: input.courseId } : {}),
+      title: validated.title,
+      totalScore: validated.totalScore,
+      requirements: validated.requirements,
+      sources,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.writeAssignment(assignment);
+    return assignment;
+  }
+
+  async updateAssignment(
+    assignmentId: string,
+    input: { courseId?: string; title: string; totalScore: number; requirements: string; sources: RubricSourceInput[] },
+  ): Promise<RubricAssignment> {
+    return this.mutateAssignment(assignmentId, async () => {
+      const existing = await this.getAssignment(assignmentId);
+      if (await this.getDesignSession(assignmentId)) {
+        throw new RubricRequestError("评分制度已选择，无法直接覆盖基础信息");
+      }
+      if (await this.getDraftUnlocked(assignmentId)) {
+        throw new RubricRequestError("已有评分草稿，无法直接覆盖基础信息");
+      }
+      if ((await this.listVersions(assignmentId)).length > 0) {
+        throw new RubricRequestError("已有冻结版本，无法直接覆盖基础信息");
+      }
+      const validated = this.validateAssignmentInput(input);
+      const sources = await this.writeAssignmentSources(assignmentId, validated.sources);
+      const updated: RubricAssignment = {
+        ...existing,
+        ...(input.courseId ? { courseId: input.courseId } : {}),
+        title: validated.title,
+        totalScore: validated.totalScore,
+        requirements: validated.requirements,
+        sources,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        await this.writeAssignment(updated);
+      } catch (error) {
+        await Promise.allSettled(
+          sources.map((src) => this.filesystem.removeFile(this.sourceFile(assignmentId, src.id))),
+        );
+        throw error;
+      }
+      const newIds = new Set(sources.map((src) => src.id));
+      await Promise.allSettled(
+        existing.sources
+          .filter((src) => !newIds.has(src.id))
+          .map((src) => this.filesystem.removeFile(this.sourceFile(assignmentId, src.id))),
+      );
+      return updated;
+    });
+  }
+
+  private validateAssignmentInput(input: { title: string; totalScore: number; requirements: string; sources: RubricSourceInput[] }) {
     const title = input.title.trim();
     const requirements = input.requirements.trim();
     if (title.length === 0 || title.length > 120) throw new RubricRequestError("Assignment title must be between 1 and 120 characters");
@@ -136,23 +199,26 @@ export class RubricService {
     if (input.sources.length > 10) throw new RubricRequestError("An assignment can contain at most 10 source files");
     const totalBytes = input.sources.reduce((total, source) => total + Buffer.byteLength(source.content), 0);
     if (totalBytes > 5 * 1024 * 1024) throw new RubricRequestError("Rubric sources exceed the 5 MiB limit");
-
-    const assignmentId = randomUUID();
-    const sources: RubricSource[] = [];
     for (const source of input.sources) {
       if (source.role !== "rubric_draft" && source.role !== "note") throw new RubricRequestError("Rubric source role is invalid");
       const name = source.name.trim();
       const size = Buffer.byteLength(source.content);
       if (name.length === 0 || name.length > 160) throw new RubricRequestError("Rubric source name must be between 1 and 160 characters");
       if (size > 1024 * 1024) throw new RubricServiceError(`Rubric source is too large: ${name}`);
+    }
+    return { title, totalScore: input.totalScore, requirements, sources: input.sources };
+  }
+
+  private async writeAssignmentSources(assignmentId: string, inputs: RubricSourceInput[]): Promise<RubricSource[]> {
+    const sources: RubricSource[] = [];
+    for (const source of inputs) {
+      const name = source.name.trim();
+      const size = Buffer.byteLength(source.content);
       const stored: RubricSource = { id: randomUUID(), role: source.role, name, size };
       await this.filesystem.writeText(this.sourceFile(assignmentId, stored.id), source.content);
       sources.push(stored);
     }
-    const now = new Date().toISOString();
-    const assignment: RubricAssignment = { id: assignmentId, ...(input.courseId ? { courseId: input.courseId } : {}), title, totalScore: input.totalScore, requirements, sources, createdAt: now, updatedAt: now };
-    await this.writeAssignment(assignment);
-    return assignment;
+    return sources;
   }
 
   async listAssignments(filter: { courseId?: string } = {}): Promise<RubricAssignment[]> {

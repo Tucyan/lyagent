@@ -700,4 +700,42 @@ describe("GradingBatchUploadService", () => {
     expect((await service.getUpload(draft.id)).items[0]!.status).toBe("ready");
     service.close();
   });
+
+  it("extracts student identity from report body when filename has no identity", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-body-identity-"));
+    roots.push(root);
+    const deps = dependencies();
+    const resolveIdentity = vi.fn(async (input: { studentName: string; studentNumber: string; filename: string; bodyExcerpt?: string }) => {
+      if (input.bodyExcerpt?.includes("20240099")) {
+        return { studentName: "陈七", studentNumber: "20240099" };
+      }
+      throw new StudentIdentityError("无法从标准文件名识别学生", "STUDENT_IDENTITY_NOT_FOUND");
+    });
+    const extractBodyText = vi.fn(async () => "# 课程论文\n姓名：陈七\n学号：20240099\n");
+    const service = new GradingBatchUploadService(root, {
+      ...deps.value,
+      resolveIdentity,
+      extractBodyText,
+    });
+    const draft = await service.createUpload({
+      title: "正文身份识别",
+      assignmentId: "11111111-1111-4111-8111-111111111111",
+      rubricVersion: 1,
+      concurrency: 1,
+      items: [{ filename: "论文终稿.md" }],
+    });
+    await service.storeItemFile(draft.id, draft.items[0]!.id, {
+      filename: "论文终稿.md",
+      bytes: new TextEncoder().encode("# 课程论文\n姓名：陈七\n学号：20240099\n"),
+      assets: [],
+    });
+
+    await service.processItem(draft.id, draft.items[0]!.id);
+    const ready = (await service.getUpload(draft.id)).items[0]!;
+
+    expect(extractBodyText).toHaveBeenCalledTimes(1);
+    expect(resolveIdentity).toHaveBeenCalledTimes(2);
+    expect(ready).toMatchObject({ status: "ready", studentName: "陈七", studentNumber: "20240099" });
+    service.close();
+  });
 });

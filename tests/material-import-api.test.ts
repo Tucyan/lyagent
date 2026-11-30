@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { zipSync } from "fflate";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 
@@ -259,5 +260,140 @@ describe("material import API", () => {
     expect(deletedCourse.statusCode).toBe(204);
     expect((await app.inject({ method: "GET", url: "/api/courses?includeArchived=true" })).json()).toEqual([]);
     await app.close();
+  });
+
+  it("appends files to an active draft, deletes a draft, and converts docx via Docling", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-draft-ops-"));
+    roots.push(root);
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => ({
+        documents: sections.map((section, idx) => ({
+          path: `doc-${idx + 1}.md`,
+          title: `文档 ${idx + 1}`,
+          sectionIds: [section.id],
+        })),
+      }),
+      conversionClient: {
+        async health() { return { version: "test" }; },
+        async submit() { return { taskId: "task-doc-1" }; },
+        async status() { return { status: "completed" }; },
+        async result() {
+          return {
+            kind: "document",
+            markdown: "# 讲义标题\n\n![流程图](assets/flow.png)\n\n正文包含 $E=mc^2$。",
+            assets: [{ path: "assets/flow.png", bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }],
+          };
+        },
+      },
+    });
+    try {
+      const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "编译原理" } })).json() as { id: string };
+      const imported = (await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports`,
+        payload: { files: [{ relativePath: "ch1.md", content: "# 第一章\n词法分析" }] },
+      })).json() as { id: string; draftVersion: number };
+
+      const appended = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports/${imported.id}/files`,
+        payload: {
+          expectedVersion: imported.draftVersion,
+          files: [{ relativePath: "ch2.md", content: "# 第二章\n语法分析" }],
+        },
+      });
+      expect(appended.statusCode).toBe(200);
+      expect(appended.json()).toMatchObject({
+        version: 2,
+        tree: expect.arrayContaining([
+          expect.objectContaining({ path: "doc-1.md" }),
+          expect.objectContaining({ path: "ch2.md" }),
+        ]),
+      });
+      expect((await app.inject({ method: "GET", url: `/api/courses/${course.id}/drafts` })).json()).toHaveLength(1);
+
+      const boundary = "----vitest-docling-boundary";
+      const docxBytes = Buffer.from(zipSync({
+        "[Content_Types].xml": new TextEncoder().encode("<Types/>"),
+        "word/document.xml": new TextEncoder().encode("<document/>"),
+      }));
+      const multipartBody = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="lecture.docx"\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n`),
+        docxBytes,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      const converted = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/convert-documents`,
+        headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+        payload: multipartBody,
+      });
+      expect(converted.statusCode, converted.body).toBe(200);
+      const convertedJson = converted.json() as { files: Array<{ relativePath: string; content: string }> };
+      expect(convertedJson.files).toHaveLength(1);
+      expect(convertedJson.files[0]).toMatchObject({
+        relativePath: "lecture.md",
+      });
+      expect(convertedJson.files[0]!.content).toContain("# 讲义标题");
+      expect(convertedJson.files[0]!.content).toContain("[附图：流程图]");
+      expect(convertedJson.files[0]!.content).toContain("$E=mc^2$");
+
+      const removed = await app.inject({ method: "DELETE", url: `/api/courses/${course.id}/imports/${imported.id}` });
+      expect(removed.statusCode).toBe(200);
+      expect(removed.json()).toEqual({ deleted: true });
+      expect((await app.inject({ method: "GET", url: `/api/courses/${course.id}/drafts` })).json()).toEqual([]);
+
+      // Case-insensitive conflict check & large (>1.15 MB) import & .markdown conversion
+      const caseImport = (await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports`,
+        payload: { files: [{ relativePath: "Lesson.md", content: "# 原稿内容\n保留正文" }] },
+      })).json() as { id: string; draftVersion: number };
+      const caseTree = (await app.inject({
+        method: "GET",
+        url: `/api/courses/${course.id}/imports/${caseImport.id}/tree`,
+      })).json() as { tree: Array<{ path: string }> };
+      const existingPath = caseTree.tree[0]!.path;
+      const caseCollision = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports/${caseImport.id}/files`,
+        payload: {
+          expectedVersion: caseImport.draftVersion,
+          files: [{ relativePath: existingPath.toUpperCase(), content: "# 覆盖内容" }],
+        },
+      });
+      expect(caseCollision.statusCode).toBe(422);
+      const originalDoc = await app.inject({
+        method: "GET",
+        url: `/api/courses/${course.id}/imports/${caseImport.id}/content?path=${encodeURIComponent(existingPath)}`,
+      });
+      expect(originalDoc.json()).toMatchObject({ content: "# 原稿内容\n保留正文" });
+
+      const largeBody = `# 大型讲义\n\n${"A".repeat(1_250_000)}`;
+      const largeImport = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports`,
+        payload: { files: [{ relativePath: "large.md", content: largeBody }] },
+      });
+      expect(largeImport.statusCode).toBe(201);
+
+      const mdBoundary = "----vitest-markdown-ext";
+      const mdPayload = Buffer.from(
+        `--${mdBoundary}\r\nContent-Disposition: form-data; name="file"; filename="notes.markdown"\r\nContent-Type: text/markdown\r\n\r\n# 扩展名测试\n内容\r\n--${mdBoundary}--\r\n`,
+      );
+      const mdConverted = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/convert-documents`,
+        headers: { "content-type": `multipart/form-data; boundary=${mdBoundary}` },
+        payload: mdPayload,
+      });
+      expect(mdConverted.statusCode).toBe(200);
+      expect(mdConverted.json()).toEqual({
+        files: [{ relativePath: "notes.markdown", content: "# 扩展名测试\n内容" }],
+      });
+    } finally {
+      await app.close();
+    }
   });
 });

@@ -1732,6 +1732,7 @@ export function validateFileSignature(extension: string, bytes: Uint8Array): voi
       : new Set<string>();
   const valid =
     extension === ".md" ||
+    extension === ".markdown" ||
     extension === ".txt" ||
     (extension === ".pdf" && starts(0x25, 0x50, 0x44, 0x46, 0x2d)) ||
     (extension === ".docx" &&

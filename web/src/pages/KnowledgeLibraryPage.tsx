@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { RichMarkdown } from "../components/RichMarkdown";
 import { withJsonHeaders, apiFetch, apiErrorFromResponse, userErrorMessage, reviewReasonLabel, rubricProblemMessage } from "../lib/api";
 import { navigateWithinApp } from "../lib/app-navigation";
 import {
@@ -45,6 +44,7 @@ function formatDate(value: string): string {
 export function KnowledgeLibraryPage() {
   const toast = useToast();
   const queryCourseId = readCourseFromUrl();
+  const queryDocPath = new URLSearchParams(window.location.search).get("path") ?? "";
   const [courses, setCourses] = useState<Course[]>([]);
   const [courseId, setCourseId] = useState(queryCourseId);
   const [releases, setReleases] = useState<NumberedRelease[]>([]);
@@ -77,7 +77,9 @@ export function KnowledgeLibraryPage() {
   const [newDocOpen, setNewDocOpen] = useState(false);
   const [newDocName, setNewDocName] = useState("");
   const [newDocContent, setNewDocContent] = useState("");
+  const [newDocTarget, setNewDocTarget] = useState<"current" | "new">("new");
   const directoryInput = useRef<HTMLInputElement>(null);
+  const appendInput = useRef<HTMLInputElement>(null);
   const workspaceGate = useRef(new LatestRequestGate());
   const releaseGate = useRef(new LatestRequestGate());
   const releaseContentGate = useRef(new LatestRequestGate());
@@ -87,12 +89,18 @@ export function KnowledgeLibraryPage() {
   const selectedReleaseIdRef = useRef(selectedReleaseId);
   const releasePathRef = useRef(releasePath);
   const currentImportIdRef = useRef(currentImport?.id);
+  const draftRef = useRef(draft);
   const draftPathRef = useRef(draftPath);
+  const draftContentRef = useRef(draftContent);
+  const savedDraftContentRef = useRef(savedDraftContent);
   courseIdRef.current = courseId;
   selectedReleaseIdRef.current = selectedReleaseId;
   releasePathRef.current = releasePath;
   currentImportIdRef.current = currentImport?.id;
+  draftRef.current = draft;
   draftPathRef.current = draftPath;
+  draftContentRef.current = draftContent;
+  savedDraftContentRef.current = savedDraftContent;
 
   const currentCourse = courses.find((course) => course.id === courseId);
   const activeRelease = releases.find((release) => release.id === activeReleaseId);
@@ -202,9 +210,12 @@ export function KnowledgeLibraryPage() {
       return;
     }
     const result = await api<{ content: string }>(`/api/courses/${targetCourseId}/imports/${importId}/content?path=${encodeURIComponent(targetPath)}`);
-    if (!lease.isCurrent() || targetCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return;
-    setDraftContent(result.content);
-    setSavedDraftContent(result.content);
+    if (targetCourseId === courseIdRef.current && importId === currentImportIdRef.current && targetPath === draftPathRef.current) {
+      draftContentRef.current = result.content;
+      savedDraftContentRef.current = result.content;
+      setDraftContent(result.content);
+      setSavedDraftContent(result.content);
+    }
   };
 
   const loadDraft = async (targetCourseId: string, imported: ImportSummary, preferredPath = "") => {
@@ -224,7 +235,7 @@ export function KnowledgeLibraryPage() {
     await readDraftFile(targetCourseId, imported.id, targetPath);
   };
 
-  const refreshWorkspace = async (targetCourseId: string, preferredReleaseId = "", preferredDraftId = "") => {
+  const refreshWorkspace = async (targetCourseId: string, preferredReleaseId = "", preferredDraftId = "", preferredPath = "") => {
     if (!targetCourseId) return undefined;
     const lease = workspaceGate.current.begin();
     const [releasesResult, activeResult, draftsResult] = await Promise.allSettled([
@@ -244,9 +255,9 @@ export function KnowledgeLibraryPage() {
     setActiveReleaseId(active?.id ?? "");
     setDrafts(nextDrafts);
     const releaseId = numbered.some((release) => release.id === preferredReleaseId) ? preferredReleaseId : active?.id ?? numbered[0]?.id ?? "";
-    await loadRelease(targetCourseId, releaseId);
+    await loadRelease(targetCourseId, releaseId, preferredPath);
     const selectedDraft = nextDrafts.find((candidate) => candidate.id === preferredDraftId) ?? nextDrafts[0];
-    if (selectedDraft) await loadDraft(targetCourseId, selectedDraft);
+    if (selectedDraft) await loadDraft(targetCourseId, selectedDraft, preferredPath);
     else {
       if (!lease.isCurrent() || targetCourseId !== courseIdRef.current) return undefined;
       currentImportIdRef.current = undefined;
@@ -297,7 +308,7 @@ export function KnowledgeLibraryPage() {
     }
     setBusy(true);
     const requestCourseId = courseId;
-    refreshWorkspace(requestCourseId)
+    refreshWorkspace(requestCourseId, "", "", queryDocPath)
       .then((summary) => {
         if (requestCourseId !== courseIdRef.current || !summary) return;
         if (summary.activeError) {
@@ -323,19 +334,73 @@ export function KnowledgeLibraryPage() {
       });
   }, [courseId]);
 
-  const upload = async (files: FileList | File[] | null) => {
+  const upload = async (files: FileList | File[] | null, mode: "auto" | "append" | "new" = "auto") => {
     if (!courseId || !files?.length) return;
     const requestCourseId = courseId;
+    const appendToCurrent = Boolean(
+      (mode === "append" || (mode === "auto" && tab === "draft")) && currentImport && draft,
+    );
     try {
       setBusy(true);
-      showNotice("正在读取并整理资料…");
-      const payload = {
-        files: await Promise.all([...files].filter((file) => /\.md$/i.test(file.name)).map(async (file) => ({
-          relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-          content: await file.text(),
-        }))),
-      };
-      if (!payload.files.length) throw new Error("未选择有效的 Markdown（.md）文件");
+      const selected = [...files];
+      const directMdFiles = selected.filter((file) => /\.(?:md|markdown)$/i.test(file.name));
+      const convertibleFiles = selected.filter((file) => /\.(?:docx|pdf|txt)$/i.test(file.name));
+      if (!directMdFiles.length && !convertibleFiles.length) {
+        throw new Error("未选择有效的资料文件（支持 .md、.markdown、.txt、.docx、.pdf）");
+      }
+      showNotice(convertibleFiles.length ? "正在转换文档并整理资料…" : "正在读取并整理资料…");
+      const preparedFiles = await Promise.all(directMdFiles.map(async (file) => ({
+        relativePath: ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replaceAll("\\", "/"),
+        content: await file.text(),
+      })));
+      if (convertibleFiles.length > 0) {
+        const form = new FormData();
+        for (const file of convertibleFiles) {
+          const relPath = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replaceAll("\\", "/");
+          form.append("file", file, relPath);
+        }
+        const response = await apiFetch(`/api/courses/${requestCourseId}/convert-documents`, {
+          method: "POST",
+          body: form,
+        });
+        if (!response.ok) throw await apiErrorFromResponse(response, "文档转换失败");
+        const converted = (await response.json()) as { files: Array<{ relativePath: string; content: string }> };
+        preparedFiles.push(...converted.files);
+      }
+      const payload = { files: preparedFiles };
+
+      if (appendToCurrent && currentImport && draftRef.current) {
+        const latestDraft = (await persistDraft()) ?? draftRef.current;
+        const targetImportId = currentImport.id;
+        const updated = await api<Draft>(`/api/courses/${requestCourseId}/imports/${targetImportId}/files`, {
+          method: "POST",
+          body: JSON.stringify({ expectedVersion: latestDraft.version, files: payload.files }),
+        });
+        if (requestCourseId === courseIdRef.current && targetImportId === currentImportIdRef.current) {
+          draftRef.current = updated;
+          setDraft(updated);
+          setCurrentImport({ ...currentImport, draftVersion: updated.version, manifestHash: updated.manifestHash });
+          const stillHasUnsavedCurrent = Boolean(
+            draftPathRef.current && draftContentRef.current !== savedDraftContentRef.current,
+          );
+          if (!stillHasUnsavedCurrent) {
+            const firstAddedPath = payload.files[0]?.relativePath ?? updated.tree[0]?.path ?? "";
+            await readDraftFile(requestCourseId, targetImportId, firstAddedPath);
+          }
+          const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
+          if (requestCourseId === courseIdRef.current) {
+            setDrafts(nextDrafts);
+            setTab("draft");
+            showNotice(
+              stillHasUnsavedCurrent
+                ? `已向当前草稿追加 ${payload.files.length} 篇资料；当前文件仍有未保存修改，已保留编辑器内容。`
+                : `已向当前草稿追加 ${payload.files.length} 篇资料`,
+            );
+          }
+        }
+        return currentImport;
+      }
+
       const imported = await api<ImportSummary>(`/api/courses/${requestCourseId}/imports`, { method: "POST", body: JSON.stringify(payload) });
       if (requestCourseId === courseIdRef.current) {
         try {
@@ -355,6 +420,38 @@ export function KnowledgeLibraryPage() {
       if (requestCourseId === courseIdRef.current) showNotice((error as Error).message, "error");
     } finally {
       if (directoryInput.current) directoryInput.current.value = "";
+      if (appendInput.current) appendInput.current.value = "";
+      if (requestCourseId === courseIdRef.current) setBusy(false);
+    }
+  };
+
+  const performDeleteCurrentDraft = async () => {
+    if (!courseId || !currentImport) return;
+    const requestCourseId = courseId;
+    const importId = currentImport.id;
+    try {
+      setBusy(true);
+      await api(`/api/courses/${requestCourseId}/imports/${importId}`, { method: "DELETE" });
+      if (requestCourseId !== courseIdRef.current) return;
+      const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
+      if (requestCourseId !== courseIdRef.current) return;
+      setDrafts(nextDrafts);
+      if (nextDrafts[0]) {
+        await loadDraft(requestCourseId, nextDrafts[0]);
+      } else {
+        currentImportIdRef.current = undefined;
+        draftPathRef.current = "";
+        setCurrentImport(undefined);
+        setDraft(undefined);
+        setDraftPath("");
+        setDraftContent("");
+        setSavedDraftContent("");
+      }
+      showNotice("已删除修订草稿，已发布的正式版本不受影响");
+      toast.info("已删除修订草稿。");
+    } catch (error) {
+      if (requestCourseId === courseIdRef.current) showNotice((error as Error).message, "error");
+    } finally {
       if (requestCourseId === courseIdRef.current) setBusy(false);
     }
   };
@@ -380,22 +477,25 @@ export function KnowledgeLibraryPage() {
   };
 
   const persistDraft = async (): Promise<Draft | undefined> => {
-    if (!courseId || !currentImport || !draft || !draftPath) return draft;
-    if (!dirty) return draft;
-    const targetCourseId = courseId;
-    const importId = currentImport.id;
-    const targetPath = draftPath;
-    const content = draftContent;
-    const updated = await api<Draft>(`/api/courses/${targetCourseId}/imports/${importId}/content`, {
+    const activeCourseId = courseIdRef.current;
+    const importId = currentImportIdRef.current;
+    const activeDraft = draftRef.current;
+    const targetPath = draftPathRef.current;
+    const content = draftContentRef.current;
+    if (!activeCourseId || !importId || !activeDraft || !targetPath) return activeDraft;
+    if (content === savedDraftContentRef.current) return activeDraft;
+    const updated = await api<Draft>(`/api/courses/${activeCourseId}/imports/${importId}/content`, {
       method: "PATCH",
-      body: JSON.stringify({ expectedVersion: draft.version, path: targetPath, content }),
+      body: JSON.stringify({ expectedVersion: activeDraft.version, path: targetPath, content }),
     });
-    if (targetCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return updated;
+    if (activeCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return updated;
+    draftRef.current = updated;
     setDraft(updated);
-    setCurrentImport({ ...currentImport, draftVersion: updated.version, manifestHash: updated.manifestHash });
+    setCurrentImport((prev) => prev && prev.id === importId ? { ...prev, draftVersion: updated.version, manifestHash: updated.manifestHash } : prev);
+    savedDraftContentRef.current = content;
     setSavedDraftContent(content);
-    const nextDrafts = await api<ImportSummary[]>(`/api/courses/${targetCourseId}/drafts`);
-    if (targetCourseId === courseIdRef.current && importId === currentImportIdRef.current && targetPath === draftPathRef.current) setDrafts(nextDrafts);
+    const nextDrafts = await api<ImportSummary[]>(`/api/courses/${activeCourseId}/drafts`);
+    if (activeCourseId === courseIdRef.current && importId === currentImportIdRef.current && targetPath === draftPathRef.current) setDrafts(nextDrafts);
     return updated;
   };
 
@@ -685,13 +785,21 @@ export function KnowledgeLibraryPage() {
     }
   };
 
+  const openNewDocDialog = () => {
+    setNewDocName("");
+    setNewDocContent("");
+    setNewDocTarget(tab === "draft" && currentImport && draft ? "current" : "new");
+    setNewDocOpen(true);
+  };
+
   const createNewDocument = async () => {
     if (!courseId || busy) return;
     const rawName = newDocName.trim();
     if (!rawName) return;
-    const filename = /\.md$/i.test(rawName) ? rawName : `${rawName}.md`;
-    const body = newDocContent.trim() ? newDocContent : `# ${rawName.replace(/\.md$/i, "")}\n\n`;
-    const imported = await upload([new File([body], filename, { type: "text/markdown" })]);
+    const filename = /\.(?:md|markdown)$/i.test(rawName) ? rawName : `${rawName}.md`;
+    const body = newDocContent.trim() ? newDocContent : `# ${rawName.replace(/\.(?:md|markdown)$/i, "")}\n\n`;
+    const mode = newDocTarget === "current" && currentImport && draft ? "append" : "new";
+    const imported = await upload([new File([body], filename, { type: "text/markdown" })], mode);
     if (imported) {
       setNewDocOpen(false);
       setNewDocName("");
@@ -729,8 +837,8 @@ export function KnowledgeLibraryPage() {
         <p>{activeRelease ? `当前使用 ${activeRelease.versionLabel} · ${formatDate(activeRelease.createdAt)}` : "尚未发布课程知识"}</p>
       </div>
       <div className="knowledge-header-actions">
-        <button type="button" onClick={() => directoryInput.current?.click()} disabled={!courseId || busy} title={!courseId ? "请先在总览创建或选择课程" : "导入本地 .md 讲义文件（也支持直接拖拽到页面）"}>导入资料</button>
-        <button type="button" onClick={() => { setNewDocName(""); setNewDocContent(""); setNewDocOpen(true); }} disabled={!courseId || busy} title={!courseId ? "请先在总览创建或选择课程" : "在线粘贴或新建一篇 Markdown 文档"}>新建文档</button>
+        <button type="button" onClick={() => directoryInput.current?.click()} disabled={!courseId || busy} title={!courseId ? "请先在总览创建或选择课程" : tab === "draft" && currentImport ? "将本地 .md / .docx / .pdf 文件追加到当前草稿" : "导入本地 .md / .docx / .pdf 讲义文件（也支持直接拖拽到页面）"}>导入资料</button>
+        <button type="button" onClick={openNewDocDialog} disabled={!courseId || busy} title={!courseId ? "请先在总览创建或选择课程" : "在线粘贴或新建一篇 Markdown 文档"}>新建文档</button>
         <button className="primary-button" type="button" onClick={() => void createRevision(activeReleaseId)} disabled={!activeReleaseId || busy} title={!activeReleaseId ? "请先导入并发布课程资料后再创建修订" : "基于当前发布版本创建独立草稿"}>创建修订</button>
         <button type="button" onClick={() => void pushToStudentServer()} disabled={!activeReleaseId || busy} title={!activeReleaseId ? "请先发布课程资料后再配置或同步到学生端" : undefined}>
           {syncConfigured ? "同步到学生端" : "配置学生端同步"}
@@ -743,7 +851,8 @@ export function KnowledgeLibraryPage() {
       </div>
     </header>
 
-    <input ref={directoryInput} className="visually-hidden" type="file" multiple accept=".md,text/markdown" aria-hidden="true" tabIndex={-1} onChange={(event) => void upload(event.target.files)} />
+    <input ref={directoryInput} className="visually-hidden" type="file" multiple accept=".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-hidden="true" tabIndex={-1} onChange={(event) => void upload(event.target.files)} />
+    <input ref={appendInput} className="visually-hidden" type="file" multiple accept=".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-hidden="true" tabIndex={-1} onChange={(event) => void upload(event.target.files, "append")} />
 
     <section className="knowledge-toolbar" aria-label="课程与版本概览">
       <div className="knowledge-stat">
@@ -771,16 +880,23 @@ export function KnowledgeLibraryPage() {
         </div>
         <div className="knowledge-browser">
           <aside className="document-tree"><label>查找资料<input type="search" value={treeQuery} onChange={(event) => setTreeQuery(event.target.value)} placeholder="搜索标题或路径" /></label><p>{filteredReleaseTree.length} / {releaseTree.length} 篇</p><nav>{filteredReleaseTree.map((entry) => <button key={entry.path} type="button" className={entry.path === releasePath ? "selected" : ""} onClick={() => void readReleaseFile(courseId, selectedRelease.id, entry.path).catch((error: Error) => { if (entry.path === releasePathRef.current) showNotice(error.message, "error"); })}><strong>{entry.title}</strong><small>{entry.path}</small></button>)}</nav></aside>
-          <article className="document-preview"><div className="document-heading"><div><span>只读预览</span>{!previewRepeatsTitle(releaseContent, releaseTitle) && <h2>{releaseTitle ?? "选择一篇资料"}</h2>}</div><code title={releasePath}>{releasePath}</code></div>{releaseContent ? <Markdown remarkPlugins={[remarkGfm]}>{releaseContent}</Markdown> : <div className="knowledge-empty"><h3>选择左侧资料开始预览</h3><p>发布版本为不可变快照。如需修改，请先创建修订草稿。</p></div>}</article>
+          <article className="document-preview"><div className="document-heading"><div><span>只读预览</span>{!previewRepeatsTitle(releaseContent, releaseTitle) && <h2>{releaseTitle ?? "选择一篇资料"}</h2>}</div><code title={releasePath}>{releasePath}</code></div>{releaseContent ? <RichMarkdown>{releaseContent}</RichMarkdown> : <div className="knowledge-empty"><h3>选择左侧资料开始预览</h3><p>发布版本为不可变快照。如需修改，请先创建修订草稿。</p></div>}</article>
         </div>
-      </> : !courseId ? <div className="knowledge-empty prominent"><h2>还没有课程</h2><p>请先在课程总览创建课程，再回到这里导入 Markdown 资料并发布。</p><a className="primary-button" href="/">前往课程总览创建课程</a></div> : <div className="knowledge-empty prominent"><h2>还没有正式课程资料</h2><p>选择一个或多个 Markdown（.md）讲义文件（支持直接拖拽到页面），或在线新建文档导入草稿后发布。</p><div className="knowledge-empty-actions"><button className="primary-button" type="button" onClick={() => directoryInput.current?.click()} disabled={!courseId || busy}>导入 Markdown 资料</button><button type="button" onClick={() => { setNewDocName(""); setNewDocContent(""); setNewDocOpen(true); }} disabled={!courseId || busy}>在线新建文档</button></div></div>}
+      </> : !courseId ? <div className="knowledge-empty prominent"><h2>还没有课程</h2><p>请先在课程总览创建课程，再回到这里导入资料并发布。</p><a className="primary-button" href="/">前往课程总览创建课程</a></div> : <div className="knowledge-empty prominent"><h2>还没有正式课程资料</h2><p>选择一个或多个 Markdown（.md）、Word（.docx）或 PDF（.pdf）讲义文件（支持直接拖拽到页面），或在线新建文档导入草稿后发布。</p><div className="knowledge-empty-actions"><button className="primary-button" type="button" onClick={() => directoryInput.current?.click()} disabled={!courseId || busy}>导入资料文件</button><button type="button" onClick={openNewDocDialog} disabled={!courseId || busy}>在线新建文档</button></div></div>}
     </section>}
 
     {tab === "draft" && <section className="knowledge-workspace">
       {draft && currentImport ? <>
         <div className="workspace-titlebar">
           <div><span className="release-badge draft">可编辑草稿</span><h2>修订草稿 v{draft.version}</h2><p>{currentImport.baseReleaseId ? `基于 ${releases.find((release) => release.id === currentImport.baseReleaseId)?.versionLabel ?? "历史版本"}` : "来自新导入资料"} · {draft.tree.length} 篇资料</p></div>
-          <div>{drafts.length > 1 && <select aria-label="切换修订草稿" value={currentImport.id} onChange={(event) => { const selected = drafts.find((item) => item.id === event.target.value); if (selected) void loadDraft(courseId, selected).catch((error: Error) => { if (selected.id === currentImportIdRef.current) showNotice(error.message, "error"); }); }}>{drafts.map((item, index) => <option key={item.id} value={item.id}>草稿 {drafts.length - index}{item.baseReleaseId ? ` · 基于 ${releases.find((release) => release.id === item.baseReleaseId)?.versionLabel ?? "历史版本"}` : " · 新导入"}</option>)}</select>}<button type="button" onClick={() => void rerun()} disabled={busy}>重新整理</button><button className="primary-button" type="button" onClick={() => void publish()} disabled={busy}>发布并启用</button></div>
+          <div>{drafts.length > 1 && <select aria-label="切换修订草稿" value={currentImport.id} onChange={(event) => {
+            const selected = drafts.find((item) => item.id === event.target.value);
+            if (!selected || selected.id === currentImport.id) return;
+            const switchDraft = () => void loadDraft(courseId, selected).catch((error: Error) => { if (selected.id === currentImportIdRef.current) showNotice(error.message, "error"); });
+            if (dirty) {
+              setConfirmState({ title: "放弃未保存的修改并切换草稿？", description: `当前文件“${draftPath}”有尚未保存的修改，切换草稿后这些修改将丢失。`, confirmLabel: "放弃并切换", tone: "danger", onConfirm: switchDraft });
+            } else switchDraft();
+          }}>{drafts.map((item, index) => <option key={item.id} value={item.id}>草稿 {drafts.length - index}{item.baseReleaseId ? ` · 基于 ${releases.find((release) => release.id === item.baseReleaseId)?.versionLabel ?? "历史版本"}` : " · 新导入"}</option>)}</select>}<button type="button" onClick={() => appendInput.current?.click()} disabled={busy} title="向当前修订草稿追加 .md / .docx / .pdf 文件">向当前草稿追加文件</button><button type="button" onClick={() => void rerun()} disabled={busy}>重新整理</button><button type="button" className="danger-outline-button" onClick={() => setConfirmState({ title: "删除当前修订草稿？", description: `确定要放弃并删除当前草稿（共 ${draft.tree.length} 篇资料）吗？此操作不可撤销，但不会影响已发布的正式版本。`, confirmLabel: "删除草稿", tone: "danger", onConfirm: performDeleteCurrentDraft })} disabled={busy}>删除草稿</button><button className="primary-button" type="button" onClick={() => void publish()} disabled={busy}>发布并启用</button></div>
         </div>
         <div className="knowledge-browser draft-browser">
           <aside className="document-tree"><label>查找草稿<input type="search" value={treeQuery} onChange={(event) => setTreeQuery(event.target.value)} placeholder="搜索标题或路径" /></label><p>{filteredDraftTree.length} / {draft.tree.length} 篇</p><nav>{filteredDraftTree.map((entry) => {
@@ -810,7 +926,7 @@ export function KnowledgeLibraryPage() {
               });
             }}>···</button>{menuOpen && openDraftMenuAnchor && createPortal(<div className={`draft-row-menu ${openDraftMenuAnchor.openUp ? "open-up" : ""}`} style={{ position: "fixed", top: `${openDraftMenuAnchor.top}px`, left: `${openDraftMenuAnchor.left}px`, ...(openDraftMenuAnchor.openUp ? { transform: "translateY(-100%)" } : {}) }} role="menu"><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "重命名文件", label: "新文件名", description: "文件名必须以 .md 结尾。", value: entry.path.split("/").at(-1) ?? "", placeholder: "例如：lecture-01.md", onConfirm: (name) => editTree({ type: "rename", path: entry.path, name: name.trim() }) }); }}>重命名</button><button type="button" role="menuitem" onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setPromptState({ title: "移动文件到其他目录", label: "目标目录", description: "可从已有目录中选择，或输入新的相对目录路径。", value: entry.path.split("/").slice(0, -1).join("/"), placeholder: "例如：chapters/week1", suggestions: draftDirectories, onConfirm: (directory) => editTree({ type: "move", path: entry.path, directory: directory.trim() }) }); }}>移动</button><button type="button" role="menuitem" className="danger" disabled={!canDelete || busy} title={canDelete ? "从当前修订草稿删除此文件" : "草稿至少需保留一份资料"} onClick={() => { setOpenDraftMenuPath(""); setOpenDraftMenuAnchor(undefined); setConfirmState({ title: "从草稿中删除文件？", description: `确定要从当前修订草稿移除“${entry.title}”（${entry.path}）吗？此操作仅影响当前草稿。${dirty && entry.path === draftPath ? "此文件未保存的修改也会丢失。" : ""}`, confirmLabel: "删除文件", tone: "danger", onConfirm: () => performEditTree({ type: "delete", path: entry.path }) }); }}>删除文件</button></div>, document.body)}</div></div>;
           })}</nav></aside>
-          <div className="document-workspace"><div className="draft-file-toolbar"><div><span>编辑 Markdown</span><strong>{draftPath || "选择一篇资料"}</strong></div><div><span className={dirty ? "save-state dirty" : "save-state"}>{dirty ? "有未保存修改" : "已保存"}</span><button type="button" onClick={() => void saveDraft()} disabled={!dirty || busy}>保存修改</button></div></div>{draftPath ? <div className="draft-editor-grid"><label>Markdown 源文<textarea value={draftContent} onChange={(event) => setDraftContent(event.target.value)} spellCheck={false} aria-label="Markdown 源文" /></label><article className="document-preview"><div className="document-heading"><div><span>实时预览</span>{!previewRepeatsTitle(draftContent, draftTitle) && <h2>{draftTitle}</h2>}</div></div><Markdown remarkPlugins={[remarkGfm]}>{draftContent}</Markdown></article></div> : <div className="knowledge-empty"><h3>选择左侧草稿开始编辑</h3></div>}</div>
+          <div className="document-workspace"><div className="draft-file-toolbar"><div><span>编辑 Markdown</span><strong>{draftPath || "选择一篇资料"}</strong></div><div><span className={dirty ? "save-state dirty" : "save-state"}>{dirty ? "有未保存修改" : "已保存"}</span><button type="button" onClick={() => void saveDraft()} disabled={!dirty || busy}>保存修改</button></div></div>{draftPath ? <div className="draft-editor-grid"><label>Markdown 源文<textarea value={draftContent} onChange={(event) => setDraftContent(event.target.value)} spellCheck={false} aria-label="Markdown 源文" /></label><article className="document-preview"><div className="document-heading"><div><span>实时预览</span>{!previewRepeatsTitle(draftContent, draftTitle) && <h2>{draftTitle}</h2>}</div></div><RichMarkdown>{draftContent}</RichMarkdown></article></div> : <div className="knowledge-empty"><h3>选择左侧草稿开始编辑</h3></div>}</div>
         </div>
       </> : <div className="knowledge-empty prominent"><h2>当前没有修订草稿</h2><p>可以导入一套新资料，也可以从当前正式版本创建独立修订；正式版本在发布新草稿前不会改变。</p><div><button type="button" onClick={() => directoryInput.current?.click()} disabled={!courseId || busy}>导入新资料</button><button className="primary-button" type="button" onClick={() => void createRevision(activeReleaseId)} disabled={!activeReleaseId || busy}>基于当前版本创建修订</button></div></div>}
     </section>}
@@ -920,11 +1036,25 @@ export function KnowledgeLibraryPage() {
                 style={{ width: "100%", padding: 10, border: "1px solid #c9c9d0", borderRadius: 7, fontFamily: "inherit", resize: "vertical" }}
               />
             </label>
+            {currentImport && draft && (
+              <label>
+                <span>导入目标</span>
+                <select
+                  aria-label="导入目标"
+                  value={newDocTarget}
+                  disabled={busy}
+                  onChange={(e) => setNewDocTarget(e.target.value as "current" | "new")}
+                >
+                  <option value="current">追加到当前草稿（v{draft.version}）</option>
+                  <option value="new">创建为新的独立草稿</option>
+                </select>
+              </label>
+            )}
           </div>
           <div className="modal-actions">
             <button type="button" onClick={() => setNewDocOpen(false)} disabled={busy}>取消</button>
             <button type="button" className="primary-button" onClick={() => void createNewDocument()} disabled={busy || !newDocName.trim()}>
-              导入为草稿
+              {newDocTarget === "current" && currentImport && draft ? "追加到当前草稿" : "导入为草稿"}
             </button>
           </div>
         </section>
