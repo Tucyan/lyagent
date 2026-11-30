@@ -232,7 +232,7 @@ describe("rubric teacher preview", () => {
     expect(css).toContain(".rubric-scorecard-head.is-sticky-open.is-stuck");
     expect(css).toMatch(/\.rubric-preview-body\s*\{[^}]*padding:\s*0\s+20px\s+20px\s*!important/s);
     expect(css).toContain("interpolate-size: allow-keywords");
-    expect(css).toMatch(/\.rubric-preview-panel\.fullscreen\s+\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.rubric-preview-panel\.fullscreen\s+\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\s*\{[^}]*repeat\(auto-fit,\s*minmax\(min\(100%,\s*220px\),\s*1fr\)\)/s);
   });
 
   it("animates expand/collapse without !important height locks or programmatic scrollTop jumps", () => {

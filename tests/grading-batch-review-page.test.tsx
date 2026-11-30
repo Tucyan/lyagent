@@ -141,17 +141,22 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-async function mountBatchReview() {
+async function mountBatchReview(saveFirst?: Promise<Response>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/grading/batches/review?batch=batch-1&session=session-1");
   const batch = makeBatch();
   const s1 = makeSession1();
   const s2 = makeSession2();
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/grading/batches/batch-1") return Response.json(batch);
     if (url === "/api/grading/sessions/session-1") return Response.json(s1);
     if (url === "/api/grading/sessions/session-2") return Response.json(s2);
+    if (url === "/api/grading/sessions/session-1/draft" && init?.method === "PUT" && saveFirst) {
+      const response = await saveFirst;
+      if (response.ok) s1.draft.version += 1;
+      return response;
+    }
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -170,6 +175,45 @@ async function enterFullscreenReview() {
 }
 
 describe("GradingBatchReviewPage progressive disclosure", () => {
+  it("routes the batch navigation shortcut through the unsaved edit confirmation", async () => {
+    await mountBatchReview();
+    await enterFullscreenReview();
+    const edit = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "修改评分结果")!;
+    await act(async () => edit.click());
+    const shortcut = new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, cancelable: true });
+    await act(async () => window.dispatchEvent(shortcut));
+    expect(shortcut.defaultPrevented).toBe(true);
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain("放弃并切换");
+    expect(new URLSearchParams(window.location.search).get("session")).toBe("session-1");
+  });
+
+  it("keeps the batch editor in place while a draft save is pending", async () => {
+    let finishSave!: (response: Response) => void;
+    const saveFirst = new Promise<Response>((resolve) => { finishSave = resolve; });
+    const { fetchMock } = await mountBatchReview(saveFirst);
+    await enterFullscreenReview();
+    const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
+    await act(async () => button("修改评分结果").click());
+    const note = container.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "人工修订备注");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("保存修改").click());
+    try {
+      expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/grading/sessions/session-1/draft" && init?.method === "PUT")).toBe(true);
+      expect(button("退出全屏").disabled).toBe(true);
+      expect(button("下一份").disabled).toBe(true);
+      expect(container.querySelector<HTMLFieldSetElement>(".grading-edit-section fieldset")?.disabled).toBe(true);
+      await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await act(async () => finishSave(Response.json({})));
+    }
+    expect(container.querySelector(".decision-editor")).toBeNull();
+    expect(button("退出全屏").disabled).toBe(false);
+  });
+
   it("shows overview strip and full-width report before entering fullscreen review", async () => {
     await mountBatchReview();
 

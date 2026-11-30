@@ -38,7 +38,7 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-async function mount(options: { confirmFirst?: Promise<Response>; revisedState?: "draft" | "confirmed" } = {}) {
+async function mount(options: { confirmFirst?: Promise<Response>; saveFirst?: Promise<Response>; revisedState?: "draft" | "confirmed" } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/grading?session=first");
@@ -57,6 +57,11 @@ async function mount(options: { confirmFirst?: Promise<Response>; revisedState?:
       } : first);
     }
     if (url === "/api/grading/sessions/second") return Response.json(second);
+    if (url === "/api/grading/sessions/first/draft" && init?.method === "PUT" && options.saveFirst) {
+      const response = await options.saveFirst;
+      if (response.ok) first = session("first", 7, "人工修订理由", 2);
+      return response;
+    }
     if (url === "/api/grading/sessions/first/confirm" && init?.method === "POST" && options.confirmFirst) return options.confirmFirst;
     throw new Error(`Unexpected API request: ${url}`);
   });
@@ -292,6 +297,30 @@ it("shows student submission and grading result side by side in dual-pane fullsc
   await clickButton("退出全屏");
   expect(container.textContent).toContain("放弃未保存的人工修订？");
   await clickButton("放弃并退出");
+  expect(container.querySelector(".grading-preview.fullscreen")).toBeNull();
+});
+
+it("waits for a single review save before allowing the fullscreen editor to close", async () => {
+  let finishSave!: (response: Response) => void;
+  const saveFirst = new Promise<Response>((resolve) => { finishSave = resolve; });
+  const { fetchMock } = await mount({ saveFirst });
+  await enterReview();
+  await editDraft();
+  await clickButton("保存结构化修订");
+  try {
+    expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/grading/sessions/first/draft" && init?.method === "PUT")).toBe(true);
+    const exit = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "退出全屏");
+    expect(exit?.disabled).toBe(true);
+    expect(container.querySelector<HTMLFieldSetElement>(".grading-edit-section fieldset")?.disabled).toBe(true);
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(container.querySelector(".grading-preview.fullscreen")).toBeTruthy();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => finishSave(Response.json({})));
+  }
+  expect(container.textContent).toContain("人工修订理由");
+  expect(container.querySelector(".decision-editor")).toBeNull();
+  await clickButton("退出全屏");
   expect(container.querySelector(".grading-preview.fullscreen")).toBeNull();
 });
 

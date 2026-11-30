@@ -1593,7 +1593,7 @@ textarea:focus-visible {
 
 .rubric-scorecard > article > .rubric-preview-levels > .rubric-level-card {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px 10px;
   padding: 10px 12px;
@@ -1617,12 +1617,20 @@ textarea:focus-visible {
 }
 
 .rubric-level-score {
-  grid-column: 3;
+  grid-column: 2;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.rubric-level-card > .rubric-level-badge {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .rubric-scorecard > article > .rubric-preview-levels > .rubric-level-card > p {
@@ -4738,6 +4746,10 @@ fieldset.rubric-guided-field.is-ready {
     visibility: hidden;
   }
 
+  .admin-main .qa-main {
+    grid-column: 1;
+  }
+
   .admin-main .qa-header {
     padding-left: 52px;
   }
@@ -5081,13 +5093,12 @@ fieldset.rubric-guided-field.is-ready {
   }
 
   .rubric-preview-panel.fullscreen .rubric-scorecard > article > .rubric-preview-levels {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)) !important;
     gap: 12px;
     align-items: stretch;
   }
 
   .rubric-preview-panel.fullscreen .rubric-scorecard > article > .rubric-preview-levels > .rubric-level-card {
-    grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     align-content: start;
     align-items: center;
@@ -5107,7 +5118,7 @@ fieldset.rubric-guided-field.is-ready {
 
   .rubric-preview-panel.fullscreen .rubric-levels {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
     gap: 10px;
   }
 
@@ -5667,6 +5678,13 @@ fieldset.rubric-guided-field.is-ready {
   margin-top: 0;
 }
 
+.grading-edit-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .confirm-panel-actions,
 .batch-review-top-buttons {
   display: flex;
@@ -5934,6 +5952,15 @@ fieldset.rubric-guided-field.is-ready {
 .grading-preview.fullscreen {
   z-index: 60;
   border-left: 0;
+}
+
+.grading-page > .modal-backdrop,
+.batch-review-page > .modal-backdrop {
+  z-index: 70;
+}
+
+.admin-shell:has(.grading-preview.fullscreen, .batch-review-main.is-fullscreen) :is(.admin-nav, .admin-menu-toggle) {
+  visibility: hidden;
 }
 
 .grading-preview.fullscreen .grading-preview-toolbar {
@@ -6941,6 +6968,8 @@ details.review-alert.review-completed[open] > summary strong::before {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   z-index: 60;
   margin: 0;
   padding: 0;
@@ -6955,6 +6984,18 @@ details.review-alert.review-completed[open] > summary strong::before {
 
 .batch-review-main.is-fullscreen .batch-review-split {
   margin: 14px 20px;
+}
+
+@media (max-width: 900px) {
+  .batch-review-main.is-fullscreen .batch-review-student {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .batch-review-main.is-fullscreen .batch-review-split {
+    margin: 10px 12px;
+  }
 }
 
 .batch-review-student-actions button.active {

@@ -97,7 +97,7 @@ Windows Release 回归还覆盖持久化上传草稿、逐项失败隔离、刷�
 页面状态测试还验证恢复请求期间 rubric、列表和详情状态变更不会丢弃有效响应；若恢复到的草稿已提交，则清理草稿状态并选中对应正式批次。旧恢复请求失败时，仅当存储指针和当前请求归属仍是旧 ID 才清理；延迟错误不得删除新建草稿的恢复指针。
 批次上传与单份会话上传的 multipart 回归还必须覆盖：附件流累计超过50 MiB时立即拒绝且停止读取；主报告10 MiB与附件50 MiB的合法边界、最多100个附件、一个报告及单文件10 MiB限制。
 
-前端状态同步与规模化体验回归由 `tests/frontend-async-state.test.ts`、`tests/consume-sse.test.ts`、`tests/grading-page-model.test.ts`、`tests/grading-batch-page-model.test.ts`、`tests/grading-batch-page-rerender.test.ts`、`tests/grading-export-page-model.test.ts`、`tests/grading-export-page.test.tsx` 及各页面 `*-source.test.ts` 覆盖：最新请求归属、串行轮询、轮询停止后的错误抑制、SSE 终态、操作中标签、路由切换取消、编辑草稿保护、非空评分标准默认选择、状态筛选计数与标题去重、跨多标准学生导出自动汇总与得分率统计、导出入口严格条件快捷返回、顶栏列设置浮层与预览行勾选联动统计重算，以及批次 Review 排序与自动刷新当前会话；服务端 `tests/grading-api.test.ts` 与 `tests/grading-csv-export-service.test.ts` 覆盖单份确认同步批次计数及跨标准导出统计。批次草稿恢复测试在 happy-dom 中挂载页面，并在草稿请求未完成时触发评分标准切换、列表和详情响应。实机验收按 `docs/acceptance/windows-release-frontend-state-sync.md` 记录。
+前端状态同步与规模化体验回归覆盖最新请求归属、串行轮询、SSE 终态、操作中标签、路由切换、编辑草稿保护、默认评分标准、状态计数、标题去重，以及批次复核排序与当前会话自动刷新。成绩导出页面测试覆盖学生跨标准预览、列设置、筛选与勾选后下载、快捷返回。服务端 `tests/grading-api.test.ts` 与 `tests/grading-csv-export-service.test.ts` 覆盖单份确认同步批次计数及导出预览 API 的聚合统计。批次草稿恢复测试在 happy-dom 中挂载页面，并在草稿请求未完成时触发评分标准切换、列表和详情响应。实机验收见[发布包前端状态同步](../docs/acceptance/windows-release-frontend-state-sync.md)。
 
 ```powershell
 npm test -- --run tests/grading-state-machine.test.ts tests/grading-concurrency.test.ts tests/grading-recovery.test.ts tests/summary-service.test.ts tests/grading-batch-acceptance.test.ts tests/grading-batch-page-model.test.ts tests/grading-batch-page-source.test.ts tests/grading-batch-review-page-model.test.ts tests/grading-batch-review-page-source.test.ts tests/grading-api.test.ts tests/grading-run-service.test.ts tests/web-assets.test.ts
@@ -106,6 +106,8 @@ npm test -- --run tests/grading-state-machine.test.ts tests/grading-concurrency.
 合成报告由 `scripts/generate-batch-grading-fixtures.ts` 生成，身份均为虚构数据。浏览器验收使用 `scripts/run-batch-grading-acceptance-server.ts` 的确定性 grader，在 `/grading/batches` 真实上传至少 30 份文件并验证并发 4、暂停/恢复和 CSV 下载；该脚本不作为模型质量验证，也不访问真实学生数据。
 
 批次 Review 回归还必须覆盖：表格分数/整体置信度、待复核重试、批次归属不匹配的确认拒绝、正式确认后的计数同步、`batch/session` 查询参数与前进后退、默认选择待复核项、25%–75% 拖拽边界、结构化评分修改及审计备注。浏览器验收在 `/grading/batches/review` 切换至少两名合成学生，确认不会重新挂载应用或出现“正在检查模型设置…”空白页。
+
+[单份复核页面测试](../tests/grading-result-preview.test.tsx)与[批次复核页面测试](../tests/grading-batch-review-page.test.tsx)覆盖评分概览、全屏分项、证据定位和评分编辑。两者用延迟保存响应验证进行中保护，批次另检查上一份和下一份快捷键在编辑时触发放弃确认。浏览器核对退出确认弹窗可点击、窄屏全屏可滚到底部、评分表长档位名称在窄预览栏内可读，以及窄屏答疑可使用完整聊天宽度。
 页面模型回归覆盖真实批次详情组合：未确认草稿的 `reviewStatus` 可以是 `needs_review`，但仅当其 `requiresReview` 明确为 `false` 时允许列表确认；`requiresReview: true` 或字段缺失时须进入 Review，Review 导航仍可达。
 
 定向测试：

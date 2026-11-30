@@ -576,6 +576,22 @@ export function GradingPage() {
       }
     });
   };
+  const saveManualReview = async (decisions: Record<string, unknown>, note: string) => {
+    if (!detail?.draft || !note.trim()) return;
+    const sessionId = detail.id;
+    const expectedVersion = detail.draft.version;
+    await runSessionOperation("save-review", sessionId, async () => {
+      await api(`/api/grading/sessions/${sessionId}/draft`, {
+        method: "PUT",
+        body: JSON.stringify({ expectedVersion, draft: decisions, note }),
+      });
+      if (selectedIdRef.current !== sessionId) return;
+      const next = await refreshDetail(sessionId);
+      if (!next || selectedIdRef.current !== sessionId) return;
+      setManualEditing(false);
+      toast.success("人工修订已保存并重新计算总分。");
+    });
+  };
   const chooseRubric = (key: string) => {
     setSelectedRubricKey(key);
     localStorage.setItem(gradingRubricStorageKey(activeCourseId), key);
@@ -654,6 +670,7 @@ export function GradingPage() {
     : undefined;
 
   const dualPaneFullscreen = fullscreen && !creating && Boolean(detail);
+  const reviewBusy = isSessionOperationBusy("save-review") || isSessionOperationBusy("confirm");
   const closeFullscreen = () => {
     setFullscreen(false);
     setAnnotationMode(false);
@@ -662,6 +679,7 @@ export function GradingPage() {
     setPendingExitFullscreen(false);
   };
   const requestCloseFullscreen = () => {
+    if (reviewBusy) return;
     if (manualEditing) {
       setPendingExitFullscreen(true);
       return;
@@ -688,11 +706,11 @@ export function GradingPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dualPaneFullscreen, sessionToRename, sessionToDelete, pendingExitFullscreen, manualEditing]);
+  }, [dualPaneFullscreen, sessionToRename, sessionToDelete, pendingExitFullscreen, manualEditing, reviewBusy]);
 
   return (
     <div className="grading-page">
-      <header className="grading-header">
+      <header className="grading-header" inert={dualPaneFullscreen}>
         {sidebarCollapsed && (
           <button
             className="rubric-session-toggle"
@@ -805,7 +823,7 @@ export function GradingPage() {
       <div
         className={`grading-workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
-        <aside className="grading-sessions">
+        <aside className="grading-sessions" inert={dualPaneFullscreen}>
           <div className="grading-sidebar-heading">
             <div>
               <strong>批改会话</strong>
@@ -975,7 +993,7 @@ export function GradingPage() {
           ref={splitRef}
           style={{ "--grading-preview": `${previewPercent}%` } as CSSProperties}
         >
-          <section className="grading-conversation">
+          <section className="grading-conversation" inert={dualPaneFullscreen}>
             {creating ? (
               <NewSessionPanel
                 rubric={selectedRubric}
@@ -1108,12 +1126,14 @@ export function GradingPage() {
           </section>
           <button
             className="grading-resizer"
+            inert={dualPaneFullscreen}
             type="button"
             aria-label="调整预览宽度"
             onPointerDown={() => setDragging(true)}
           />
           <aside
             className={`grading-preview ${dualPaneFullscreen ? "fullscreen" : ""}`}
+            inert={pendingExitFullscreen}
           >
             <div className="grading-preview-toolbar">
               {dualPaneFullscreen && detail ? (
@@ -1149,7 +1169,7 @@ export function GradingPage() {
                     >
                       批注模式
                     </button>
-                    <button type="button" onClick={requestCloseFullscreen}>
+                    <button type="button" onClick={requestCloseFullscreen} disabled={reviewBusy}>
                       退出全屏
                     </button>
                   </>
@@ -1238,12 +1258,11 @@ export function GradingPage() {
                       setManual={setManualEditing}
                       confirm={confirm}
                       createRevision={createRevision}
-                      refresh={async () => {
-                        if (selectedIdRef.current === detail.id) await refreshDetail(detail.id);
-                      }}
+                      save={saveManualReview}
                       operationBusy={{
                         confirm: isSessionOperationBusy("confirm"),
                         revision: isSessionOperationBusy("revision"),
+                        save: isSessionOperationBusy("save-review"),
                       }}
                       annotationMode={annotationMode}
                       activeEvidenceKey={activeEvidence?.key}
@@ -1517,7 +1536,7 @@ function ResultPreview({
   setManual,
   confirm,
   createRevision,
-  refresh,
+  save,
   operationBusy,
   annotationMode = false,
   activeEvidenceKey,
@@ -1532,16 +1551,14 @@ function ResultPreview({
   setManual(value: boolean): void;
   confirm(): Promise<void>;
   createRevision(): Promise<void>;
-  refresh(): Promise<void>;
-  operationBusy: { confirm: boolean; revision: boolean };
+  save(decisions: Record<string, unknown>, note: string): Promise<void>;
+  operationBusy: { confirm: boolean; revision: boolean; save: boolean };
   annotationMode?: boolean;
   activeEvidenceKey?: string | undefined;
   onSelectEvidence?: ((target: EvidenceJumpPayload) => void) | undefined;
 }) {
   const draft = detail.confirmed ?? detail.draft;
-  const toast = useToast();
   const [focusItemKey, setFocusItemKey] = useState<string>();
-  const [savingManual, setSavingManual] = useState(false);
   const [showOptionalNote, setShowOptionalNote] = useState(false);
   useUnsavedGuard(manual);
   const [edited, setEdited] = useState<Record<string, unknown>>({});
@@ -1560,27 +1577,6 @@ function ResultPreview({
     setEdited({});
     setEditNote("");
   };
-  const saveManual = async () => {
-    if (!detail.draft || !editNote.trim() || savingManual) return;
-    setSavingManual(true);
-    try {
-      await api(`/api/grading/sessions/${detail.id}/draft`, {
-        method: "PUT",
-        body: JSON.stringify({
-          expectedVersion: detail.draft.version,
-          draft: edited,
-          note: editNote,
-        }),
-      });
-      await refresh();
-      closeManual();
-      toast.success("人工修订已保存并重新计算总分。");
-    } catch (error) {
-      toast.fromError(error);
-    } finally {
-      setSavingManual(false);
-    }
-  };
   const allAcknowledged = result.review.reasons.every((reason) =>
     acknowledgedReasons.includes(reason),
   );
@@ -1597,12 +1593,13 @@ function ResultPreview({
         confirmed={Boolean(detail.confirmed)}
         confirmationMode={detail.confirmed?.confirmationMode}
         editing={Boolean(manual && !detail.confirmed)}
+        saving={operationBusy.save}
         acknowledgedReasons={acknowledgedReasons}
         onChangeAcknowledgedReasons={setAcknowledgedReasons}
         annotationMode={annotationMode}
         activeEvidenceKey={activeEvidenceKey}
         onSelectEvidence={onSelectEvidence}
-        onEditItem={!detail.confirmed ? (itemKey) => {
+        onEditItem={!detail.confirmed && !operationBusy.confirm ? (itemKey) => {
           setEdited(structuredClone(result.decisions));
           setFocusItemKey(itemKey);
           setManual(true);
@@ -1678,6 +1675,7 @@ function ResultPreview({
             <div className="confirm-panel-actions">
               <button
                 type="button"
+                disabled={operationBusy.confirm}
                 onClick={() => {
                   setEdited(structuredClone(result.decisions));
                   setManual(true);
@@ -1733,10 +1731,10 @@ function ResultPreview({
                 <button
                   type="button"
                   className="primary-button"
-                  onClick={() => void saveManual()}
-                  disabled={savingManual || !editNote.trim()}
+                  onClick={() => void save(edited, editNote)}
+                  disabled={operationBusy.save || !editNote.trim()}
                 >
-                  {savingManual ? "正在保存…" : "保存结构化修订"}
+                  {operationBusy.save ? "正在保存…" : "保存结构化修订"}
                 </button>
               </div>
             </section>

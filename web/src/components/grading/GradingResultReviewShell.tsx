@@ -84,6 +84,7 @@ export function GradingResultReviewShell({
   confirmed,
   confirmationMode,
   editing,
+  saving = false,
   acknowledgedReasons,
   onChangeAcknowledgedReasons,
   reviewActions,
@@ -105,6 +106,7 @@ export function GradingResultReviewShell({
   confirmed: boolean;
   confirmationMode?: "auto" | "manual" | undefined;
   editing: boolean;
+  saving?: boolean;
   acknowledgedReasons: string[];
   onChangeAcknowledgedReasons(value: string[]): void;
   reviewActions?: ReactNode;
@@ -201,7 +203,9 @@ export function GradingResultReviewShell({
       {!confirmed && !editing ? reviewActions : null}
 
       {editing ? (
-        <section className="grading-edit-section">{editorSection}</section>
+        <section className="grading-edit-section">
+          <fieldset className="grading-edit-fields" disabled={saving}>{editorSection}</fieldset>
+        </section>
       ) : (
         <div
           className={`grading-breakdown-disclosure-wrap${summary.attentionItemCount > 0 ? " has-attention" : ""}`}

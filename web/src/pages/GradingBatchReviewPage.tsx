@@ -268,7 +268,7 @@ export function GradingBatchReviewPage() {
     navigateWithinApp(withCourseQuery(batchReviewHref(batch.id, nextSessionId), readCourseFromUrl()));
   };
   const chooseSession = (nextSessionId: string) => {
-    if (!batch || nextSessionId === selectedJob?.sessionId) return;
+    if (busy || !batch || nextSessionId === selectedJob?.sessionId) return;
     if (editing) {
       setPendingConfirmAction({ type: "switch", sessionId: nextSessionId });
       return;
@@ -284,7 +284,7 @@ export function GradingBatchReviewPage() {
     setReportPercent(clampBatchReviewReportPercent((event.clientX - bounds.left) / bounds.width * 100));
   };
   const saveEdit = async () => {
-    if (!currentDetail?.draft || !editNote.trim()) return;
+    if (busy || !currentDetail?.draft || !editNote.trim()) return;
     const requestBatchId = batch?.id;
     const requestSessionId = currentDetail.id;
     setBusy(true);
@@ -296,6 +296,7 @@ export function GradingBatchReviewPage() {
       });
       if (requestSessionId === sessionIdRef.current && requestBatchId === batchIdRef.current) {
         await Promise.all([refreshSession(requestSessionId), requestBatchId && refreshBatch(requestBatchId)]);
+        if (requestSessionId !== sessionIdRef.current || requestBatchId !== batchIdRef.current) return;
         setNotice("评分修改已保存并重新计算总分与置信度。正式成绩尚未确认。");
         toast.success("评分修改已保存并重算总分；核对无误后请点击确认。");
       }
@@ -317,6 +318,7 @@ export function GradingBatchReviewPage() {
       await api(`/api/grading/batches/${requestBatchId}/jobs/${selectedJob.id}/retry`, { method: "POST", body: "{}" });
       if (requestBatchId === batchIdRef.current && requestSessionId === sessionIdRef.current) {
         await refreshBatch(requestBatchId);
+        if (requestSessionId !== sessionIdRef.current || requestBatchId !== batchIdRef.current) return;
         setNotice(`${selectedJob.studentName} 已重新进入批改队列。`);
         toast.info(`${selectedJob.studentName} 已重新进入批改队列。`);
       }
@@ -344,6 +346,7 @@ export function GradingBatchReviewPage() {
       });
       if (requestBatchId === batchIdRef.current && requestSessionId === sessionIdRef.current) {
         const [, refreshedBatch] = await Promise.all([refreshSession(requestSessionId), refreshBatch(requestBatchId)]);
+        if (requestSessionId !== sessionIdRef.current || requestBatchId !== batchIdRef.current) return;
         setNotice(`${selectedJob.studentName} 的成绩已正式确认。`);
         if (advanceNext) {
           const nextUnconfirmed = refreshedBatch?.jobs.find((job) => job.sessionId !== requestSessionId && job.reviewStatus === "needs_review")
@@ -389,7 +392,7 @@ export function GradingBatchReviewPage() {
   const attentionCount = batch?.jobs.filter((job) => ["failed", "waiting_for_teacher", "interrupted"].includes(job.status)).length ?? 0;
 
   const openEdit = (itemKey?: string) => {
-    if (!currentDetail?.draft) return;
+    if (busy || !currentDetail?.draft) return;
     setEdited(structuredClone(currentDetail.draft.result.decisions));
     setEditNote("");
     setFocusItemKey(itemKey);
@@ -408,6 +411,7 @@ export function GradingBatchReviewPage() {
     setActiveEvidence(undefined);
   };
   const requestCloseFullscreen = () => {
+    if (busy) return;
     if (editing) {
       setPendingConfirmAction({ type: "exitFullscreen" });
       return;
@@ -428,20 +432,18 @@ export function GradingBatchReviewPage() {
         requestCloseFullscreen();
         return;
       }
-      if (!event.altKey || editing) return;
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (event.key === "ArrowLeft" && prevJob) {
-        event.preventDefault();
-        chooseSession(prevJob.sessionId);
-      } else if (event.key === "ArrowRight" && nextJob) {
-        event.preventDefault();
-        chooseSession(nextJob.sessionId);
-      }
+      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (fullscreen) event.preventDefault();
+      if (busy || pendingConfirmAction) return;
+      if (!editing && event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      const targetJob = event.key === "ArrowLeft" ? prevJob : nextJob;
+      if (!targetJob) return;
+      event.preventDefault();
+      chooseSession(targetJob.sessionId);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, fullscreen, pendingConfirmAction, prevJob?.sessionId, nextJob?.sessionId]);
+  }, [busy, editing, fullscreen, pendingConfirmAction, batch?.id, selectedJob?.sessionId, prevJob?.sessionId, nextJob?.sessionId]);
 
   const totalBatchJobs = batch?.jobs.length ?? 0;
   const confirmedPercent = totalBatchJobs > 0 ? Math.round((confirmedCount / totalBatchJobs) * 100) : 0;
@@ -460,7 +462,7 @@ export function GradingBatchReviewPage() {
     ? withCourseQuery(batchExportHref(batch.id, `${batch.assignmentId}:${batch.rubricVersion}`), readCourseFromUrl())
     : undefined;
   return <div className="batch-review-page">
-    <header className="workspace-header batch-review-header">
+    <header className="workspace-header batch-review-header" inert={fullscreen || Boolean(pendingConfirmAction)}>
       {sidebarCollapsed && (
         <button
           className="rubric-session-toggle"
@@ -484,7 +486,7 @@ export function GradingBatchReviewPage() {
       </div>
     </header>
     <div className={`batch-review-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-      <aside className="batch-review-sidebar">
+      <aside className="batch-review-sidebar" inert={fullscreen || sidebarCollapsed || Boolean(pendingConfirmAction)}>
         <div className="batch-review-sidebar-tools">
           <div className="batch-review-sidebar-head">
             <h2>本批次会话（{filteredJobs.length}/{batch?.jobs.length ?? 0}）</h2>
@@ -530,6 +532,7 @@ export function GradingBatchReviewPage() {
               className={`${isActive ? "active" : ""} ${isLowConfidence ? "is-low-confidence" : ""}`.trim()}
               key={job.id}
               type="button"
+              disabled={busy}
               onClick={() => chooseSession(job.sessionId)}
             >
               <div className="batch-review-row-top">
@@ -547,7 +550,7 @@ export function GradingBatchReviewPage() {
           );
         })}</nav>
       </aside>
-      <section className={`batch-review-main${fullscreen ? " is-fullscreen" : ""}`} aria-label="批量复核详情">
+      <section className={`batch-review-main${fullscreen ? " is-fullscreen" : ""}`} aria-label="批量复核详情" inert={Boolean(pendingConfirmAction)}>
         {!selectedJob ? <section className="batch-empty"><h2>本批次暂无会话</h2></section> : <>
           <div className="batch-review-student">
             <div>
@@ -567,7 +570,7 @@ export function GradingBatchReviewPage() {
               <button
                 type="button"
                 title="快捷键：Alt + ←"
-                disabled={!prevJob}
+                disabled={busy || !prevJob}
                 onClick={() => prevJob && chooseSession(prevJob.sessionId)}
               >
                 上一份
@@ -575,7 +578,7 @@ export function GradingBatchReviewPage() {
               <button
                 type="button"
                 title="快捷键：Alt + →"
-                disabled={!nextJob}
+                disabled={busy || !nextJob}
                 onClick={() => nextJob && chooseSession(nextJob.sessionId)}
               >
                 下一份
@@ -599,7 +602,7 @@ export function GradingBatchReviewPage() {
                   >
                     批注模式
                   </button>
-                  <button type="button" onClick={requestCloseFullscreen}>
+                  <button type="button" onClick={requestCloseFullscreen} disabled={busy}>
                     退出全屏
                   </button>
                 </>
@@ -694,6 +697,7 @@ export function GradingBatchReviewPage() {
                   confirmed={Boolean(currentDetail?.confirmed)}
                   confirmationMode={currentDetail?.confirmed?.confirmationMode}
                   editing={Boolean(editing && currentDetail?.draft)}
+                  saving={busyAction === "save"}
                   acknowledgedReasons={acknowledgedReasons}
                   onChangeAcknowledgedReasons={setAcknowledgedReasons}
                   showHeader={true}
@@ -703,7 +707,7 @@ export function GradingBatchReviewPage() {
                     setAnnotationMode(true);
                     setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
                   }}
-                  onEditItem={currentDetail?.draft && !currentDetail.confirmed ? (itemKey) => {
+                  onEditItem={currentDetail?.draft && !currentDetail.confirmed && !busy ? (itemKey) => {
                     openEdit(itemKey);
                   } : undefined}
                   confirmedSection={currentDetail?.confirmed ? (
@@ -754,7 +758,7 @@ export function GradingBatchReviewPage() {
                         </>
                       ) : null}
                       <div className="batch-review-top-buttons">
-                        <button type="button" onClick={() => openEdit()}>修改评分结果</button>
+                        <button type="button" disabled={busy} onClick={() => openEdit()}>修改评分结果</button>
                         {!noteVisible && (
                           <button
                             type="button"
