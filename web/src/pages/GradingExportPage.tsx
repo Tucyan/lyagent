@@ -12,8 +12,6 @@ import { batchStatusLabel } from "./grading-batch-page-model";
 import { rubricSelectionKey } from "./grading-page-model";
 import {
   buildExportFilename,
-  computeExportDistributionStats,
-  computeExportSummaryStats,
   countSelectedExportColumns,
   exportPresetOptions,
   filterExportPreviewRows,
@@ -400,14 +398,6 @@ export function GradingExportPage() {
       selectAllCheckboxRef.current.indeterminate = visibleSelection.someSelected;
     }
   }, [visibleSelection.someSelected]);
-  const stats = useMemo(
-    () => computeExportSummaryStats(exportableRows),
-    [exportableRows],
-  );
-  const distribution = useMemo(
-    () => computeExportDistributionStats(exportableRows),
-    [exportableRows],
-  );
   const selectedColumnCount = useMemo(
     () => countSelectedExportColumns(activeExportOptions),
     [activeExportOptions],
@@ -486,7 +476,7 @@ export function GradingExportPage() {
       <header className="workspace-header export-page-header">
         <div className="export-page-header-title">
           <h1>成绩导出</h1>
-          <p>选择导出范围与列字段，勾选需导出记录并核对统计概览后下载成绩表 CSV。</p>
+          <p>选择导出范围与列字段，勾选需导出记录并预览后下载成绩表 CSV。</p>
         </div>
         <div className="export-page-header-actions">
           {quickReturn && (
@@ -748,36 +738,6 @@ export function GradingExportPage() {
                       ? `筛选结果：显示 ${filteredRows.length} / 共 ${previewData.rows.length} 条记录 · 已勾选 ${exportableRows.length} 条 · ${previewData.headers.length} 列`
                       : `预览结果：共 ${previewData.rows.length} 条记录 · 已勾选 ${exportableRows.length} 条 · ${previewData.headers.length} 列`}
                 </span>
-                <div className={`export-stats-bar is-compact ${loadingOptions || previewLoading ? "is-loading" : ""}`} aria-label="成绩统计概览">
-                  <span>
-                    {loadingOptions || previewLoading
-                      ? "—"
-                      : stats.totalCount === 0
-                        ? "0 人"
-                        : stats.uniqueStudentCount === stats.totalCount
-                          ? `${stats.uniqueStudentCount} 人`
-                          : `${stats.uniqueStudentCount} 人 · ${stats.totalCount} 份`}
-                  </span>
-                  <span>
-                    已确认 {stats.confirmedCount} · 待复核 {stats.needsReviewCount}
-                  </span>
-                  {stats.totalCount > 0 && !stats.hasUniformPossibleScore && !(loadingOptions || previewLoading) ? (
-                    <span title="所选记录含多种满分，已自动按各次作业满分折算百分比统计">
-                      平均得分率 {stats.averageScoreRate !== null ? `${stats.averageScoreRate}%` : "—"} · 最高/最低 {stats.highestScoreRate !== null && stats.lowestScoreRate !== null ? `${stats.highestScoreRate}% / ${stats.lowestScoreRate}%` : "—"}
-                    </span>
-                  ) : (
-                    <span>
-                      平均分 {loadingOptions || previewLoading ? "—" : stats.averageScore !== null ? stats.averageScore : "—"} · 最高/最低 {loadingOptions || previewLoading ? "—" : stats.highestScore !== null && stats.lowestScore !== null ? `${stats.highestScore} / ${stats.lowestScore}` : "—"}
-                    </span>
-                  )}
-                  {stats.totalCount > 0 && !(loadingOptions || previewLoading) && distribution.passRate !== null && (
-                    <span
-                      title={`按得分率统计。90% 及以上 ${distribution.bands.excellent} 份，80% 至不足 90% ${distribution.bands.good} 份，70% 至不足 80% ${distribution.bands.fair} 份，60% 至不足 70% ${distribution.bands.pass} 份，低于 60% ${distribution.bands.fail} 份。`}
-                    >
-                      及格率 {distribution.passRate}% · 得分率 ≥90% {distribution.bands.excellent} 份 · 80%–&lt;90% {distribution.bands.good} 份 · 70%–&lt;80% {distribution.bands.fair} 份 · 60%–&lt;70% {distribution.bands.pass} 份 · &lt;60% {distribution.bands.fail} 份
-                    </span>
-                  )}
-                </div>
               </div>
               <div className="export-preview-bar-actions">
                 {isMultiRubricStudent && (

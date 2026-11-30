@@ -16,7 +16,10 @@ import type { RubricValue } from "../components/RubricPreviewEditor";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
 import { DecisionCards, DecisionEditor } from "../components/grading/DecisionPanels";
 import { AnnotatedSubmissionViewer } from "../components/grading/AnnotatedSubmissionViewer";
-import { GradingResultReviewShell } from "../components/grading/GradingResultReviewShell";
+import {
+  GradingResultOverviewStrip,
+  GradingResultReviewShell,
+} from "../components/grading/GradingResultReviewShell";
 import {
   collectAllEvidenceTargets,
   QUICK_EDIT_NOTES,
@@ -158,12 +161,11 @@ export function GradingPage() {
     [sidebarCollapsed, setSidebarCollapsed] = useState(false),
     [previewPercent, setPreviewPercent] = useState(40),
     [dragging, setDragging] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"submission" | "result">(
-      "submission",
-    ),
-    [fullscreen, setFullscreen] = useState(false),
+  const [fullscreen, setFullscreen] = useState(false),
     [annotationMode, setAnnotationMode] = useState(false),
     [activeEvidence, setActiveEvidence] = useState<EvidenceJumpTarget>(),
+    [manualEditing, setManualEditing] = useState(false),
+    [pendingExitFullscreen, setPendingExitFullscreen] = useState(false),
     [editing, setEditing] = useState(false);
   const [markdown, setMarkdown] = useState(""),
     [message, setMessage] = useState(""),
@@ -253,7 +255,6 @@ export function GradingPage() {
     } else if (!editing) {
       setMarkdown(next.submission?.markdown ?? "");
     }
-    if (next.draft || next.confirmed) setPreviewMode("result");
     return next;
   };
 
@@ -657,20 +658,37 @@ export function GradingPage() {
     setFullscreen(false);
     setAnnotationMode(false);
     setActiveEvidence(undefined);
+    setManualEditing(false);
+    setPendingExitFullscreen(false);
+  };
+  const requestCloseFullscreen = () => {
+    if (manualEditing) {
+      setPendingExitFullscreen(true);
+      return;
+    }
+    closeFullscreen();
   };
   useEffect(() => {
     setActiveEvidence(undefined);
+    setFullscreen(false);
+    setAnnotationMode(false);
+    setManualEditing(false);
+    setPendingExitFullscreen(false);
   }, [detail?.id]);
+  useEffect(() => {
+    setManualEditing(false);
+    setPendingExitFullscreen(false);
+  }, [detail?.draft?.version, detail?.confirmed?.version]);
   useEffect(() => {
     if (!dualPaneFullscreen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !sessionToRename && !sessionToDelete) {
-        closeFullscreen();
+      if (event.key === "Escape" && !sessionToRename && !sessionToDelete && !pendingExitFullscreen) {
+        requestCloseFullscreen();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dualPaneFullscreen, sessionToRename, sessionToDelete]);
+  }, [dualPaneFullscreen, sessionToRename, sessionToDelete, pendingExitFullscreen, manualEditing]);
 
   return (
     <div className="grading-page">
@@ -1040,8 +1058,8 @@ export function GradingPage() {
                     ) && <LiveBubble message={live} />}
                 </div>
                 {detail.owningBatchId ? <div className="grading-composer grading-composer-help" role="status">
-                  <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次 Review 核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
-                  <a href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}>进入本批次 Review</a>
+                  <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次复核工作台核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
+                  <a href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}>进入本批次复核</a>
                 </div> : detail.gradingStatus === "confirmed" ? <div className="grading-composer grading-composer-help" role="status">
                   <p>当前成绩已确认归档，已锁定草稿修改；如需调整提交内容或重新批改，请在右侧“学生作业”创建「提交修订」或另建批改会话。</p>
                 </div> : <form
@@ -1100,27 +1118,15 @@ export function GradingPage() {
             <div className="grading-preview-toolbar">
               {dualPaneFullscreen && detail ? (
                 <div className="grading-fullscreen-title">
-                  <strong>{annotationMode ? "批注模式" : "双栏全屏对照"}</strong>
+                  <strong>{annotationMode ? "批注模式" : "双栏复核"}</strong>
                   <span>
                     {detail.studentName}（{detail.studentNumber}）· {detail.submissionTitle ?? detail.title}
                   </span>
                 </div>
               ) : (
-                <div>
-                  <button
-                    disabled={creating}
-                    className={previewMode === "submission" ? "active" : ""}
-                    onClick={() => setPreviewMode("submission")}
-                  >
-                    学生作业
-                  </button>
-                  <button
-                    disabled={creating}
-                    className={previewMode === "result" ? "active" : ""}
-                    onClick={() => setPreviewMode("result")}
-                  >
-                    评分结果
-                  </button>
+                <div className="grading-preview-pane-title">
+                  <strong>学生作业</strong>
+                  {detail && <span>提交版本 {detail.submissionVersion ?? 1}</span>}
                 </div>
               )}
               <div className="grading-preview-toolbar-actions">
@@ -1143,33 +1149,29 @@ export function GradingPage() {
                     >
                       批注模式
                     </button>
-                    <button type="button" onClick={closeFullscreen}>
+                    <button type="button" onClick={requestCloseFullscreen}>
                       退出全屏
                     </button>
                   </>
                 ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={creating || !detail}
-                      onClick={() => {
-                        setFullscreen(true);
-                        setAnnotationMode(true);
-                      }}
-                    >
-                      批注模式
-                    </button>
-                    <button
-                      type="button"
-                      disabled={creating || !detail}
-                      onClick={() => {
-                        setFullscreen(true);
-                        setAnnotationMode(false);
-                      }}
-                    >
-                      双栏全屏
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className={detail && (detail.draft || detail.confirmed) ? "primary-button" : undefined}
+                    disabled={creating || !detail || (!detail.draft && !detail.confirmed)}
+                    title={
+                      !detail
+                        ? "请先选择批改会话"
+                        : !detail.draft && !detail.confirmed
+                          ? "完成批改生成评分结果后即可进入复核"
+                          : "打开全屏双栏复核工作台"
+                    }
+                    onClick={() => {
+                      setFullscreen(true);
+                      setAnnotationMode(false);
+                    }}
+                  >
+                    进入复核
+                  </button>
                 )}
               </div>
             </div>
@@ -1178,62 +1180,53 @@ export function GradingPage() {
                 <div className="grading-empty"><h3>正在新建会话</h3><p>请完成左侧表单。创建成功后，这里会显示新报告；当前尚无新会话的成绩。</p></div>
               ) : !detail ? (
                 <p>选择会话后在此预览。</p>
-              ) : (
-                <div className={dualPaneFullscreen ? "grading-fullscreen-split" : "grading-single-pane-stack"}>
-                  {(dualPaneFullscreen || previewMode === "submission") && (
-                    <section className="grading-fullscreen-pane is-submission">
-                      {dualPaneFullscreen && (
-                        <header className="grading-fullscreen-pane-header">
-                          <h3>{annotationMode ? "学生作业（批注视图）" : "学生作业"}</h3>
-                          <span>提交版本 {detail.submissionVersion ?? 1}</span>
-                        </header>
-                      )}
-                      {dualPaneFullscreen && annotationMode && !editing && detail.submission ? (
-                        <AnnotatedSubmissionViewer
-                          sessionId={detail.id}
-                          markdown={detail.submission.markdown}
-                          decisions={(detail.confirmed ?? detail.draft)?.result.decisions}
-                          allTargets={
-                            (detail.confirmed ?? detail.draft)?.result.decisions
-                              ? collectAllEvidenceTargets((detail.confirmed ?? detail.draft)!.result.decisions, detail.rubric)
-                              : []
-                          }
-                          activeTarget={activeEvidence}
-                          onSelectTarget={(payload) => {
-                            setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
-                          }}
-                          onClearTarget={() => setActiveEvidence(undefined)}
-                        />
-                      ) : (
-                        <SubmissionPreview
-                          detail={detail}
-                          editing={editing}
-                          markdown={markdown}
-                          setMarkdown={setMarkdown}
-                          setEditing={setEditing}
-                          save={saveSubmission}
-                          retry={retryConversion}
-                          reupload={() => setCreating(true)}
-                          createRevision={createRevision}
-                          operationBusy={{
-                            conversion: isSessionOperationBusy("conversion"),
-                            revision: isSessionOperationBusy("revision"),
-                            save: isSessionOperationBusy("save"),
-                          }}
-                        />
-                      )}
-                    </section>
-                  )}
-                  <section
-                    className="grading-fullscreen-pane is-result"
-                    hidden={!dualPaneFullscreen && previewMode !== "result"}
-                  >
-                    {dualPaneFullscreen && (
-                      <header className="grading-fullscreen-pane-header">
-                        <h3>评分结果与复核</h3>
-                        <span>评分标准 v{detail.rubricVersion}</span>
-                      </header>
+              ) : dualPaneFullscreen ? (
+                <div className="grading-fullscreen-split">
+                  <section className="grading-fullscreen-pane is-submission">
+                    <header className="grading-fullscreen-pane-header">
+                      <h3>{annotationMode ? "学生作业（批注视图）" : "学生作业"}</h3>
+                      <span>提交版本 {detail.submissionVersion ?? 1}</span>
+                    </header>
+                    {annotationMode && !editing && detail.submission ? (
+                      <AnnotatedSubmissionViewer
+                        sessionId={detail.id}
+                        markdown={detail.submission.markdown}
+                        decisions={(detail.confirmed ?? detail.draft)?.result.decisions}
+                        allTargets={
+                          (detail.confirmed ?? detail.draft)?.result.decisions
+                            ? collectAllEvidenceTargets((detail.confirmed ?? detail.draft)!.result.decisions, detail.rubric)
+                            : []
+                        }
+                        activeTarget={activeEvidence}
+                        onSelectTarget={(payload) => {
+                          setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
+                        }}
+                        onClearTarget={() => setActiveEvidence(undefined)}
+                      />
+                    ) : (
+                      <SubmissionPreview
+                        detail={detail}
+                        editing={editing}
+                        markdown={markdown}
+                        setMarkdown={setMarkdown}
+                        setEditing={setEditing}
+                        save={saveSubmission}
+                        retry={retryConversion}
+                        reupload={() => setCreating(true)}
+                        createRevision={createRevision}
+                        operationBusy={{
+                          conversion: isSessionOperationBusy("conversion"),
+                          revision: isSessionOperationBusy("revision"),
+                          save: isSessionOperationBusy("save"),
+                        }}
+                      />
                     )}
+                  </section>
+                  <section className="grading-fullscreen-pane is-result">
+                    <header className="grading-fullscreen-pane-header">
+                      <h3>评分结果与复核</h3>
+                      <span>评分标准 v{detail.rubricVersion}</span>
+                    </header>
                     <ResultPreview
                       key={`${detail.id}:${detail.confirmed ? "confirmed" : "draft"}:${(detail.confirmed ?? detail.draft)?.version ?? ""}`}
                       detail={detail}
@@ -1241,6 +1234,8 @@ export function GradingPage() {
                       setReviewNote={(text) => setReviewNote({ sessionId: detail.id, text })}
                       acknowledgedReasons={acknowledgedReasons}
                       setAcknowledgedReasons={setAcknowledgedReasons}
+                      manual={manualEditing}
+                      setManual={setManualEditing}
                       confirm={confirm}
                       createRevision={createRevision}
                       refresh={async () => {
@@ -1250,14 +1245,51 @@ export function GradingPage() {
                         confirm: isSessionOperationBusy("confirm"),
                         revision: isSessionOperationBusy("revision"),
                       }}
-                      annotationMode={dualPaneFullscreen && annotationMode}
+                      annotationMode={annotationMode}
                       activeEvidenceKey={activeEvidence?.key}
-                      onSelectEvidence={dualPaneFullscreen ? (payload) => {
+                      onSelectEvidence={(payload) => {
                         setAnnotationMode(true);
                         setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
-                      } : undefined}
+                      }}
                     />
                   </section>
+                </div>
+              ) : (
+                <div className="grading-single-pane-stack">
+                  {(detail.confirmed || detail.draft) && (
+                    <GradingResultOverviewStrip
+                      mode="single"
+                      sessionId={detail.id}
+                      result={(detail.confirmed ?? detail.draft)!.result}
+                      confirmed={Boolean(detail.confirmed)}
+                      confirmationMode={detail.confirmed?.confirmationMode}
+                      extraActions={detail.confirmed ? (
+                        <button
+                          type="button"
+                          disabled={isSessionOperationBusy("revision")}
+                          onClick={() => void createRevision()}
+                        >
+                          {isSessionOperationBusy("revision") ? "正在创建…" : "创建结果修订"}
+                        </button>
+                      ) : undefined}
+                    />
+                  )}
+                  <SubmissionPreview
+                    detail={detail}
+                    editing={editing}
+                    markdown={markdown}
+                    setMarkdown={setMarkdown}
+                    setEditing={setEditing}
+                    save={saveSubmission}
+                    retry={retryConversion}
+                    reupload={() => setCreating(true)}
+                    createRevision={createRevision}
+                    operationBusy={{
+                      conversion: isSessionOperationBusy("conversion"),
+                      revision: isSessionOperationBusy("revision"),
+                      save: isSessionOperationBusy("save"),
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -1284,6 +1316,15 @@ export function GradingPage() {
         error={sessionActionError}
         onConfirm={() => void deleteSession()}
         onCancel={() => { setSessionToDelete(undefined); setSessionActionError(""); }}
+      />
+      <ConfirmDialog
+        open={pendingExitFullscreen}
+        title="放弃未保存的人工修订？"
+        description="当前正在人工修订评分项，退出全屏后尚未保存的改动将会丢失。"
+        confirmLabel="放弃并退出"
+        tone="danger"
+        onConfirm={closeFullscreen}
+        onCancel={() => setPendingExitFullscreen(false)}
       />
     </div>
   );
@@ -1472,6 +1513,8 @@ function ResultPreview({
   setReviewNote,
   acknowledgedReasons,
   setAcknowledgedReasons,
+  manual,
+  setManual,
   confirm,
   createRevision,
   refresh,
@@ -1485,6 +1528,8 @@ function ResultPreview({
   setReviewNote(value: string): void;
   acknowledgedReasons: string[];
   setAcknowledgedReasons(value: string[]): void;
+  manual: boolean;
+  setManual(value: boolean): void;
   confirm(): Promise<void>;
   createRevision(): Promise<void>;
   refresh(): Promise<void>;
@@ -1495,7 +1540,6 @@ function ResultPreview({
 }) {
   const draft = detail.confirmed ?? detail.draft;
   const toast = useToast();
-  const [manual, setManual] = useState(false);
   const [focusItemKey, setFocusItemKey] = useState<string>();
   const [savingManual, setSavingManual] = useState(false);
   const [showOptionalNote, setShowOptionalNote] = useState(false);
@@ -1565,25 +1609,27 @@ function ResultPreview({
         } : undefined}
         confirmedSection={detail.confirmed ? (
           <section className={`confirmed-badge${detail.confirmed.confirmationMode === "auto" ? " is-auto-confirmed" : ""}`}>
-            <p title={`防篡改校验摘要：${detail.confirmed.resultHash}`}>
-              {detail.confirmed.confirmationMode === "auto"
-                ? "成绩已自动确认并归档（整体置信度 ≥ 85%）"
-                : "成绩已人工确认并归档"}
-            </p>
-            <div className="preview-actions">
-              <a href={`/api/grading/sessions/${detail.id}/export.json`} download>
-                导出 JSON
-              </a>
-              <a href={`/api/grading/sessions/${detail.id}/export.md`} download>
-                导出 Markdown
-              </a>
-              <button
-                type="button"
-                disabled={operationBusy.revision}
-                onClick={() => void createRevision()}
-              >
-                {operationBusy.revision ? "正在创建…" : "创建结果修订"}
-              </button>
+            <div className="confirmed-badge-row">
+              <p title={`防篡改校验摘要：${detail.confirmed.resultHash}`}>
+                {detail.confirmed.confirmationMode === "auto"
+                  ? "成绩已自动确认并归档（整体置信度 ≥ 85%）"
+                  : "成绩已人工确认并归档"}
+              </p>
+              <div className="preview-actions">
+                <a href={`/api/grading/sessions/${detail.id}/export.json`} download>
+                  导出 JSON
+                </a>
+                <a href={`/api/grading/sessions/${detail.id}/export.md`} download>
+                  导出 Markdown
+                </a>
+                <button
+                  type="button"
+                  disabled={operationBusy.revision}
+                  onClick={() => void createRevision()}
+                >
+                  {operationBusy.revision ? "正在创建…" : "创建结果修订"}
+                </button>
+              </div>
             </div>
           </section>
         ) : undefined}
@@ -1836,7 +1882,7 @@ function NewSessionPanel({
             <small>{assetFiles.length ? `已选择 ${assetFiles.length} 个附件` : "仅 Markdown 引用本地图片时选择 assets 目录"}</small>
           </label>
         </div>
-        <label className="inline-check">
+        <label className="inline-check inline-check-with-hint">
           <input
             name="autoStartAfterConversion"
             type="checkbox"
@@ -1851,7 +1897,12 @@ function NewSessionPanel({
               )
             }
           />
-          转换完成后自动开始批改
+          <span>
+            <strong>转换完成后自动开始批改</strong>
+            <small>
+              作业正文转换就绪后立即触发评分，无需再手动点击“开始批改”。
+            </small>
+          </span>
         </label>
         <label className="inline-check inline-check-with-hint">
           <input

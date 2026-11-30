@@ -3,12 +3,14 @@ import { SubmissionMarkdown } from "../components/grading/SubmissionMarkdown.js"
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AnnotatedSubmissionViewer } from "../components/grading/AnnotatedSubmissionViewer";
 import { DecisionEditor } from "../components/grading/DecisionPanels";
-import { GradingResultReviewShell } from "../components/grading/GradingResultReviewShell";
+import {
+  GradingResultOverviewStrip,
+  GradingResultReviewShell,
+} from "../components/grading/GradingResultReviewShell";
 import {
   collectAllEvidenceTargets,
   QUICK_EDIT_NOTES,
   QUICK_REVIEW_NOTES,
-  summarizeGradingResult,
   type EvidenceJumpTarget,
 } from "../components/grading/grading-result-model.js";
 import type { RubricValue } from "../components/RubricPreviewEditor.js";
@@ -19,6 +21,7 @@ import { readCourseFromUrl, withCourseQuery } from "../lib/course-context";
 import { LatestRequestGate, startSerialPolling } from "../lib/async-state";
 import { useUnsavedGuard } from "../lib/use-unsaved-guard";
 import {
+  batchExportHref,
   batchReviewHref,
   batchJobStatusLabel,
   canConfirmBatchJob,
@@ -71,6 +74,7 @@ type SessionDetail = {
   studentName: string;
   studentNumber: string;
   submissionTitle?: string;
+  submissionVersion?: number;
   submission: { markdown: string; locked: boolean } | null;
   draft: Draft | null;
   confirmed: ({ resultHash: string; confirmationMode?: "auto" | "manual" } & Draft) | null;
@@ -117,10 +121,14 @@ export function GradingBatchReviewPage() {
   const [expandEvidence, setExpandEvidence] = useState(false);
   const [expandEpoch, setExpandEpoch] = useState(0);
   const [showOptionalNote, setShowOptionalNote] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [annotationMode, setAnnotationMode] = useState(false);
   const [activeEvidence, setActiveEvidence] = useState<EvidenceJumpTarget>();
   const [focusItemKey, setFocusItemKey] = useState<string>();
-  const [pendingSwitchSessionId, setPendingSwitchSessionId] = useState<string>();
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    { type: "switch"; sessionId: string } | { type: "exitFullscreen" }
+  >();
   const splitRef = useRef<HTMLDivElement>(null);
   const activeJobRef = useRef<HTMLButtonElement | null>(null);
   const batchGate = useRef(new LatestRequestGate());
@@ -214,7 +222,7 @@ export function GradingBatchReviewPage() {
     if (detail?.id !== selectedJob.sessionId) setDetail(undefined);
     void refreshSession(selectedJob.sessionId)
       .then((next) => {
-        if (next) setNotice("可逐份核对学生报告与评分结果；修订分数后请填写修订备注。");
+        if (next) setNotice("先预览报告与评分概览；点击「进入复核」开启全屏双栏对照、修订或确认成绩。");
       })
       .catch((error) => {
         if (selectedJob.sessionId === sessionIdRef.current) {
@@ -266,7 +274,7 @@ export function GradingBatchReviewPage() {
   const chooseSession = (nextSessionId: string) => {
     if (!batch || nextSessionId === selectedJob?.sessionId) return;
     if (editing) {
-      setPendingSwitchSessionId(nextSessionId);
+      setPendingConfirmAction({ type: "switch", sessionId: nextSessionId });
       return;
     }
     performSwitchSession(nextSessionId);
@@ -367,13 +375,6 @@ export function GradingBatchReviewPage() {
   const reasons = result?.result.review.reasons ?? [];
   const allAcknowledged = reasons.every((reason) => acknowledgedReasons.includes(reason));
   const requiresReview = Boolean(currentDetail?.draft?.result.review.requiresReview);
-  const headerSummary = result
-    ? summarizeGradingResult(result.result, {
-        mode: "batch",
-        confirmed: Boolean(currentDetail?.confirmed),
-        ...(currentDetail?.confirmed?.confirmationMode ? { confirmationMode: currentDetail.confirmed.confirmationMode } : {}),
-      })
-    : undefined;
   const noteVisible = requiresReview || showOptionalNote || reviewNote.length > 0;
   const confirmDisabled = busy || !selectedJob || !currentDetail?.draft || !canConfirmBatchJob(selectedJob)
     || (requiresReview && (!reviewNote.trim() || !allAcknowledged));
@@ -391,6 +392,33 @@ export function GradingBatchReviewPage() {
   const unconfirmedCount = batch?.jobs.filter((job) => job.reviewStatus !== "confirmed").length ?? 0;
   const attentionCount = batch?.jobs.filter((job) => ["failed", "waiting_for_teacher", "interrupted"].includes(job.status)).length ?? 0;
 
+  const openEdit = (itemKey?: string) => {
+    if (!currentDetail?.draft) return;
+    setEdited(structuredClone(currentDetail.draft.result.decisions));
+    setEditNote("");
+    setFocusItemKey(itemKey);
+    setEditing(true);
+  };
+  const closeEdit = () => {
+    setEditing(false);
+    setFocusItemKey(undefined);
+    setEditNote("");
+    const current = currentDetail?.draft ?? currentDetail?.confirmed;
+    if (current) setEdited(structuredClone(current.result.decisions));
+  };
+  const closeFullscreen = () => {
+    setFullscreen(false);
+    setAnnotationMode(false);
+    setActiveEvidence(undefined);
+  };
+  const requestCloseFullscreen = () => {
+    if (editing) {
+      setPendingConfirmAction({ type: "exitFullscreen" });
+      return;
+    }
+    closeFullscreen();
+  };
+
   useEffect(() => {
     if (filter === "attention" && attentionCount === 0) {
       setFilter("all");
@@ -399,6 +427,11 @@ export function GradingBatchReviewPage() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && fullscreen && !pendingConfirmAction) {
+        event.preventDefault();
+        requestCloseFullscreen();
+        return;
+      }
       if (!event.altKey || editing) return;
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
@@ -412,7 +445,7 @@ export function GradingBatchReviewPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, prevJob?.sessionId, nextJob?.sessionId]);
+  }, [editing, fullscreen, pendingConfirmAction, prevJob?.sessionId, nextJob?.sessionId]);
 
   const totalBatchJobs = batch?.jobs.length ?? 0;
   const confirmedPercent = totalBatchJobs > 0 ? Math.round((confirmedCount / totalBatchJobs) * 100) : 0;
@@ -427,26 +460,59 @@ export function GradingBatchReviewPage() {
     returnParams.set("rubric", `${batch.assignmentId}:${batch.rubricVersion}`);
   }
   const returnHref = batch ? `/grading/batches?${returnParams}` : "/grading/batches";
+  const exportHref = batch
+    ? withCourseQuery(batchExportHref(batch.id, `${batch.assignmentId}:${batch.rubricVersion}`), readCourseFromUrl())
+    : undefined;
   return <div className="batch-review-page">
     <header className="workspace-header batch-review-header">
-      <div><p className="eyebrow">批次复核工作台</p><h1>{batch?.title ?? "批次复核"}</h1><p>{notice}</p></div>
-      <a className="secondary-link-button" href={withCourseQuery(returnHref, readCourseFromUrl())}>返回批量批改</a>
+      {sidebarCollapsed && (
+        <button
+          className="rubric-session-toggle"
+          type="button"
+          onClick={() => setSidebarCollapsed(false)}
+        >
+          展开会话
+        </button>
+      )}
+      <div className="batch-header-title">
+        <h1 title={batch?.title ?? "批次复核"}>{batch?.title ?? "批次复核"}</h1>
+        {notice && <span className="batch-header-notice">{notice}</span>}
+      </div>
+      <div className="batch-review-header-tools">
+        {exportHref && (
+          <a className="grading-export-header-button" href={exportHref}>
+            导出成绩
+          </a>
+        )}
+        <a className="secondary-link-button" href={withCourseQuery(returnHref, readCourseFromUrl())}>返回批量批改</a>
+      </div>
     </header>
-    <div className="batch-review-layout">
+    <div className={`batch-review-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside className="batch-review-sidebar">
         <div className="batch-review-sidebar-tools">
           <div className="batch-review-sidebar-head">
             <h2>本批次会话（{filteredJobs.length}/{batch?.jobs.length ?? 0}）</h2>
-            <select
-              className="batch-review-sort-select"
-              aria-label="队列排序"
-              value={sortBy}
-              onChange={(event) => setSortBy(event.target.value as BatchReviewSort)}
-            >
-              <option value="default">默认顺序</option>
-              <option value="confidence_asc">低置信度优先</option>
-              <option value="score_asc">低得分率优先</option>
-            </select>
+            <div className="batch-review-sidebar-head-actions">
+              <select
+                className="batch-review-sort-select"
+                aria-label="队列排序"
+                value={sortBy}
+                onChange={(event) => setSortBy(event.target.value as BatchReviewSort)}
+              >
+                <option value="default">默认顺序</option>
+                <option value="confidence_asc">低置信度优先</option>
+                <option value="score_asc">低得分率优先</option>
+              </select>
+              <button
+                className="rubric-pane-collapse"
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label="收起本批次会话列表"
+                title="收起会话列表"
+              >
+                «
+              </button>
+            </div>
           </div>
           <input type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="搜索姓名或学号…" aria-label="搜索学生" />
           <div className="batch-review-filters" role="tablist" aria-label="筛选会话状态">
@@ -485,7 +551,7 @@ export function GradingBatchReviewPage() {
           );
         })}</nav>
       </aside>
-      <section className="batch-review-main" aria-label="批量复核详情">
+      <section className={`batch-review-main${fullscreen ? " is-fullscreen" : ""}`} aria-label="批量复核详情">
         {!selectedJob ? <section className="batch-empty"><h2>本批次暂无会话</h2></section> : <>
           <div className="batch-review-student">
             <div>
@@ -518,64 +584,109 @@ export function GradingBatchReviewPage() {
               >
                 下一份
               </button>
+              {fullscreen ? (
+                <>
+                  <button
+                    type="button"
+                    className={!annotationMode ? "active" : ""}
+                    onClick={() => {
+                      setAnnotationMode(false);
+                      setActiveEvidence(undefined);
+                    }}
+                  >
+                    双栏对照
+                  </button>
+                  <button
+                    type="button"
+                    className={annotationMode ? "active" : ""}
+                    onClick={() => setAnnotationMode(true)}
+                  >
+                    批注模式
+                  </button>
+                  <button type="button" onClick={requestCloseFullscreen}>
+                    退出全屏
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={loadingSessionDetail || !result}
+                  title={!result ? "尚无评分结果可复核" : "打开全屏双栏复核工作台"}
+                  onClick={() => {
+                    setAnnotationMode(false);
+                    setFullscreen(true);
+                  }}
+                >
+                  进入复核
+                </button>
+              )}
             </div>
           </div>
+          {fullscreen ? (
           <div className="batch-review-split" ref={splitRef} style={{ gridTemplateColumns: `${reportPercent}fr 8px ${100 - reportPercent}fr` }}>
             <section className="batch-review-report">
               <header className="batch-review-report-header">
-                <h3>{annotationMode ? "学生报告（批注模式）" : "学生报告"}</h3>
-                <button
-                  type="button"
-                  className={annotationMode ? "active" : ""}
-                  onClick={() => {
-                    setAnnotationMode((value) => {
-                      if (value) setActiveEvidence(undefined);
-                      return !value;
-                    });
-                  }}
-                >
-                  {annotationMode ? "退出批注" : "批注模式"}
-                </button>
-              </header>
-              {currentDetail?.submission ? (
-                annotationMode ? (
-                  <AnnotatedSubmissionViewer
-                    sessionId={currentDetail.id}
-                    markdown={currentDetail.submission.markdown}
-                    decisions={result?.result.decisions}
-                    allTargets={allEvidenceTargets}
-                    activeTarget={activeEvidence}
-                    onSelectTarget={(payload) => {
-                      setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
+                <div className="batch-review-pane-heading">
+                  <h3>{annotationMode ? "学生报告（批注视图）" : "学生报告"}</h3>
+                  {currentDetail?.submission && (
+                    <span className="batch-review-pane-meta">提交版本 {currentDetail.submissionVersion ?? 1}</span>
+                  )}
+                </div>
+                <div className="batch-review-report-actions">
+                  {currentDetail?.submission && (
+                    <a
+                      className="button-link"
+                      href={`/api/grading/sessions/${encodeURIComponent(currentDetail.id)}/original`}
+                      download
+                    >
+                      下载原始文件
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className={annotationMode ? "active" : ""}
+                    onClick={() => {
+                      setAnnotationMode((value) => {
+                        if (value) setActiveEvidence(undefined);
+                        return !value;
+                      });
                     }}
-                    onClearTarget={() => setActiveEvidence(undefined)}
-                  />
-                ) : (
-                  <SubmissionMarkdown sessionId={currentDetail.id}>
-                    {currentDetail.submission.markdown}
-                  </SubmissionMarkdown>
-                )
-              ) : <p className="muted">正在加载报告或报告尚未准备完成…</p>}
+                  >
+                    {annotationMode ? "退出批注" : "批注模式"}
+                  </button>
+                </div>
+              </header>
+              <div className="batch-review-report-body">
+                {currentDetail?.submission ? (
+                  annotationMode ? (
+                    <AnnotatedSubmissionViewer
+                      sessionId={currentDetail.id}
+                      markdown={currentDetail.submission.markdown}
+                      decisions={result?.result.decisions}
+                      allTargets={allEvidenceTargets}
+                      activeTarget={activeEvidence}
+                      onSelectTarget={(payload) => {
+                        setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
+                      }}
+                      onClearTarget={() => setActiveEvidence(undefined)}
+                    />
+                  ) : (
+                    <SubmissionMarkdown sessionId={currentDetail.id}>
+                      {currentDetail.submission.markdown}
+                    </SubmissionMarkdown>
+                  )
+                ) : <p className="muted">正在加载报告或报告尚未准备完成…</p>}
+              </div>
             </section>
             <div className="batch-review-resizer" role="separator" aria-label="调整报告与评分结果宽度" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(reportPercent)} tabIndex={0} onPointerDown={startResize} onPointerMove={resize} onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); setReportPercent((value) => clampBatchReviewReportPercent(value + (event.key === "ArrowLeft" ? -2 : 2))); } }} />
             <section className="batch-review-result">
               <header>
-                <div>
-                  <h3>评分结果</h3>
-                  {result && <strong>{result.result.score.earned}/{result.result.score.possible}</strong>}
-                  {headerSummary && (
-                    <span className={`grading-status-pill is-${headerSummary.statusTone}${currentDetail?.confirmed?.confirmationMode === "auto" ? " is-auto-confirmed" : ""}`}>
-                      {headerSummary.statusLabel}
-                    </span>
-                  )}
+                <div className="batch-review-pane-heading">
+                  <h3>评分结果与复核</h3>
+                  {batch && <span className="batch-review-pane-meta">评分标准 v{batch.rubricVersion}</span>}
                 </div>
                 <div className="batch-review-result-meta">
-                  {headerSummary && (
-                    <span>
-                      整体置信度 {headerSummary.overallConfidencePercent}%
-                      {headerSummary.attentionItemCount > 0 ? ` · ${headerSummary.attentionItemCount} 项需关注` : ""}
-                    </span>
-                  )}
                   {result && !editing && (
                     <button
                       type="button"
@@ -603,7 +714,7 @@ export function GradingBatchReviewPage() {
                   editing={Boolean(editing && currentDetail?.draft)}
                   acknowledgedReasons={acknowledgedReasons}
                   onChangeAcknowledgedReasons={setAcknowledgedReasons}
-                  showHeader={false}
+                  showHeader={true}
                   externalExpandAll={expandEvidence}
                   externalExpandEpoch={expandEpoch}
                   onToggleExternalExpandAll={(next) => {
@@ -617,17 +728,28 @@ export function GradingBatchReviewPage() {
                     setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
                   }}
                   onEditItem={currentDetail?.draft && !currentDetail.confirmed ? (itemKey) => {
-                    setFocusItemKey(itemKey);
-                    setEditing(true);
+                    openEdit(itemKey);
                   } : undefined}
                   confirmedSection={currentDetail?.confirmed ? (
                     <section className={`confirmed-badge${currentDetail.confirmed.confirmationMode === "auto" ? " is-auto-confirmed" : ""}`}>
-                      <p>
-                        {currentDetail.confirmed.confirmationMode === "auto"
-                          ? "成绩已自动确认（整体置信度 ≥ 85%，系统自动归档），可在下方查看依据或前往单份批改修订。"
-                          : "成绩已人工确认，教师复核记录已保存。"}
-                      </p>
-                      <a href={withCourseQuery(`/grading?session=${currentDetail.id}`, readCourseFromUrl())}>查看正式结果与导出；需要改分时创建结果修订</a>
+                      <div className="confirmed-badge-row">
+                        <p title={`防篡改校验摘要：${currentDetail.confirmed.resultHash}`}>
+                          {currentDetail.confirmed.confirmationMode === "auto"
+                            ? "成绩已自动确认（整体置信度 ≥ 85%）"
+                            : "成绩已人工确认，复核记录已保存"}
+                        </p>
+                        <div className="preview-actions">
+                          <a href={`/api/grading/sessions/${encodeURIComponent(currentDetail.id)}/export.json`} download>
+                            导出 JSON
+                          </a>
+                          <a href={`/api/grading/sessions/${encodeURIComponent(currentDetail.id)}/export.md`} download>
+                            导出 Markdown
+                          </a>
+                          <a href={withCourseQuery(`/grading?session=${currentDetail.id}`, readCourseFromUrl())}>
+                            前往单份页面修订
+                          </a>
+                        </div>
+                      </div>
                     </section>
                   ) : undefined}
                   reviewActions={currentDetail?.draft && !currentDetail.confirmed ? (
@@ -656,7 +778,7 @@ export function GradingBatchReviewPage() {
                         </>
                       ) : null}
                       <div className="batch-review-top-buttons">
-                        <button type="button" onClick={() => setEditing(true)}>修改评分结果</button>
+                        <button type="button" onClick={() => openEdit()}>修改评分结果</button>
                         {!noteVisible && (
                           <button
                             type="button"
@@ -699,7 +821,7 @@ export function GradingBatchReviewPage() {
                           ))}
                         </div>
                         <div>
-                          <button type="button" onClick={() => { setEditing(false); setFocusItemKey(undefined); }}>取消修改</button>
+                          <button type="button" onClick={closeEdit}>取消修改</button>
                           <button
                             className="primary-button"
                             type="button"
@@ -715,7 +837,7 @@ export function GradingBatchReviewPage() {
                 />
               )}
               </div>
-              {!currentDetail?.confirmed && !loadingSessionDetail && <footer>
+              {!currentDetail?.confirmed && !loadingSessionDetail && !editing && <footer>
                 {confirmBlockHint && <span className="inline-requirement-hint">{confirmBlockHint}</span>}
                 <div className="batch-review-footer-buttons">
                   <button type="button" disabled={busy || !selectedJob || !canRetryBatchJob(selectedJob)} onClick={() => void retry()}>{busyAction === "retry" ? "重试中…" : "重试"}</button>
@@ -725,22 +847,90 @@ export function GradingBatchReviewPage() {
               </footer>}
             </section>
           </div>
+          ) : (
+          <div className="batch-review-overview">
+            {loadingSessionDetail ? (
+              <section className="grading-overview-strip is-loading" aria-label="评分概览">
+                <span className="muted">正在加载学生评分详情…</span>
+              </section>
+            ) : !result ? (
+              <section className="grading-overview-strip is-empty" aria-label="评分概览">
+                <div className="grading-overview-strip-main">
+                  <span className="muted">尚无评分结果，可重试任务或在批改完成后进入复核。</span>
+                  {canRetryBatchJob(selectedJob) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void retry()}
+                    >
+                      {busyAction === "retry" ? "重试中…" : "重试批改"}
+                    </button>
+                  )}
+                </div>
+              </section>
+            ) : (
+              <GradingResultOverviewStrip
+                mode="batch"
+                sessionId={currentDetail?.id ?? selectedJob.sessionId}
+                result={result.result}
+                confirmed={Boolean(currentDetail?.confirmed)}
+                confirmationMode={currentDetail?.confirmed?.confirmationMode}
+                extraActions={currentDetail?.confirmed ? (
+                  <a href={withCourseQuery(`/grading?session=${currentDetail.id}`, readCourseFromUrl())}>
+                    前往单份页面修订
+                  </a>
+                ) : undefined}
+              />
+            )}
+            <section className="batch-review-report is-overview">
+              <header className="batch-review-report-header">
+                <div className="batch-review-pane-heading">
+                  <h3>学生报告</h3>
+                  {currentDetail?.submission && (
+                    <span className="batch-review-pane-meta">提交版本 {currentDetail.submissionVersion ?? 1}</span>
+                  )}
+                </div>
+                <div className="batch-review-report-actions">
+                  {currentDetail?.submission && (
+                    <a
+                      className="button-link"
+                      href={`/api/grading/sessions/${encodeURIComponent(currentDetail.id)}/original`}
+                      download
+                    >
+                      下载原始文件
+                    </a>
+                  )}
+                </div>
+              </header>
+              <div className="batch-review-report-body">
+                {currentDetail?.submission ? (
+                  <SubmissionMarkdown sessionId={currentDetail.id}>
+                    {currentDetail.submission.markdown}
+                  </SubmissionMarkdown>
+                ) : <p className="muted">正在加载报告或报告尚未准备完成…</p>}
+              </div>
+            </section>
+          </div>
+          )}
         </>}
       </section>
     </div>
     <ConfirmDialog
-      open={Boolean(pendingSwitchSessionId)}
+      open={Boolean(pendingConfirmAction)}
       title="放弃未保存的评分修改？"
-      description="当前正在修改评分结果，切换学生后尚未保存的改动将会丢失。"
-      confirmLabel="放弃并切换"
+      description={pendingConfirmAction?.type === "exitFullscreen"
+        ? "当前正在修改评分结果，退出全屏后尚未保存的改动将会丢失。"
+        : "当前正在修改评分结果，切换学生后尚未保存的改动将会丢失。"}
+      confirmLabel={pendingConfirmAction?.type === "exitFullscreen" ? "放弃并退出" : "放弃并切换"}
       tone="danger"
       onConfirm={() => {
-        const target = pendingSwitchSessionId;
-        setPendingSwitchSessionId(undefined);
-        setEditing(false);
-        if (target) performSwitchSession(target);
+        const action = pendingConfirmAction;
+        setPendingConfirmAction(undefined);
+        closeEdit();
+        if (action?.type === "switch") performSwitchSession(action.sessionId);
+        else if (action?.type === "exitFullscreen") closeFullscreen();
       }}
-      onCancel={() => setPendingSwitchSessionId(undefined)}
+      onCancel={() => setPendingConfirmAction(undefined)}
     />
   </div>;
 }

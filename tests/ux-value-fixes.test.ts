@@ -177,7 +177,7 @@ describe("UX value-directness & friction fixes", () => {
     const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
     expect(exportPage).toContain("确认下载 CSV");
     expect(exportPage).toContain("filterExportPreviewRows");
-    expect(exportPage).toContain("computeExportSummaryStats");
+    expect(exportPage).not.toContain("computeExportSummaryStats");
 
     const filteredByQuery = filterCsvPreviewRows(parsed, { query: "张三" });
     expect(filteredByQuery.rows).toHaveLength(1);
@@ -239,9 +239,13 @@ describe("UX value-directness & friction fixes", () => {
     expect(exportPage).toContain("export-layout");
     expect(exportPage).toContain("export-config-pane");
     expect(exportPage).toContain("export-preview-pane");
-    expect(exportPage).toContain("export-stats-bar");
+    expect(exportPage).not.toContain("export-stats-bar");
 
     const polishCss = readFileSync(path.resolve("web/src/styles/ux-polish.css"), "utf8");
+    const fullscreenPaneBlock = polishCss.match(/\.grading-preview\.fullscreen \.grading-fullscreen-pane\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(fullscreenPaneBlock).toContain("flex-direction: column");
+    expect(fullscreenPaneBlock).not.toContain("minmax(0, 1fr)");
+    expect(polishCss).toContain(".grading-preview.fullscreen .grading-fullscreen-pane > :not(.grading-fullscreen-pane-header)");
 
     const pageBlock = polishCss.match(/\.export-page\s*\{[^}]*\}/)?.[0] ?? "";
     expect(pageBlock).toContain("display: grid");

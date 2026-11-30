@@ -99,6 +99,11 @@ async function typeValue(field: HTMLInputElement | HTMLTextAreaElement, value: s
   });
 }
 
+async function enterReview() {
+  await clickButton("进入复核");
+  expect(container.querySelector(".grading-preview.fullscreen")).toBeTruthy();
+}
+
 async function editDraft() {
   await clickButton("人工修订评分项");
   const fields = editorFields();
@@ -110,27 +115,33 @@ async function editDraft() {
   expect(editorFields().note?.value).toBe("人工修订备注");
 }
 
-it("keeps the open editor and unsaved score, reason, and note across preview tabs", async () => {
+it("shows overview strip and student submission by default, and opens dual-pane fullscreen review via 进入复核", async () => {
   await mount();
-  await editDraft();
-  await clickButton("学生作业");
+  expect(container.querySelector(".grading-preview.fullscreen")).toBeNull();
+  const overview = container.querySelector(".grading-overview-strip");
+  expect(overview).toBeTruthy();
+  expect(overview!.textContent).toContain("8/10");
+  expect(overview!.textContent).toContain("得分率 80%");
   expect(container.querySelector(".submission-document")?.textContent).toContain("模拟作业正文");
-  expect([...container.querySelectorAll("button")].some((button) =>
-    button.textContent?.trim() === "保存结构化修订" && !button.closest("[hidden]"),
-  )).toBe(false);
 
-  await clickButton("评分结果");
+  await enterReview();
+  await editDraft();
+  await clickButton("批注模式");
+  expect(editorFields().score?.value).toBe("7");
+  expect(editorFields().reason?.value).toBe("人工修订理由");
+  expect(editorFields().note?.value).toBe("人工修订备注");
+
+  await clickButton("双栏对照");
   expect(editorFields().score?.value).toBe("7");
   expect(editorFields().reason?.value).toBe("人工修订理由");
   expect(editorFields().note?.value).toBe("人工修订备注");
 });
 
-it("discards explicitly cancelled edits even after preview tab changes", async () => {
+it("discards explicitly cancelled edits inside fullscreen review", async () => {
   await mount();
+  await enterReview();
   await editDraft();
   await clickButton("取消修订");
-  await clickButton("学生作业");
-  await clickButton("评分结果");
   await clickButton("人工修订评分项");
   expect(editorFields().score?.value).toBe("8");
   expect(editorFields().reason?.value).toBe("原评分理由");
@@ -139,8 +150,10 @@ it("discards explicitly cancelled edits even after preview tab changes", async (
 
 it("starts from the new session's saved decisions even when its draft version matches", async () => {
   await mount();
+  await enterReview();
   await editDraft();
   await act(async () => container.querySelector<HTMLAnchorElement>("a[href='/grading?session=second']")!.click());
+  await enterReview();
   await clickButton("人工修订评分项");
   expect(editorFields().score?.value).toBe("9");
   expect(editorFields().reason?.value).toBe("另一份报告的理由");
@@ -149,6 +162,7 @@ it("starts from the new session's saved decisions even when its draft version ma
 
 it("starts over from a new saved draft version in the same session", async () => {
   const { refreshFirstAsNewVersion } = await mount();
+  await enterReview();
   await editDraft();
   await refreshFirstAsNewVersion();
   await clickButton("人工修订评分项");
@@ -161,6 +175,7 @@ it("isolates confirmation notes while an earlier session's confirmation request 
   let resolveFirst!: (response: Response) => void;
   const pendingConfirm = new Promise<Response>((resolve) => { resolveFirst = resolve; });
   const { fetchMock } = await mount({ confirmFirst: pendingConfirm });
+  await enterReview();
   const firstNote = "第一份作业的复核备注";
   await typeValue(editorFields().note!, firstNote);
   await clickButton("确认并发布正式结果");
@@ -170,6 +185,7 @@ it("isolates confirmation notes while an earlier session's confirmation request 
   }));
 
   await act(async () => container.querySelector<HTMLAnchorElement>("a[href='/grading?session=second']")!.click());
+  await enterReview();
   expect(editorFields().note?.value).toBe("");
   const secondNote = "第二份作业的复核备注";
   await typeValue(editorFields().note!, secondNote);
@@ -179,6 +195,7 @@ it("isolates confirmation notes while an earlier session's confirmation request 
 
 it.each(["draft", "confirmed"] as const)("progressively discloses breakdown, citation/analysis layers, and distinguishes a %s revision reason", async (revisedState) => {
   await mount({ revisedState });
+  await enterReview();
   const resultPane = container.querySelector(".grading-result");
   expect(resultPane).toBeTruthy();
   expect(resultPane!.textContent).toContain("6/10");
@@ -238,6 +255,7 @@ it("collapses optional review note by default when requiresReview is false while
   root = createRoot(container);
   await act(async () => root.render(createElement(GradingPage)));
 
+  await enterReview();
   expect(container.querySelector(".confirm-panel textarea")).toBeNull();
   const confirmButton = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "确认并发布正式结果");
   expect(confirmButton).toBeDefined();
@@ -249,32 +267,25 @@ it("collapses optional review note by default when requiresReview is false while
   expect(container.querySelector(".confirm-panel textarea")).toBeTruthy();
 });
 
-it("shows student submission and grading result side by side in dual-pane fullscreen while preserving edits", async () => {
+it("shows student submission and grading result side by side in dual-pane fullscreen and prompts before discarding unsaved edits on exit", async () => {
   await mount();
-  await editDraft();
-
-  const fullscreenBtn = [...container.querySelectorAll("button")]
-    .find((btn) => btn.textContent?.trim() === "双栏全屏" || btn.textContent?.trim() === "全屏");
-  expect(fullscreenBtn).toBeDefined();
-  await act(async () => fullscreenBtn!.click());
+  await enterReview();
 
   const preview = container.querySelector(".grading-preview.fullscreen");
   expect(preview).toBeTruthy();
   const split = preview!.querySelector(".grading-fullscreen-split");
   expect(split).toBeTruthy();
   expect(split!.querySelector(".submission-document")?.textContent).toContain("模拟作业正文");
-  const resultContainer = split!.querySelector(".grading-result")?.closest("[hidden]");
-  expect(resultContainer).toBeNull();
-  expect(editorFields().score?.value).toBe("7");
-  expect(editorFields().note?.value).toBe("人工修订备注");
+  expect(split!.querySelector(".grading-result")?.closest("[hidden]")).toBeNull();
 
+  await editDraft();
   await clickButton("退出全屏");
+  expect(container.textContent).toContain("放弃未保存的人工修订？");
+  await clickButton("放弃并退出");
   expect(container.querySelector(".grading-preview.fullscreen")).toBeNull();
-  expect(editorFields().score?.value).toBe("7");
-  expect(editorFields().note?.value).toBe("人工修订备注");
 });
 
-it("supports annotation mode where clicking evidence on the right jumps and highlights lines on the left", async () => {
+it("supports annotation mode inside fullscreen review where clicking evidence on the right jumps and highlights lines on the left", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/grading?session=first");
@@ -298,6 +309,7 @@ it("supports annotation mode where clicking evidence on the right jumps and high
   root = createRoot(container);
   await act(async () => root.render(createElement(GradingPage)));
 
+  await enterReview();
   await clickButton("批注模式");
   expect(container.querySelector(".grading-preview.fullscreen")).toBeTruthy();
   const viewer = container.querySelector(".annotated-submission");
@@ -338,6 +350,7 @@ it.each(["assets/图表.png", "assets/图表%20.png"])("renders and highlights t
 
 it("supports quick-fill review notes and jump-to-edit on a specific decision item", async () => {
   await mount();
+  await enterReview();
 
   // Quick-fill review note chip fills the required review note
   const noteChip = container.querySelector<HTMLButtonElement>(".grading-quick-note-chips button");
@@ -357,10 +370,13 @@ it("supports quick-fill review notes and jump-to-edit on a specific decision ite
 
 it("distinguishes auto-confirmed from manually confirmed grading results and uses SVG icon actions on session cards", async () => {
   await mount({ revisedState: "confirmed" });
+  expect(container.querySelector(".grading-overview-strip .grading-status-pill")?.textContent).toBe("已人工确认");
+  await enterReview();
   const badge = container.querySelector(".confirmed-badge");
   expect(container.querySelector(".grading-status-pill")?.textContent).toBe("已人工确认");
   expect(badge?.textContent).toContain("成绩已人工确认并归档");
   expect(badge?.textContent).not.toContain("结果哈希");
+  expect(container.querySelector(".grading-next-step.is-confirmed")).toBeNull();
 
   const renameBtn = container.querySelector<HTMLButtonElement>(".grading-session-actions button[aria-label='重命名']");
   const deleteBtn = container.querySelector<HTMLButtonElement>(".grading-session-actions button[aria-label='删除']");
@@ -407,9 +423,12 @@ it("displays auto-confirmed pill, badge, and sidebar label and renders the NewSe
   root = createRoot(container);
   await act(async () => root.render(createElement(GradingPage)));
 
+  expect(container.querySelector(".grading-overview-strip .grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
+  expect(container.querySelector(".grading-workflow-tag.is-auto-confirmed")?.textContent).toContain("已自动确认");
+
+  await enterReview();
   expect(container.querySelector(".grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
   expect(container.querySelector(".confirmed-badge.is-auto-confirmed")?.textContent).toContain("成绩已自动确认并归档");
-  expect(container.querySelector(".grading-workflow-tag.is-auto-confirmed")?.textContent).toContain("已自动确认");
 
   await clickButton("＋ 上传作业");
   const checkbox = container.querySelector<HTMLInputElement>("input[name='autoConfirmHighConfidence']");

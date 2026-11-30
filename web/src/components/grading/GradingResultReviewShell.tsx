@@ -8,6 +8,74 @@ import {
   type GradingResultSummaryInput,
 } from "./grading-result-model.js";
 
+export function GradingResultOverviewStrip({
+  mode,
+  sessionId,
+  result,
+  confirmed,
+  confirmationMode,
+  extraActions,
+}: {
+  mode: "single" | "batch";
+  sessionId: string;
+  result: GradingResultSummaryInput;
+  confirmed: boolean;
+  confirmationMode?: "auto" | "manual" | undefined;
+  extraActions?: ReactNode;
+}) {
+  const summary = summarizeGradingResult(result, {
+    mode,
+    confirmed,
+    ...(confirmationMode ? { confirmationMode } : {}),
+  });
+  const hint = confirmed
+    ? confirmationMode === "auto"
+      ? "整体置信度 ≥ 85%，已自动归档"
+      : "教师已人工确认归档"
+    : summary.requiresReview
+      ? "需要教师复核，点击「进入复核」开启全屏双栏对照、修订或确认成绩"
+      : "评分已就绪，点击「进入复核」在全屏双栏中核对依据并确认成绩";
+
+  return (
+    <section className={`grading-overview-strip is-${summary.statusTone}`} aria-label="评分概览">
+      <div className="grading-overview-strip-main">
+        <div className="grading-overview-strip-score">
+          <span className="grading-overview-strip-label">程序计算总分</span>
+          <strong>
+            {summary.earned}/{summary.possible}
+          </strong>
+          <small>得分率 {summary.scorePercent}%</small>
+        </div>
+        <div className="grading-overview-meta">
+          <span className={`grading-status-pill is-${summary.statusTone}${confirmed && confirmationMode === "auto" ? " is-auto-confirmed" : ""}`}>
+            {summary.statusLabel}
+          </span>
+          <span
+            className={`grading-confidence-pill${summary.lowConfidenceCount > 0 || summary.minimumConfidencePercent < 70 ? " is-warn" : ""}`}
+          >
+            整体置信度 {summary.overallConfidencePercent}%
+            {summary.attentionItemCount > 0 ? ` · ${summary.attentionItemCount} 项需关注` : ""}
+          </span>
+        </div>
+      </div>
+      <div className="grading-overview-strip-foot">
+        <span className="grading-overview-strip-hint">{hint}</span>
+        {confirmed && (
+          <div className="grading-overview-strip-actions">
+            <a href={`/api/grading/sessions/${encodeURIComponent(sessionId)}/export.json`} download>
+              导出 JSON
+            </a>
+            <a href={`/api/grading/sessions/${encodeURIComponent(sessionId)}/export.md`} download>
+              导出 Markdown
+            </a>
+            {extraActions}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function GradingResultReviewShell({
   mode,
   sessionId,
@@ -100,21 +168,25 @@ export function GradingResultReviewShell({
         </header>
       )}
 
-      <div className={`grading-next-step is-${summary.statusTone}`} role="status">
-        <span>{summary.nextStep}</span>
-        {!editing && summary.attentionItemCount > 0 && (
-          <button
-            type="button"
-            className="text-button grading-focus-attention-btn"
-            onClick={() => {
-              setAttentionOnly(true);
-              setFocusAttentionEpoch((epoch) => epoch + 1);
-            }}
-          >
-            查看 {summary.attentionItemCount} 项需关注分项 →
-          </button>
-        )}
-      </div>
+      {!confirmed && (
+        <div className={`grading-next-step is-${summary.statusTone}`} role="status">
+          <span>{summary.nextStep}</span>
+          {!editing && summary.attentionItemCount > 0 && (
+            <button
+              type="button"
+              className="text-button grading-focus-attention-btn"
+              onClick={() => {
+                setAttentionOnly(true);
+                setFocusAttentionEpoch((epoch) => epoch + 1);
+              }}
+            >
+              查看 {summary.attentionItemCount} 项需关注分项 →
+            </button>
+          )}
+        </div>
+      )}
+
+      {confirmed ? confirmedSection : null}
 
       <GradingReviewChecklist
         confirmed={confirmed}
@@ -124,7 +196,7 @@ export function GradingResultReviewShell({
         onChange={onChangeAcknowledgedReasons}
       />
 
-      {confirmed ? confirmedSection : !editing ? reviewActions : null}
+      {!confirmed && !editing ? reviewActions : null}
 
       {editing ? (
         <section className="grading-edit-section">{editorSection}</section>

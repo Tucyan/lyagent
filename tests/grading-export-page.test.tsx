@@ -160,7 +160,8 @@ describe("GradingExportPage", () => {
 
     expect(container!.textContent).not.toContain("返回单份批改");
     expect(container!.textContent).not.toContain("返回批量批改");
-    expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("90");
+    expect(container!.querySelector(".export-stats-bar")).toBeNull();
+    expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 1 条记录 · 已勾选 1 条");
 
     const studentTab = Array.from(container!.querySelectorAll(".export-scope-tab"))
       .find((el) => el.textContent?.includes("按学生"));
@@ -237,8 +238,8 @@ describe("GradingExportPage", () => {
       expect(selectAllBox?.checked).toBe(true);
       expect(rowCheckboxes).toHaveLength(2);
       expect(rowCheckboxes.every((box) => box.checked)).toBe(true);
-      expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("80");
-      expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("90 / 70");
+      expect(container!.querySelector(".export-stats-bar")).toBeNull();
+      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 2 条");
 
       // Uncheck first student (张晓明, 90分), leaving 李华 (70分)
       await act(async () => {
@@ -247,8 +248,7 @@ describe("GradingExportPage", () => {
       await flush();
       expect(selectAllBox?.checked).toBe(false);
       expect(selectAllBox?.indeterminate).toBe(true);
-      expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("1 人");
-      expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("70");
+      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 1 条");
       const downloadBtn = Array.from(container!.querySelectorAll("button"))
         .find((btn) => btn.textContent?.includes("确认下载 CSV")) as HTMLButtonElement;
       expect(downloadBtn.textContent).toContain("1 条");
@@ -276,7 +276,7 @@ describe("GradingExportPage", () => {
       expect(downloadBtn.textContent).toContain("0 条");
       expect(downloadBtn.disabled).toBe(true);
 
-      // Re-select all and test keyword filtering recalculating stats
+      // Re-select all and test keyword filtering
       await act(async () => {
         selectAllBox!.click();
       });
@@ -288,7 +288,7 @@ describe("GradingExportPage", () => {
         searchInput!.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await flush();
-      expect(container!.querySelector(".export-stats-bar")?.textContent).toContain("70");
+      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("显示 1 / 共 2 条记录 · 已勾选 1 条");
     } finally {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
@@ -460,10 +460,7 @@ describe("GradingExportPage", () => {
       possibleScore: true,
       scoreRate: true,
     });
-    const statsText = container!.querySelector(".export-stats-bar")?.textContent ?? "";
-    expect(statsText).toContain("平均得分率");
-    expect(statsText).toContain("85%");
-    expect(statsText).toContain("95% / 75%");
+    expect(container!.querySelector(".export-stats-bar")).toBeNull();
 
     const expandBtn = Array.from(container!.querySelectorAll("button"))
       .find((btn) => btn.textContent?.includes("展开全部明细列")) as HTMLButtonElement;

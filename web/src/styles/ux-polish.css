@@ -647,8 +647,18 @@ textarea:focus-visible {
   background: var(--color-success-bg);
 }
 
+.grading-split,
+.grading-conversation {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
 .grading-split.is-creating {
   grid-template-columns: minmax(0, 1fr) !important;
+  background: var(--bg-canvas);
 }
 
 .grading-split.is-creating .grading-resizer,
@@ -660,11 +670,12 @@ textarea:focus-visible {
   max-width: none;
   width: 100%;
   margin: 0;
-  padding: 28px 24px;
+  padding: 20px 24px 28px;
   background: var(--bg-canvas);
   display: flex;
   align-items: flex-start;
   justify-content: center;
+  scrollbar-gutter: stable;
 }
 
 .grading-new-dialog {
@@ -1106,31 +1117,25 @@ textarea:focus-visible {
 .batch-history-card .grading-session-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
   padding: 2px 8px 6px;
-  opacity: 0;
-  transition: opacity var(--ease-standard);
-}
-
-.batch-history-card:hover .grading-session-actions,
-.batch-history-card:focus-within .grading-session-actions,
-.batch-history-card.active .grading-session-actions {
   opacity: 1;
 }
 
 .batch-history-card .grading-session-actions button {
+  margin: 0;
   padding: 2px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
 .batch-history-card .grading-session-actions button:hover {
   color: var(--color-primary);
-  background: rgba(39, 88, 150, 0.08);
+  background: var(--color-primary-soft);
 }
 
 .batch-grading-header h1,
@@ -3279,44 +3284,54 @@ fieldset.rubric-guided-field.is-ready {
   color: var(--color-danger-text);
 }
 
+.grading-session-card-head {
+  padding-right: 48px;
+}
+
 .grading-sessions nav article .grading-session-actions {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 7px;
+  right: 7px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: var(--shadow-sm);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--ease-standard);
-}
-
-.grading-sessions nav article:hover .grading-session-actions,
-.grading-sessions nav article:focus-within .grading-session-actions {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   opacity: 1;
   pointer-events: auto;
 }
 
 .grading-sessions nav article .grading-session-actions button {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  color: var(--text-secondary);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
+.grading-sessions nav article .grading-session-actions button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.grading-sessions nav article:hover .grading-session-actions button,
+.grading-sessions nav article.active .grading-session-actions button {
+  color: var(--text-secondary);
+}
+
 .grading-sessions nav article .grading-session-actions button:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
 .grading-sessions nav article .grading-session-actions button.is-danger:hover {
@@ -5848,7 +5863,7 @@ fieldset.rubric-guided-field.is-ready {
 
 /* Dual-pane fullscreen preview in single grading */
 .grading-preview.fullscreen {
-  z-index: 45;
+  z-index: 60;
   border-left: 0;
 }
 
@@ -5894,9 +5909,8 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 .grading-preview.fullscreen .grading-fullscreen-pane {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
   height: 100%;
   min-width: 0;
@@ -5905,7 +5919,14 @@ fieldset.rubric-guided-field.is-ready {
   padding-right: 4px;
 }
 
+.grading-preview.fullscreen .grading-fullscreen-pane > :not(.grading-fullscreen-pane-header) {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 0;
+}
+
 .grading-fullscreen-pane-header {
+  flex-shrink: 0;
   position: sticky;
   top: 0;
   z-index: 2;
@@ -5931,6 +5952,7 @@ fieldset.rubric-guided-field.is-ready {
 }
 
 .grading-fullscreen-split .submission-document,
+.grading-fullscreen-split .annotated-submission,
 .grading-fullscreen-split .grading-result {
   width: 100%;
   margin: 0;
@@ -6148,6 +6170,227 @@ button.grading-evidence.is-clickable.is-active {
   padding: 2px 6px;
 }
 
+details.review-alert.review-completed {
+  margin-top: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+details.review-alert.review-completed > summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+details.review-alert.review-completed > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.review-alert.review-completed > summary strong::before {
+  content: "▸ ";
+  font-size: 11px;
+}
+
+details.review-alert.review-completed[open] > summary strong::before {
+  content: "▾ ";
+}
+
+.review-completed-summary {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.review-completed-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-success-border);
+  font-size: 12.5px;
+}
+
+.review-completed-body ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.confirmed-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.grading-review-shell .confirmed-badge {
+  padding: 9px 12px;
+}
+
+.grading-review-shell .confirmed-badge .confirmed-badge-row p {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.grading-review-shell .confirmed-badge .preview-actions {
+  gap: 6px;
+}
+
+.grading-review-shell .confirmed-badge .preview-actions > a,
+.grading-review-shell .confirmed-badge .preview-actions > button {
+  min-width: auto;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+/* Shared compact overview strip for single & batch non-fullscreen mode */
+.grading-overview-strip {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: none;
+  display: grid;
+  gap: 6px;
+}
+
+.grading-overview-strip.is-review {
+  border-color: var(--color-warning-border);
+  background: #fffdf7;
+}
+
+.grading-overview-strip.is-confirmed {
+  border-color: var(--color-success-border);
+  background: #f7fcfa;
+}
+
+.grading-overview-strip-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.grading-overview-strip-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.grading-overview-strip-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.grading-overview-strip-score strong {
+  font-size: 20px;
+  line-height: 1.1;
+  color: var(--color-primary);
+}
+
+.grading-overview-strip-score small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.grading-overview-strip-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.grading-overview-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.grading-overview-strip-actions a,
+.grading-overview-strip-actions button {
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.grading-overview-strip-actions a:hover,
+.grading-overview-strip-actions button:hover:not(:disabled) {
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.grading-preview-pane-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.grading-preview-pane-title strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.grading-preview-pane-title span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.grading-preview-toolbar .primary-button,
+.batch-review-student-actions .primary-button {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  font-weight: 600;
+}
+
+.grading-preview-toolbar .primary-button:hover:not(:disabled),
+.batch-review-student-actions .primary-button:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.grading-single-pane-stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.batch-review-overview {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.batch-review-report.is-overview {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
 .decision-inline-action {
   padding: 2px 8px;
   border-radius: 6px;
@@ -6286,9 +6529,28 @@ button.grading-evidence.is-clickable.is-active {
   cursor: pointer;
 }
 
+.inline-check-with-hint {
+  display: flex;
+  align-items: flex-start !important;
+  gap: 9px !important;
+  cursor: pointer;
+}
+
+.inline-check-with-hint input[type="checkbox"],
+.grading-new-dialog .inline-check input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  flex: 0 0 15px;
+  margin: 2px 0 0 !important;
+  padding: 0 !important;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
 .inline-check-with-hint > span {
   display: grid;
   gap: 2px;
+  min-width: 0;
 }
 
 .inline-check-with-hint strong {
@@ -6332,4 +6594,417 @@ button.grading-evidence.is-clickable.is-active {
   background: #f0f9ff;
   border-color: #bae6fd;
   color: #0c4a6e;
+}
+
+/* Batch review workspace parity with single grading review */
+.admin-main:has(.batch-review-page) {
+  height: 100vh;
+  overflow: hidden;
+  padding: 0;
+}
+
+.batch-review-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.batch-review-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-height: 52px;
+  padding: 10px 18px;
+}
+
+.batch-review-header .batch-header-title {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.batch-review-header .batch-header-title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.batch-review-header .batch-header-notice {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-review-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.batch-review-header a.grading-export-header-button {
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary-border);
+  background: var(--color-primary-soft);
+}
+
+.batch-review-header a.grading-export-header-button:hover {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.batch-review-header .grading-export-header-button,
+.batch-review-header .secondary-link-button,
+.batch-review-header .rubric-session-toggle {
+  margin: 0;
+  padding: 5px 11px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.batch-review-filters button,
+.batch-review-sidebar nav button,
+.batch-review-sidebar-tools input[type="search"],
+.batch-review-sort-select {
+  margin: 0;
+}
+
+.batch-review-student-actions {
+  gap: 6px;
+}
+
+.batch-review-student-actions button {
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.batch-review-top-buttons button:not(.text-button),
+.batch-review-edit-actions > div button,
+.batch-review-footer-buttons button {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.batch-review-result > footer {
+  padding: 8px 16px;
+  gap: 6px;
+}
+
+.batch-review-report-header button,
+.batch-review-result-meta button {
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.batch-review-result .confirmed-badge .preview-actions a {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.batch-review-layout {
+  height: 100%;
+  min-height: 0;
+  transition: grid-template-columns 0.2s ease;
+}
+
+.batch-review-layout.sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.batch-review-layout.sidebar-collapsed .batch-review-sidebar {
+  overflow: hidden;
+  border-right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.batch-review-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  transition: opacity 0.15s ease;
+}
+
+.batch-review-sidebar nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 5px;
+  padding: 8px 8px 14px;
+}
+
+.batch-review-sidebar nav button {
+  align-content: start;
+  gap: 3px;
+  padding: 7px 9px;
+}
+
+.batch-review-sidebar-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.batch-review-main {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.batch-review-report,
+.batch-review-result {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Strip legacy global <section> card chrome from structural/nested containers across all pages */
+.admin-main .qa-main,
+.dashboard-alerts,
+.batch-grading-main,
+.export-preview-pane,
+.export-config-group,
+.grading-fullscreen-pane,
+.grading-edit-section,
+.decision-list,
+.rubric-design-split,
+.rubric-start-panel {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.admin-main .qa-main {
+  background: var(--bg-canvas);
+}
+
+.rubric-start-panel {
+  background: var(--bg-surface);
+}
+
+.batch-grading-main {
+  padding: 22px;
+}
+
+.export-preview-pane {
+  background: var(--bg-surface);
+}
+
+.export-column-inline-panel {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.batch-step-block,
+.rubric-editor-section,
+.rubric-document-section {
+  margin: 0;
+  box-shadow: none;
+}
+
+.batch-review-edit-actions {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  box-shadow: none;
+}
+
+.batch-review-main.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 60;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+}
+
+.batch-review-main.is-fullscreen .batch-review-student {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.batch-review-main.is-fullscreen .batch-review-split {
+  margin: 14px 20px;
+}
+
+.batch-review-student-actions button.active {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.batch-review-report {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.batch-review-report > header.batch-review-report-header {
+  position: static;
+  margin: 0;
+  flex-shrink: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.batch-review-report-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 12px 20px 18px;
+}
+
+.batch-review-result-body {
+  padding: 14px 12px 20px 18px;
+}
+
+/* Unified stable scrollbar gutters across batch review & single grading panes */
+.batch-review-sidebar nav,
+.batch-review-report-body,
+.batch-review-result-body,
+.grading-sessions,
+.grading-inline-create,
+.grading-message-list,
+.grading-preview-body,
+.grading-preview.fullscreen .grading-fullscreen-pane,
+.admin-nav-groups {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(118, 131, 148, 0.35) transparent;
+}
+
+.batch-review-sidebar nav::-webkit-scrollbar,
+.batch-review-report-body::-webkit-scrollbar,
+.batch-review-result-body::-webkit-scrollbar,
+.grading-sessions::-webkit-scrollbar,
+.grading-inline-create::-webkit-scrollbar,
+.grading-message-list::-webkit-scrollbar,
+.grading-preview-body::-webkit-scrollbar,
+.grading-preview.fullscreen .grading-fullscreen-pane::-webkit-scrollbar,
+.admin-nav-groups::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.batch-review-sidebar nav::-webkit-scrollbar-thumb,
+.batch-review-report-body::-webkit-scrollbar-thumb,
+.batch-review-result-body::-webkit-scrollbar-thumb,
+.grading-sessions::-webkit-scrollbar-thumb,
+.grading-inline-create::-webkit-scrollbar-thumb,
+.grading-message-list::-webkit-scrollbar-thumb,
+.grading-preview-body::-webkit-scrollbar-thumb,
+.grading-preview.fullscreen .grading-fullscreen-pane::-webkit-scrollbar-thumb,
+.admin-nav-groups::-webkit-scrollbar-thumb {
+  background: rgba(118, 131, 148, 0.35);
+  border-radius: 999px;
+}
+
+.batch-review-sidebar nav::-webkit-scrollbar-thumb:hover,
+.batch-review-report-body::-webkit-scrollbar-thumb:hover,
+.batch-review-result-body::-webkit-scrollbar-thumb:hover,
+.grading-sessions::-webkit-scrollbar-thumb:hover,
+.grading-inline-create::-webkit-scrollbar-thumb:hover,
+.grading-message-list::-webkit-scrollbar-thumb:hover,
+.grading-preview-body::-webkit-scrollbar-thumb:hover,
+.grading-preview.fullscreen .grading-fullscreen-pane::-webkit-scrollbar-thumb:hover,
+.admin-nav-groups::-webkit-scrollbar-thumb:hover {
+  background: rgba(118, 131, 148, 0.6);
+}
+
+.batch-review-pane-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.batch-review-pane-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.batch-review-pane-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.batch-review-report-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.batch-review-report-actions .button-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.batch-review-report-actions .button-link:hover {
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+@media (max-width: 760px) {
+  .admin-main:has(.batch-review-page) {
+    height: auto;
+    overflow: visible;
+  }
+
+  .batch-review-page {
+    height: auto;
+    overflow: visible;
+  }
+
+  .batch-review-layout,
+  .batch-review-layout.sidebar-collapsed {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .batch-review-layout.sidebar-collapsed .batch-review-sidebar {
+    display: none;
+  }
 }
