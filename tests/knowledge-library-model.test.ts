@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { numberReleases, previewRepeatsTitle } from "../web/src/pages/knowledge-library-model.js";
+import {
+  buildPublishSummary,
+  findConflictingPaths,
+  groupTreeEntries,
+  numberReleases,
+  previewRepeatsTitle,
+  resolveDefaultImportStrategy,
+  resolveInitialKnowledgeView,
+} from "../web/src/pages/knowledge-library-model.js";
 
 describe("knowledge library presentation model", () => {
   it("assigns readable version numbers to newest-first releases", () => {
@@ -18,7 +26,70 @@ describe("knowledge library presentation model", () => {
       { id: "second", createdAt: "2026-08-03T00:00:00.000Z" },
     ]).map((release) => release.id)).toEqual(["first", "second"]);
   });
+
+  it("resolves the initial knowledge view according to course, release, and draft state", () => {
+    expect(resolveInitialKnowledgeView({ hasCourse: false, hasActiveRelease: false, hasDraft: false })).toBe("no-course");
+    expect(resolveInitialKnowledgeView({ hasCourse: true, hasActiveRelease: false, hasDraft: false })).toBe("onboarding");
+    expect(resolveInitialKnowledgeView({ hasCourse: true, hasActiveRelease: false, hasDraft: true })).toBe("draft");
+    expect(resolveInitialKnowledgeView({ hasCourse: true, hasActiveRelease: true, hasDraft: true })).toBe("draft");
+    expect(resolveInitialKnowledgeView({ hasCourse: true, hasActiveRelease: true, hasDraft: false })).toBe("current");
+    expect(resolveInitialKnowledgeView({ hasCourse: true, hasActiveRelease: true, hasDraft: true, requestedPath: "week1/intro.md" })).toBe("current");
+  });
+
+  it("groups tree entries into root items and sorted directory sections", () => {
+    const groups = groupTreeEntries([
+      { path: "chapters/week2/b.md", title: "第二周" },
+      { path: "syllabus.md", title: "课程大纲" },
+      { path: "chapters/week1/a.md", title: "第一周" },
+      { path: "chapters/week1/c.md", title: "第一周补充" },
+    ]);
+    expect(groups).toEqual([
+      { directory: "", label: "根目录", entries: [{ path: "syllabus.md", title: "课程大纲" }] },
+      {
+        directory: "chapters/week1",
+        label: "chapters/week1",
+        entries: [
+          { path: "chapters/week1/a.md", title: "第一周" },
+          { path: "chapters/week1/c.md", title: "第一周补充" },
+        ],
+      },
+      {
+        directory: "chapters/week2",
+        label: "chapters/week2",
+        entries: [{ path: "chapters/week2/b.md", title: "第二周" }],
+      },
+    ]);
+  });
+
+  it("detects case-insensitive path conflicts while normalizing slashes", () => {
+    expect(findConflictingPaths(
+      ["Lecture-01.md", "chapters/week1/Intro.md"],
+      ["lecture-01.md", "chapters\\week1\\intro.md", "new-doc.md"],
+    )).toEqual(["lecture-01.md", "chapters/week1/intro.md"]);
+  });
+
+  it("selects safe default import strategies so active releases are not silently overwritten", () => {
+    expect(resolveDefaultImportStrategy({ hasActiveRelease: false, hasDraft: false }).mode).toBe("new");
+    expect(resolveDefaultImportStrategy({ hasActiveRelease: true, hasDraft: true, activeVersionLabel: "v2" }).mode).toBe("append-draft");
+    const revise = resolveDefaultImportStrategy({ hasActiveRelease: true, hasDraft: false, activeVersionLabel: "v2" });
+    expect(revise.mode).toBe("revise-and-append");
+    expect(revise.label).toContain("v2");
+  });
+
+  it("builds a clear publish confirmation summary", () => {
+    const summary = buildPublishSummary({
+      draftCount: 3,
+      baseReleaseLabel: "v1",
+      nextVersionNumber: 2,
+      isDirty: true,
+    });
+    expect(summary.title).toContain("v2");
+    expect(summary.details.some((line) => line.includes("3 篇"))).toBe(true);
+    expect(summary.details.some((line) => line.includes("v1"))).toBe(true);
+    expect(summary.details.some((line) => line.includes("自动保存"))).toBe(true);
+  });
 });
+
 it("suppresses a separate preview title only when the Markdown opens with the same heading", () => {
   expect(previewRepeatsTitle("\uFEFF\n# 预约指南\n\n第一段", "预约指南")).toBe(true);
   expect(previewRepeatsTitle("## 工作流程 ##\n\n第一段", "工作流程")).toBe(true);

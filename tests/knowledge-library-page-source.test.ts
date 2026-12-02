@@ -1,5 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+
+function readKnowledgeFeatureSource(): string {
+  const pageSource = readFileSync(new URL("../web/src/pages/KnowledgeLibraryPage.tsx", import.meta.url), "utf8");
+  const componentDir = path.resolve("web/src/components/knowledge");
+  const componentSources = readdirSync(componentDir)
+    .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
+    .map((name) => readFileSync(path.join(componentDir, name), "utf8"));
+  return [pageSource, ...componentSources].join("\n");
+}
 
 describe("knowledge library page state synchronization", () => {
   it("synchronizes the course URL and rejects stale workspace and file responses", () => {
@@ -18,13 +28,13 @@ describe("knowledge library page state synchronization", () => {
   });
 
   it("loads releases and drafts even when /active fails and does not claim ready without an active release", () => {
-    const source = readFileSync(new URL("../web/src/pages/KnowledgeLibraryPage.tsx", import.meta.url), "utf8");
+    const source = readKnowledgeFeatureSource();
     expect(source).toContain("Promise.allSettled");
     expect(source).toContain("尚未发布课程资料");
   });
 
-  it("mounts the student sync modal inside modal-backdrop and provides draft file delete with controlled menu", () => {
-    const source = readFileSync(new URL("../web/src/pages/KnowledgeLibraryPage.tsx", import.meta.url), "utf8");
+  it("mounts modals inside modal-backdrop and provides draft file delete with controlled menu", () => {
+    const source = readKnowledgeFeatureSource();
     expect(source).not.toContain("confirm-backdrop");
     expect(source).toContain("modal-backdrop");
     expect(source).toContain('type: "delete"');
@@ -33,7 +43,7 @@ describe("knowledge library page state synchronization", () => {
   });
 
   it("preserves course query in dashboard link, adds tooltips for disabled controls, and supports drag-drop or new markdown creation", () => {
-    const source = readFileSync(new URL("../web/src/pages/KnowledgeLibraryPage.tsx", import.meta.url), "utf8");
+    const source = readKnowledgeFeatureSource();
     expect(source).toContain('withCourseQuery("/", courseId)');
     expect(source).toContain("请先导入并发布课程资料");
     expect(source).toContain("onDrop");
