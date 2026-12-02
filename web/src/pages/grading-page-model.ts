@@ -365,6 +365,29 @@ export function applyGradingEvent(
 
 export type GradingSessionFilterStatus = "all" | "pending" | "confirmed" | "attention";
 
+export type GradingCompactStatusTone = "confirmed" | "auto" | "warn" | "error" | "info" | "neutral";
+
+export function gradingSessionCompactStatus(session: {
+  conversionStatus: string;
+  gradingStatus: string;
+  confirmationMode?: "auto" | "manual";
+}): { label: string; tone: GradingCompactStatusTone } {
+  if (session.conversionStatus === "conversion_failed") return { label: "转换失败", tone: "error" };
+  if (session.conversionStatus === "waiting_for_converter") return { label: "等待转换", tone: "warn" };
+  if (session.conversionStatus === "queued" || session.conversionStatus === "converting") return { label: "转换中", tone: "info" };
+  if (session.gradingStatus === "failed") return { label: "批改失败", tone: "error" };
+  if (session.gradingStatus === "confirmed") {
+    return session.confirmationMode === "auto"
+      ? { label: "自动确认", tone: "auto" }
+      : { label: "已确认", tone: "confirmed" };
+  }
+  if (session.gradingStatus === "waiting_for_teacher") return { label: "等待教师", tone: "warn" };
+  if (session.gradingStatus === "needs_review") return { label: "待复核", tone: "warn" };
+  if (session.gradingStatus === "grading") return { label: "批改中", tone: "info" };
+  if (session.gradingStatus === "draft_ready") return { label: "待确认", tone: "neutral" };
+  return { label: "待批改", tone: "neutral" };
+}
+
 export function countGradingSessionsByStatus<
   T extends {
     conversionStatus: string;

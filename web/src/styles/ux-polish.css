@@ -7415,3 +7415,239 @@ details.review-alert.review-completed[open] > summary strong::before {
   gap: 8px;
   margin-bottom: 10px;
 }
+
+/* ==========================================================================
+   Grading Sessions Sidebar — High-Density Compact List for Large Batches
+   ========================================================================== */
+
+.grading-sessions {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: #fafbfd;
+}
+
+.grading-sessions-header {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 7px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #fafbfd;
+}
+
+.grading-sessions-header .grading-sidebar-heading {
+  padding: 0 2px;
+}
+
+.grading-sessions-header .grading-upload-trigger {
+  width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+}
+
+.grading-sessions-header .grading-upload-trigger:hover {
+  background: #e1ecfc;
+}
+
+.grading-sessions-header .grading-session-filter-box {
+  margin: 0;
+  gap: 6px;
+}
+
+.grading-sessions-header .grading-session-search {
+  height: 30px;
+  padding: 4px 8px;
+}
+
+.grading-sessions-header .grading-session-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(66px, 1fr));
+  gap: 4px;
+}
+
+.grading-sessions-header .grading-session-filters button {
+  padding: 4px 5px;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.grading-sessions nav.grading-sessions-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 6px 8px;
+}
+
+.grading-sessions nav.grading-sessions-list article {
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  margin-bottom: 1px;
+}
+
+.grading-sessions nav.grading-sessions-list article:last-child {
+  border-bottom-color: transparent;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover {
+  background: #f0f5fc;
+}
+
+.grading-sessions nav.grading-sessions-list article.active {
+  background: var(--color-primary-soft);
+  border-bottom-color: transparent;
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.grading-sessions nav.grading-sessions-list article > a {
+  display: grid;
+  gap: 2px !important;
+  padding: 7px 8px !important;
+}
+
+.grading-session-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  transition: padding-right 120ms ease;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover .grading-session-row-top,
+.grading-sessions nav.grading-sessions-list article:focus-within .grading-session-row-top {
+  padding-right: 46px;
+}
+
+.grading-session-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.grading-session-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-student-name {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-student-no {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-compact-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.grading-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.grading-compact-status.is-confirmed {
+  color: var(--color-success-text);
+}
+
+.grading-compact-status.is-auto {
+  color: #0f766e;
+}
+
+.grading-compact-status.is-warn {
+  color: var(--color-warning-text);
+}
+
+.grading-compact-status.is-error {
+  color: var(--color-danger-text);
+}
+
+.grading-compact-status.is-info {
+  color: var(--color-primary);
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-card-subtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px !important;
+  color: var(--text-muted) !important;
+}
+
+.grading-sessions nav.grading-sessions-list article .grading-session-actions {
+  top: 5px;
+  bottom: auto;
+  right: 5px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover .grading-session-actions,
+.grading-sessions nav.grading-sessions-list article:focus-within .grading-session-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.grading-sessions-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: #f5f7fa;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grading-sessions-footer button {
+  margin: 0;
+  padding: 1px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.grading-sessions-footer button:hover {
+  text-decoration: underline;
+}

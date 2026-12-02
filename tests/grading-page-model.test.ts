@@ -6,6 +6,7 @@ import {
   conversionPresentation,
   countGradingSessionsByStatus,
   formatGradingSessionDisplayTitle,
+  gradingSessionCompactStatus,
   gradingSessionStatusLabel,
   gradingSessionWorkflowSummary,
   gradingStatusLabel,
@@ -56,6 +57,10 @@ describe("grading workbench presentation", () => {
     expect(gradingSessionWorkflowSummary({ conversionStatus: "ready", gradingStatus: "needs_review" })).toBe("转换完成 · 待复核");
     expect(gradingStatusLabel("needs_review")).toBe("待复核");
     expect(gradingStatusLabel("confirmed")).toBe("成绩已确认");
+    expect(gradingSessionCompactStatus({ conversionStatus: "ready", gradingStatus: "confirmed", confirmationMode: "manual" })).toEqual({ label: "已确认", tone: "confirmed" });
+    expect(gradingSessionCompactStatus({ conversionStatus: "ready", gradingStatus: "confirmed", confirmationMode: "auto" })).toEqual({ label: "自动确认", tone: "auto" });
+    expect(gradingSessionCompactStatus({ conversionStatus: "ready", gradingStatus: "needs_review" })).toEqual({ label: "待复核", tone: "warn" });
+    expect(gradingSessionCompactStatus({ conversionStatus: "conversion_failed", gradingStatus: "not_started" })).toEqual({ label: "转换失败", tone: "error" });
   });
   it.each(["running", "converting"])("labels %s as active conversion in both session card statuses", (conversionStatus) => {
     expect.soft(gradingSessionWorkflowSummary({ conversionStatus, gradingStatus: "not_started" })).toBe("正在转换 · 未开始批改");

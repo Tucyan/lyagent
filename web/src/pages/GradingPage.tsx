@@ -43,6 +43,7 @@ import {
   conversionPresentation,
   countGradingSessionsByStatus,
   formatGradingSessionDisplayTitle,
+  gradingSessionCompactStatus,
   gradingSessionStatusLabel,
   gradingSessionWorkflowSummary,
   gradingStatusLabel,
@@ -823,28 +824,6 @@ export function GradingPage() {
         className={`grading-workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
         <aside className="grading-sessions" inert={dualPaneFullscreen}>
-          <div className="grading-sidebar-heading">
-            <div>
-              <strong>批改会话</strong>
-              <span>{sessions.length}</span>
-            </div>
-            <button
-              className="rubric-pane-collapse"
-              type="button"
-              onClick={() => setSidebarCollapsed(true)}
-              aria-label="收起批改会话列表"
-              title="收起会话列表"
-            >
-              «
-            </button>
-          </div>
-          <button
-            type="button"
-            className="grading-upload-trigger"
-            onClick={() => setCreating(true)}
-          >
-            ＋ 上传作业
-          </button>
           {(() => {
             const displayedSessions = detail
               ? sessions.map((session) => session.id === detail.id
@@ -857,6 +836,7 @@ export function GradingPage() {
               sessionStatusFilter,
               sessionSearch,
             );
+            const isFiltered = Boolean(sessionSearch.trim()) || sessionStatusFilter !== "all";
             const filterItems: Array<[GradingSessionFilterStatus, string, number]> = [
               ["all", "全部", statusCounts.all],
               ["pending", "待确认", statusCounts.pending],
@@ -867,32 +847,56 @@ export function GradingPage() {
             ];
             return (
               <>
-                {sessions.length > 0 && (
-                  <div className="grading-session-filter-box">
-                    <input
-                      type="search"
-                      className="grading-session-search"
-                      aria-label="搜索批改会话"
-                      value={sessionSearch}
-                      onChange={(event) => setSessionSearch(event.target.value)}
-                      placeholder="搜索姓名、学号或作业…"
-                    />
-                    <div className="grading-session-filters" role="tablist" aria-label="按批改状态筛选">
-                      {filterItems.map(([statusKey, label, count]) => (
-                        <button
-                          key={statusKey}
-                          type="button"
-                          className={sessionStatusFilter === statusKey ? "active" : ""}
-                          onClick={() => setSessionStatusFilter(statusKey)}
-                        >
-                          <span>{label}</span>
-                          <em>{count}</em>
-                        </button>
-                      ))}
+                <div className="grading-sessions-header">
+                  <div className="grading-sidebar-heading">
+                    <div>
+                      <strong>批改会话</strong>
+                      <span>{sessions.length}</span>
                     </div>
+                    <button
+                      className="rubric-pane-collapse"
+                      type="button"
+                      onClick={() => setSidebarCollapsed(true)}
+                      aria-label="收起批改会话列表"
+                      title="收起会话列表"
+                    >
+                      «
+                    </button>
                   </div>
-                )}
-                <nav>
+                  <button
+                    type="button"
+                    className="grading-upload-trigger"
+                    onClick={() => setCreating(true)}
+                  >
+                    ＋ 上传作业
+                  </button>
+                  {sessions.length > 0 && (
+                    <div className="grading-session-filter-box">
+                      <input
+                        type="search"
+                        className="grading-session-search"
+                        aria-label="搜索批改会话"
+                        value={sessionSearch}
+                        onChange={(event) => setSessionSearch(event.target.value)}
+                        placeholder="搜索姓名、学号或作业…"
+                      />
+                      <div className="grading-session-filters" role="tablist" aria-label="按批改状态筛选">
+                        {filterItems.map(([statusKey, label, count]) => (
+                          <button
+                            key={statusKey}
+                            type="button"
+                            className={sessionStatusFilter === statusKey ? "active" : ""}
+                            onClick={() => setSessionStatusFilter(statusKey)}
+                          >
+                            <span>{label}</span>
+                            <em>{count}</em>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <nav className="grading-sessions-list">
                   {sessions.length > 0 && filteredSessions.length === 0 ? (
                     <div className="sidebar-empty-hint">
                       <p className="muted">没有符合筛选条件的作业</p>
@@ -910,15 +914,13 @@ export function GradingPage() {
                   ) : (
                     filteredSessions.map((session) => {
                       const displayTitle = formatGradingSessionDisplayTitle(session);
-                      const statusTone =
-                        session.conversionStatus === "conversion_failed" || session.gradingStatus === "failed"
-                          ? "is-error"
-                          : session.gradingStatus === "confirmed"
-                            ? "is-confirmed"
-                            : ["needs_review", "waiting_for_teacher"].includes(session.gradingStatus) ||
-                                session.conversionStatus === "waiting_for_converter"
-                              ? "is-warn"
-                              : "";
+                      const compactStatus = gradingSessionCompactStatus(session);
+                      const fullWorkflow = gradingSessionWorkflowSummary(session);
+                      const subtitle = displayTitle &&
+                        displayTitle !== session.studentName &&
+                        displayTitle !== `${session.studentName} · ${session.studentNumber}`
+                        ? displayTitle
+                        : session.title;
                       return (
                         <article
                           className={session.id === selectedId ? "active" : ""}
@@ -926,26 +928,28 @@ export function GradingPage() {
                         >
                           <a
                             href={`/grading?session=${session.id}`}
-                            title={`${session.studentName}（${session.studentNumber}）· ${session.title}`}
+                            title={`${session.studentName}（${session.studentNumber}）· ${session.title} · ${fullWorkflow}`}
                             onClick={(event) => {
                               event.preventDefault();
                               setCreating(false);
                               navigateToSession(session.id);
                             }}
                           >
-                            <div className="grading-session-card-head">
-                              <strong className="grading-session-student-name">{session.studentName}</strong>
-                              <span className="grading-session-student-no">{session.studentNumber}</span>
+                            <div className="grading-session-row-top">
+                              <div className="grading-session-identity">
+                                <strong className="grading-session-student-name">{session.studentName}</strong>
+                                <span className="grading-session-student-no">{session.studentNumber}</span>
+                              </div>
                             </div>
-                            {displayTitle &&
-                              displayTitle !== session.studentName &&
-                              displayTitle !== `${session.studentName} · ${session.studentNumber}` && (
-                                <span className="grading-session-card-subtitle">{displayTitle}</span>
-                              )}
-                            <div className="grading-session-card-meta">
-                              <small className={`grading-workflow-tag ${statusTone}${session.gradingStatus === "confirmed" && session.confirmationMode === "auto" ? " is-auto-confirmed" : ""}`}>
-                                {gradingSessionWorkflowSummary(session)}
-                              </small>
+                            <div className="grading-session-row-bottom">
+                              <span className="grading-session-card-subtitle">{subtitle}</span>
+                              <span
+                                className={`grading-compact-status is-${compactStatus.tone}`}
+                                title={fullWorkflow}
+                              >
+                                <i className="grading-status-dot" aria-hidden="true" />
+                                {compactStatus.label}
+                              </span>
                             </div>
                           </a>
                           <div className="grading-session-actions">
@@ -959,7 +963,7 @@ export function GradingPage() {
                                 setSessionActionError("");
                               }}
                             >
-                              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                                 <path d="M11.5 2.5a1.5 1.5 0 0 1 2.12 2.12L5.5 12.74l-3 .76.76-3 8.24-8Z" />
                               </svg>
                             </button>
@@ -973,7 +977,7 @@ export function GradingPage() {
                                 setSessionActionError("");
                               }}
                             >
-                              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                                 <path d="M2.5 4.5h11M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5m2 0-.6 8.1a1.5 1.5 0 0 1-1.5 1.4H6.1a1.5 1.5 0 0 1-1.5-1.4L4 4.5" />
                               </svg>
                             </button>
@@ -983,6 +987,26 @@ export function GradingPage() {
                     })
                   )}
                 </nav>
+                {(isFiltered || sessions.length > 10) && (
+                  <div className="grading-sessions-footer">
+                    <span>
+                      {isFiltered
+                        ? `已筛选 ${filteredSessions.length} / ${sessions.length} 份`
+                        : `共 ${sessions.length} 份作业`}
+                    </span>
+                    {isFiltered && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSessionSearch("");
+                          setSessionStatusFilter("all");
+                        }}
+                      >
+                        重置
+                      </button>
+                    )}
+                  </div>
+                )}
               </>
             );
           })()}

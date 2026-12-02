@@ -3,15 +3,95 @@
    ========================================================================== */
 
 .admin-main:has(.kl-page) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
   padding: 10px 14px 12px;
 }
 
 .kl-page {
-  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   max-width: none;
   width: 100%;
   margin: 0;
+}
+
+.kl-header,
+.kl-banner,
+.kl-post-publish-banner,
+.kl-draft-bar,
+.kl-history-banner,
+.kl-file-bar {
+  flex: 0 0 auto;
+}
+
+/* Unified restrained thin scrollbars */
+.kl-tree-list,
+.kl-reader-pane,
+.kl-preview-column,
+.kl-editor-grid textarea,
+.kl-drawer-body,
+.kl-selected-file-list,
+.kl-onboarding {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+}
+
+.kl-tree-list::-webkit-scrollbar,
+.kl-reader-pane::-webkit-scrollbar,
+.kl-preview-column::-webkit-scrollbar,
+.kl-editor-grid textarea::-webkit-scrollbar,
+.kl-drawer-body::-webkit-scrollbar,
+.kl-selected-file-list::-webkit-scrollbar,
+.kl-onboarding::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kl-tree-list::-webkit-scrollbar-track,
+.kl-reader-pane::-webkit-scrollbar-track,
+.kl-preview-column::-webkit-scrollbar-track,
+.kl-editor-grid textarea::-webkit-scrollbar-track,
+.kl-drawer-body::-webkit-scrollbar-track,
+.kl-selected-file-list::-webkit-scrollbar-track,
+.kl-onboarding::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.kl-tree-list::-webkit-scrollbar-thumb,
+.kl-reader-pane::-webkit-scrollbar-thumb,
+.kl-preview-column::-webkit-scrollbar-thumb,
+.kl-editor-grid textarea::-webkit-scrollbar-thumb,
+.kl-drawer-body::-webkit-scrollbar-thumb,
+.kl-selected-file-list::-webkit-scrollbar-thumb,
+.kl-onboarding::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.24);
+}
+
+.kl-tree-list:hover::-webkit-scrollbar-thumb,
+.kl-reader-pane:hover::-webkit-scrollbar-thumb,
+.kl-preview-column:hover::-webkit-scrollbar-thumb,
+.kl-editor-grid textarea:hover::-webkit-scrollbar-thumb,
+.kl-drawer-body:hover::-webkit-scrollbar-thumb,
+.kl-selected-file-list:hover::-webkit-scrollbar-thumb,
+.kl-onboarding:hover::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.42);
+}
+
+.kl-tree-list::-webkit-scrollbar-thumb:hover,
+.kl-reader-pane::-webkit-scrollbar-thumb:hover,
+.kl-preview-column::-webkit-scrollbar-thumb:hover,
+.kl-editor-grid textarea::-webkit-scrollbar-thumb:hover,
+.kl-drawer-body::-webkit-scrollbar-thumb:hover,
+.kl-selected-file-list::-webkit-scrollbar-thumb:hover,
+.kl-onboarding::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.6);
 }
 
 /* Header */
@@ -270,7 +350,11 @@
 
 /* Onboarding empty state */
 .kl-onboarding {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
+  align-content: start;
   gap: 16px;
 }
 
@@ -430,6 +514,10 @@
 
 /* Main workspace shell */
 .kl-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -548,13 +636,9 @@
 .knowledge-browser.kl-browser,
 .draft-browser.kl-browser {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   grid-template-columns: 212px minmax(0, 1fr);
-  min-height: calc(100vh - 134px);
-}
-
-.kl-workspace.is-draft .knowledge-browser.kl-browser,
-.kl-workspace.is-draft .draft-browser.kl-browser {
-  min-height: calc(100vh - 168px);
 }
 
 .knowledge-browser.kl-browser.is-tree-collapsed,
@@ -609,6 +693,8 @@
 .kl-tree {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
   gap: 6px;
   padding: 8px 7px;
   background: #fafbfd;
@@ -700,11 +786,13 @@
 }
 
 .kl-tree-list {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  max-height: calc(100vh - 236px);
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
+  padding-right: 2px;
 }
 
 .kl-tree .kl-tree-entry,
@@ -886,17 +974,29 @@
 }
 
 /* Editor grid modes */
+.kl-editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .kl-editor-grid {
-  min-height: calc(100vh - 216px);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .kl-editor-grid > label {
+  min-height: 0;
   padding: 8px 10px 10px;
   gap: 6px;
 }
 
 .kl-editor-grid textarea {
-  min-height: calc(100vh - 260px);
+  min-height: 0;
+  height: 100%;
+  resize: none;
   padding: 12px 14px;
 }
 
@@ -911,7 +1011,11 @@
 
 .kl-preview-column,
 .kl-reader-pane {
-  max-height: calc(100vh - 140px);
+  min-height: 0;
+  max-height: none;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px 22px 28px;
 }
 
@@ -1252,7 +1356,20 @@
 /* Responsive */
 @media (max-width: 960px) {
   .admin-main:has(.kl-page) {
+    height: auto;
+    overflow: visible;
     padding: 8px 10px 12px;
+  }
+
+  .kl-workspace,
+  .kl-editor-pane,
+  .kl-editor-grid {
+    overflow: visible;
+  }
+
+  .kl-editor-grid textarea {
+    min-height: 320px;
+    resize: vertical;
   }
 
   .kl-onboarding-steps {
