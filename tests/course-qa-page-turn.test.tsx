@@ -53,6 +53,7 @@ async function mount(options: {
   readFirstSession?: () => Promise<Response> | Response;
   courses?: Array<{ id: string; name: string }>;
   sourceText?: string;
+  readSource?: () => Promise<Response> | Response;
 }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
@@ -63,7 +64,7 @@ async function mount(options: {
     if (url === "/api/courses") return Response.json(options.courses ?? [{ id: "course-one", name: "合成课程" }]);
     if (url === "/api/system/model") return Response.json({ configured: true });
     if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
-    if (url.startsWith("/api/courses/course-one/qa/active/content?")) return Response.json({ content: options.sourceText });
+    if (url.startsWith("/api/courses/course-one/qa/active/content?")) return options.readSource?.() ?? Response.json({ content: options.sourceText });
     if (url === "/api/courses/course-one/qa/sessions") {
       if (sessionListRequests++ > 0 && options.refreshSessions) return options.refreshSessions();
       return Response.json([{ id: "session-one", summary: "已有会话" }, { id: "session-two", summary: "另一会话" }]);
@@ -93,7 +94,7 @@ it("clears a bookmarked course and session when no active courses are listed", a
 });
 
 it("shows cited Markdown text without embedding external images or misrouting relative links", async () => {
-  await mount({
+  const fetchMock = await mount({
     getStream: () => { throw new Error("No new turn requested"); },
     sourceText: "**已发布** ![资料图片](https://example.invalid/image.png) [其他讲义](related.md)",
     readFirstSession: () => Response.json({
@@ -103,11 +104,30 @@ it("shows cited Markdown text without embedding external images or misrouting re
     }),
   });
   await button("lesson.md · L1–L1");
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining("sessionId=session-one"));
   const source = container.querySelector('[aria-label="引用原文"]');
   expect(source?.querySelector("strong")?.textContent).toBe("已发布");
   expect(source?.querySelector("img, a")).toBeNull();
   expect(source?.textContent).toContain("资料图片");
   expect(source?.textContent).toContain("其他讲义");
+});
+
+it("shows a stale citation notice and closes the previous source drawer", async () => {
+  let sourceRequests = 0;
+  await mount({
+    getStream: () => { throw new Error("No new turn requested"); },
+    readSource: () => ++sourceRequests === 1
+      ? Response.json({ content: "原课程引用" })
+      : Response.json({ code: "CITATION_RELEASE_CHANGED" }, { status: 409 }),
+    readFirstSession: () => Response.json({
+      id: "session-one", releaseId: "former", messages: [{ ...previousTurn[1], citations: [{ type: "knowledge", path: "lesson.md", startLine: 1, endLine: 1 }] }],
+    }),
+  });
+  await button("lesson.md · L1–L1");
+  expect(container.querySelector('[aria-label="引用原文"]')?.textContent).toContain("原课程引用");
+  await button("lesson.md · L1–L1");
+  expect(container.querySelector('[aria-label="引用原文"]')).toBeNull();
+  expect(notice()).toBe(userErrorMessage("CITATION_RELEASE_CHANGED"));
 });
 
 async function typeQuestion(question: string) {

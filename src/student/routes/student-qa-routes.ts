@@ -4,6 +4,9 @@ import { z } from "zod";
 import { AgentExecutionLimitError } from "../../core/agent-execution-budget.js";
 import type { CourseQaAgentFactory } from "../../api/server.js";
 import { sseComment, sseFrame } from "../../api/streaming/sse.js";
+import { lineContentQuerySchema } from "../../schemas/knowledge.js";
+import { matchesKnowledgeCitation } from "../../schemas/qa-stream.js";
+import { userErrorMessage } from "../../schemas/user-feedback.js";
 import { KnowledgeAccessError, KnowledgeService } from "../../services/knowledge-service.js";
 import { SessionNotFoundError } from "../../services/session-service.js";
 import type { WebEvidenceService } from "../../services/web-evidence-service.js";
@@ -21,11 +24,8 @@ const askSchema = z.object({
   question: z.string().trim().min(1).max(4_000),
   allowWebSearch: z.boolean().optional().default(false),
 });
-const lineContentQuerySchema = z.object({
-  path: z.string().min(1).max(240),
-  startLine: z.coerce.number().int().min(1),
-  endLine: z.coerce.number().int().min(1),
-});
+const studentLineContentQuerySchema = lineContentQuerySchema.extend({ citationSourceId: z.string().uuid().optional() })
+  .refine((query) => !query.citationSourceId || query.sessionId, "Citation source requires a session");
 
 export function registerStudentQaRoutes(
   app: FastifyInstance,
@@ -55,15 +55,26 @@ export function registerStudentQaRoutes(
     };
   });
 
-  app.get<{ Params: { courseId: string }; Querystring: { path?: string; startLine?: string; endLine?: string } }>(
+  app.get<{ Params: { courseId: string } }>(
     "/api/student/courses/:courseId/qa/content",
     async (request, reply) => {
       const courseId = courseIdSchema.parse(request.params.courseId);
       const user = await deps.requireCourseAccess(request, reply, courseId);
       if (!user) return;
-      const query = lineContentQuerySchema.parse(request.query);
-      const courseKnowledge = await knowledge.forCourse(courseId);
-      return courseKnowledge.readLines(query.path, query.startLine, query.endLine);
+      const query = studentLineContentQuerySchema.parse(request.query);
+      if (!query.sessionId) return knowledge.readActiveLines(courseId, query);
+      reply.header("cache-control", "no-store");
+      const session = await sessions.get(user.id, courseId, query.sessionId);
+      if (!query.citationSourceId) {
+        return reply.code(409).send({ code: "CITATION_RELEASE_UNVERIFIED", message: userErrorMessage("CITATION_RELEASE_UNVERIFIED") });
+      }
+      if (!session.messages.some((message) => message.role === "assistant" && message.citationSourceId === query.citationSourceId
+        && message.citations.some((citation) => matchesKnowledgeCitation(citation, query)))) {
+        return reply.code(404).send({ code: "CITATION_NOT_FOUND", message: userErrorMessage("CITATION_NOT_FOUND") });
+      }
+      const lines = await knowledge.readActiveLines(courseId, query, session.releaseId);
+      if (!lines) return reply.code(409).send({ code: "CITATION_RELEASE_CHANGED", message: userErrorMessage("CITATION_RELEASE_CHANGED") });
+      return lines;
     },
   );
 
@@ -146,6 +157,9 @@ export function registerStudentQaRoutes(
       const existingSession = await sessions.get(user.id, courseId, sessionId);
       const isFirstTurn = existingSession.messages.length === 0 && !existingSession.title?.trim();
       const courseKnowledge = await knowledge.forCourse(courseId);
+      if (existingSession.releaseId !== courseKnowledge.release.id) {
+        return reply.code(409).send({ code: "SESSION_RELEASE_CHANGED", message: userErrorMessage("SESSION_RELEASE_CHANGED") });
+      }
 
       // Reserve quota before starting model execution (teachers bypass quota deduction)
       let ledgerId: string | undefined;
@@ -210,13 +224,12 @@ export function registerStudentQaRoutes(
           return reply;
         }
 
-        // Re-verify active release did not switch mid-answer
-        const latestKnowledge = await knowledge.forCourse(courseId);
-        if (latestKnowledge.release.id !== courseKnowledge.release.id) {
+        // A later publication may make the committed turn historical without changing its release binding.
+        if (!await knowledge.isActiveRelease(courseId, courseKnowledge.release.id)) {
           if (ledgerId) deps.quotas.refundQuota(ledgerId, "release_changed");
           emit("error", {
             code: "RELEASE_CHANGED",
-            message: "课程资料在回答期间已更新，本次不扣减额度，请重新提问",
+            message: `${userErrorMessage("SESSION_RELEASE_CHANGED")}本次不扣减额度。`,
           });
           return reply;
         }

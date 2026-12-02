@@ -62,6 +62,7 @@ export function CourseQaPage() {
   const [runNotice, setRunNotice] = useState<string>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [source, setSource] = useState<{ citation: Citation; content: string }>();
+  const [citationNotice, setCitationNotice] = useState<string>();
   const [sessionToRename, setSessionToRename] = useState<QaSessionSummary>();
   const [renameTitle, setRenameTitle] = useState("");
   const [sessionToDelete, setSessionToDelete] = useState<QaSessionSummary>();
@@ -170,6 +171,7 @@ export function CourseQaPage() {
       setSessionTurnStatus(nextCourseId && nextSessionId ? "loading" : "idle");
       setMessages([]);
       setSource(undefined);
+      setCitationNotice(undefined);
       setSidebarOpen(false);
     };
     window.addEventListener("popstate", syncLocation);
@@ -331,6 +333,7 @@ export function CourseQaPage() {
     sessionGate.current.invalidate();
     setInput("");
     setRunNotice(undefined);
+    setCitationNotice(undefined);
     let streamFailure: string | undefined;
     setStreamingMessageId(assistantId);
     const preserveUnsubmittedQuestion = (message: string) => {
@@ -438,14 +441,19 @@ export function CourseQaPage() {
   };
   const openCitation = async (citation: Citation) => {
     if (citation.type === "web") { window.open(citation.url, "_blank", "noopener,noreferrer"); return; }
-    if (!courseId) return;
+    if (!courseId || !sessionId) return;
     const requestCourseId = courseId;
+    const requestSessionId = sessionId;
     const lease = sourceGate.current.begin();
+    const ownsCitation = () => lease.isCurrent() && requestCourseId === courseIdRef.current && requestSessionId === sessionIdRef.current;
+    setSource(undefined);
+    setCitationNotice(undefined);
+    const query = new URLSearchParams({ sessionId: requestSessionId, path: citation.path, startLine: String(citation.startLine), endLine: String(citation.endLine) });
     try {
-      const result = await api<{ content: string }>(`/api/courses/${requestCourseId}/qa/active/content?path=${encodeURIComponent(citation.path)}&startLine=${citation.startLine}&endLine=${citation.endLine}`);
-      if (lease.isCurrent() && requestCourseId === courseIdRef.current) setSource({ citation, content: result.content });
+      const result = await api<{ content: string }>(`/api/courses/${requestCourseId}/qa/active/content?${query}`);
+      if (ownsCitation()) setSource({ citation, content: result.content });
     } catch (error) {
-      if (lease.isCurrent()) setNotice((error as Error).message);
+      if (ownsCitation()) setCitationNotice((error as Error).message);
     }
   };
 
@@ -472,7 +480,7 @@ export function CourseQaPage() {
           <span>{currentCourse?.name ?? (coursesLoaded ? "课程答疑" : "正在加载课程…")}</span>
           <em className="qa-preview-badge">教师调试预览{active?.versionLabel ? ` · 当前版本 ${active.versionLabel}` : ""}</em>
         </div>
-        <small role="status">{runNotice ?? (sessionTurnStatus === "pending" ? waitingNotice : notice)}</small>
+        <small role="status">{citationNotice ?? runNotice ?? (sessionTurnStatus === "pending" ? waitingNotice : notice)}</small>
       </header>
       <section
         ref={messageListRef}

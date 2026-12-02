@@ -30,9 +30,14 @@ async function serverForTest(withAgent = true) {
 
 async function publishedCourse(app: Awaited<ReturnType<typeof serverForTest>>) {
   const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "操作系统" } })).json() as { id: string };
-  const imported = (await app.inject({ method: "POST", url: `/api/courses/${course.id}/imports`, payload: { files: [{ relativePath: "source.md", content: "# 进程\n进程是正在执行的程序。\n" }] } })).json() as { id: string; draftVersion: number; manifestHash: string };
-  await app.inject({ method: "POST", url: `/api/courses/${course.id}/imports/${imported.id}/publish`, payload: { expectedVersion: imported.draftVersion, expectedManifestHash: imported.manifestHash } });
+  await publishQaContent(app, course.id, "进程是正在执行的程序。");
   return course;
+}
+
+async function publishQaContent(app: Awaited<ReturnType<typeof serverForTest>>, courseId: string, text: string) {
+  const imported = (await app.inject({ method: "POST", url: `/api/courses/${courseId}/imports`, payload: { files: [{ relativePath: "source.md", content: `# 进程\n${text}\n` }] } })).json() as { id: string; draftVersion: number; manifestHash: string };
+  const published = await app.inject({ method: "POST", url: `/api/courses/${courseId}/imports/${imported.id}/publish`, payload: { expectedVersion: imported.draftVersion, expectedManifestHash: imported.manifestHash } });
+  expect(published.statusCode).toBe(201);
 }
 
 afterEach(async () => {
@@ -40,6 +45,62 @@ afterEach(async () => {
 });
 
 describe("course QA API", () => {
+  it("previews the saved citation only while its session release is active", async () => {
+    const app = await serverForTest();
+    try {
+      const course = await publishedCourse(app);
+      const qa = `/api/courses/${course.id}/qa`;
+      const session = (await app.inject({ method: "POST", url: `${qa}/sessions` })).json() as { id: string };
+      const answer = await app.inject({ method: "POST", url: `${qa}/sessions/${session.id}/messages/stream`, payload: { question: "什么是进程？" } });
+      expect(answer.body).toContain("event: final");
+      const rawUrl = `${qa}/active/content?${new URLSearchParams({ path: "第一章/进程.md", startLine: "2", endLine: "2" })}`;
+      const citationUrl = `${rawUrl}&sessionId=${session.id}`;
+      expect((await app.inject(citationUrl)).json()).toMatchObject({ content: "进程是正在执行的程序。\n" });
+
+      await publishQaContent(app, course.id, "这是新版同一行的文字。");
+      const stale = await app.inject(citationUrl);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toMatchObject({ code: "CITATION_RELEASE_CHANGED" });
+      expect(stale.json()).not.toHaveProperty("content");
+      expect((await app.inject(rawUrl)).json()).toMatchObject({ content: "这是新版同一行的文字。\n" });
+    } finally { await app.close(); }
+  });
+
+  it("does not persist a teacher answer if its release changes during generation", async () => {
+    let started!: () => void;
+    const start = new Promise<void>((resolve) => { started = resolve; });
+    let finish!: () => void;
+    const ready = new Promise<void>((resolve) => { finish = resolve; });
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
+    roots.push(root);
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
+      courseQaAgentFactory: () => ({ answer: async () => {
+        started();
+        await ready;
+        return { answer: "旧版回答", citations: [], insufficient: false };
+      } }),
+    });
+    try {
+      const course = await publishedCourse(app);
+      const qa = `/api/courses/${course.id}/qa`;
+      const session = (await app.inject({ method: "POST", url: `${qa}/sessions` })).json() as { id: string };
+      const answerPromise = app.inject({ method: "POST", url: `${qa}/sessions/${session.id}/messages/stream`, payload: { question: "什么是进程？" } });
+      await start;
+      await publishQaContent(app, course.id, "这是新版同一行的文字。");
+      finish();
+
+      const answer = await answerPromise;
+      expect(answer.body).toContain('"code":"SESSION_RELEASE_CHANGED"');
+      expect(answer.body).not.toContain("event: final");
+      expect((await app.inject(`${qa}/sessions/${session.id}`)).json().messages).toEqual([]);
+    } finally {
+      finish();
+      await app.close();
+    }
+  });
+
   it("reports a model timeout without saving an unfinished answer", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
     roots.push(root);
@@ -78,14 +139,19 @@ describe("course QA API", () => {
       const detailUrl = `/api/courses/${course.id}/qa/sessions/${session.id}`;
       const pending = (await app.inject({ method: "GET", url: detailUrl })).json();
 
+      expect(pending).toMatchObject({ answerInProgress: true, messages: [] });
       await response.body!.cancel();
       finish();
       await vi.waitFor(async () => {
         const saved = (await app.inject({ method: "GET", url: detailUrl })).json();
-        expect(saved.messages).toHaveLength(2);
-        expect(saved.answerInProgress).toBe(false);
-      });
-      expect(pending).toMatchObject({ answerInProgress: true, messages: [] });
+        expect(saved).toMatchObject({
+          answerInProgress: false,
+          messages: [
+            { role: "user", content: "页面切换测试" },
+            { role: "assistant", content: "切换页面后仍然完成。" },
+          ],
+        });
+      }, { timeout: 3_000 });
       expect(observedSignal?.aborted).toBe(false);
     } finally {
       finish();

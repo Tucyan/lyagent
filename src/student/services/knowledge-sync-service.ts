@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { unzipSync } from "fflate";
+import { promisify } from "node:util";
+import { crc32, inflateRaw } from "node:zlib";
+import { strFromU8 } from "fflate";
 import { z } from "zod";
 import { SafeFilesystem } from "../../core/safe-filesystem.js";
-import { MaterialService, type Course, type KnowledgeRelease } from "../../services/material-service.js";
+import { MaterialService, type Course } from "../../services/material-service.js";
 
-const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+export const MAX_SYNC_BUNDLE_BYTES = 100 * 1024 * 1024;
 const MAX_ENTRY_COUNT = 2_000;
 const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_SYNC_EXTENSIONS = new Set([".json", ".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
+const inflateZipEntry = promisify(inflateRaw);
+const ALLOWED_SYNC_EXTENSIONS = new Set([".json", ".md", ".markdown", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
 
 const uuidSchema = z.string().uuid();
 const courseMetaSchema = z.object({
@@ -44,11 +47,13 @@ export interface SyncedReleaseResult {
   deduplicated: boolean;
 }
 
+const courseSyncs = new Map<string, Promise<void>>();
+
 export class KnowledgeSyncService {
   private readonly filesystem: SafeFilesystem;
   private readonly materials: MaterialService;
 
-  constructor(private readonly workspaceRoot: string) {
+  constructor(workspaceRoot: string) {
     this.filesystem = new SafeFilesystem(workspaceRoot);
     this.materials = new MaterialService(workspaceRoot);
   }
@@ -61,7 +66,7 @@ export class KnowledgeSyncService {
     if (!uuidSchema.safeParse(input.courseId).success) {
       throw new KnowledgeSyncError("INVALID_BUNDLE", "课程 ID 格式无效", 400);
     }
-    if (input.bundleBytes.byteLength === 0 || input.bundleBytes.byteLength > MAX_BUNDLE_BYTES) {
+    if (input.bundleBytes.byteLength === 0 || input.bundleBytes.byteLength > MAX_SYNC_BUNDLE_BYTES) {
       throw new KnowledgeSyncError("INVALID_BUNDLE", "资料包大小超出允许范围", 413);
     }
     const actualBundleHash = createHash("sha256").update(input.bundleBytes).digest("hex");
@@ -69,31 +74,7 @@ export class KnowledgeSyncService {
       throw new KnowledgeSyncError("HASH_MISMATCH", "资料包 SHA-256 校验不匹配", 422);
     }
 
-    let entries: Record<string, Uint8Array>;
-    try {
-      entries = unzipSync(input.bundleBytes);
-    } catch {
-      throw new KnowledgeSyncError("INVALID_BUNDLE", "无法解压资料包，请确认格式为有效 ZIP", 400);
-    }
-
-    const fileEntries = Object.entries(entries).filter(([entryPath]) => !entryPath.endsWith("/"));
-    if (fileEntries.length === 0 || fileEntries.length > MAX_ENTRY_COUNT) {
-      throw new KnowledgeSyncError("INVALID_BUNDLE", "资料包文件数量异常", 422);
-    }
-
-    let totalBytes = 0;
-    const files = new Map<string, Uint8Array>();
-    for (const [rawPath, bytes] of fileEntries) {
-      const normalized = validateEntryPath(rawPath);
-      if (bytes.byteLength > MAX_SINGLE_FILE_BYTES) {
-        throw new KnowledgeSyncError("INVALID_BUNDLE", `文件 ${normalized} 超过单文件大小上限`, 413);
-      }
-      totalBytes += bytes.byteLength;
-      if (totalBytes > MAX_BUNDLE_BYTES) {
-        throw new KnowledgeSyncError("INVALID_BUNDLE", "资料包解压后总大小超限", 413);
-      }
-      files.set(normalized, bytes);
-    }
+    const files = await extractSyncFiles(input.bundleBytes);
 
     const courseBytes = files.get("course.json");
     const activeBytes = files.get("active.json");
@@ -114,100 +95,71 @@ export class KnowledgeSyncService {
       }
     }
 
-    const releaseJsonBytes = files.get(`${releasePrefix}index/release.json`);
-    const manifestBytes = files.get(`${releasePrefix}index/manifest.json`);
-    const treeBytes = files.get(`${releasePrefix}index/tree.json`);
-    if (!releaseJsonBytes || !manifestBytes || !treeBytes) {
+    const requiredIndexes = ["index/release.json", "index/manifest.json", "index/tree.json"];
+    if (requiredIndexes.some((indexPath) => !files.has(`${releasePrefix}${indexPath}`))) {
       throw new KnowledgeSyncError("INVALID_BUNDLE", "资料包缺少 release 索引文件", 422);
     }
 
-    const releaseMeta = JSON.parse(Buffer.from(releaseJsonBytes).toString("utf8")) as KnowledgeRelease;
-    if (
-      releaseMeta.id !== activePointer.releaseId ||
-      releaseMeta.courseId !== input.courseId ||
-      releaseMeta.manifestHash !== activePointer.manifestHash
-    ) {
-      throw new KnowledgeSyncError("INTEGRITY_FAILED", "release 元数据与 active 指针不一致", 422);
+    const courseDirectory = `knowledge/${courseMeta.id}`;
+    const workspaceCourse = path.join(this.filesystem.root, courseDirectory);
+    const syncKey = process.platform === "win32" ? workspaceCourse.toLowerCase() : workspaceCourse;
+    const previous = courseSyncs.get(syncKey) ?? Promise.resolve();
+    const operation = previous.then(() => this.commitRelease(courseMeta, activePointer, releasePrefix, files));
+    const tail = operation.then(() => undefined, () => undefined);
+    courseSyncs.set(syncKey, tail);
+    try {
+      return await operation;
+    } finally {
+      if (courseSyncs.get(syncKey) === tail) courseSyncs.delete(syncKey);
     }
+  }
 
-    // Verify per-file hashes if manifest carries entries
-    const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
-      manifestHash?: string;
-      entries?: Array<{ path: string; contentHash: string }>;
-    };
-    if (Array.isArray(manifest.entries)) {
-      for (const item of manifest.entries) {
-        const docBytes = files.get(`${releasePrefix}${item.path}`);
-        if (!docBytes) {
-          throw new KnowledgeSyncError("INTEGRITY_FAILED", `缺少索引文件 ${item.path}`, 422);
-        }
-        const docHash = createHash("sha256").update(docBytes).digest("hex");
-        if (docHash !== item.contentHash) {
-          throw new KnowledgeSyncError("INTEGRITY_FAILED", `文件 ${item.path} 内容哈希校验失败`, 422);
-        }
-      }
-    }
-
-    // Check if identical release already exists
-    const targetReleaseDir = `knowledge/${input.courseId}/releases/${activePointer.releaseId}`;
-    const existingRelease = await this.materials
-      .listReleases(input.courseId)
-      .then((list) => list.find((r) => r.id === activePointer.releaseId))
-      .catch(() => undefined);
-
-    if (existingRelease && existingRelease.manifestHash === activePointer.manifestHash) {
-      await this.filesystem.writeText(`knowledge/${input.courseId}/course.json`, `${JSON.stringify(courseMeta, null, 2)}\n`);
-      await this.filesystem.writeText(
-        `knowledge/${input.courseId}/active.json`,
-        `${JSON.stringify({ releaseId: activePointer.releaseId, manifestHash: activePointer.manifestHash }, null, 2)}\n`,
-      );
-      return {
-        courseId: input.courseId,
-        courseName: courseMeta.name,
-        releaseId: activePointer.releaseId,
-        manifestHash: activePointer.manifestHash,
-        deduplicated: true,
-      };
-    }
-
-    // Write into isolated sync-staging before moving into releases/
-    const stagingRelative = `inbox/sync-staging/${input.courseId}/${randomUUID()}`;
+  private async commitRelease(
+    course: Course,
+    activePointer: z.infer<typeof activePointerSchema>,
+    releasePrefix: string,
+    files: ReadonlyMap<string, Uint8Array>,
+  ): Promise<SyncedReleaseResult> {
+    const { releaseId, manifestHash } = activePointer;
+    const courseDirectory = `knowledge/${course.id}`;
+    const targetReleaseDir = `${courseDirectory}/releases/${releaseId}`;
+    const stagingRelative = `inbox/sync-staging/${course.id}/${randomUUID()}`;
+    let moved = false;
     try {
       for (const [entryPath, bytes] of files) {
-        if (!entryPath.startsWith(releasePrefix)) continue;
-        const innerPath = entryPath.slice(releasePrefix.length);
-        await this.filesystem.writeBytes(`${stagingRelative}/${innerPath}`, bytes);
+        if (entryPath.startsWith(releasePrefix)) {
+          await this.filesystem.writeBytes(`${stagingRelative}/${entryPath.slice(releasePrefix.length)}`, bytes);
+        }
       }
 
-      if (!existingRelease) {
-        await this.filesystem.moveDirectory(stagingRelative, targetReleaseDir);
+      const candidate = await this.materials.verifyReleaseForSync(course.id, releaseId, stagingRelative);
+      if (candidate.release.manifestHash !== manifestHash) {
+        throw new KnowledgeSyncError("INTEGRITY_FAILED", "release 元数据与 active 指针不一致");
+      }
+
+      const deduplicated = await this.filesystem.directoryExists(targetReleaseDir);
+      if (deduplicated) {
+        const stored = await this.materials.verifyReleaseForSync(course.id, releaseId);
+        if (stored.release.manifestHash !== manifestHash
+          || stored.release.createdAt !== candidate.release.createdAt
+          || stored.release.importId !== candidate.release.importId
+          || stored.release.treeHash !== candidate.release.treeHash
+          || (!candidate.release.treeHash && JSON.stringify(stored.tree) !== JSON.stringify(candidate.tree))) {
+          throw new KnowledgeSyncError("INTEGRITY_FAILED", "相同 release ID 已存在不同的发布版本", 409);
+        }
       } else {
-        await this.filesystem.removeDirectory(stagingRelative).catch(() => undefined);
+        await this.filesystem.moveDirectory(stagingRelative, targetReleaseDir);
+        moved = true;
       }
 
-      await this.filesystem.writeText(`knowledge/${input.courseId}/course.json`, `${JSON.stringify(courseMeta, null, 2)}\n`);
-      await this.filesystem.writeText(
-        `knowledge/${input.courseId}/active.json`,
-        `${JSON.stringify({ releaseId: activePointer.releaseId, manifestHash: activePointer.manifestHash }, null, 2)}\n`,
-      );
-
-      // Final end-to-end verification using MaterialService
-      const snapshot = await this.materials.getActiveReleaseSnapshot(input.courseId);
-      if (!snapshot || snapshot.release.id !== activePointer.releaseId) {
-        throw new KnowledgeSyncError("INTEGRITY_FAILED", "同步后激活版本校验失败", 422);
-      }
-
-      return {
-        courseId: input.courseId,
-        courseName: courseMeta.name,
-        releaseId: activePointer.releaseId,
-        manifestHash: activePointer.manifestHash,
-        deduplicated: false,
-      };
+      await this.filesystem.writeText(`${courseDirectory}/course.json`, `${JSON.stringify(course, null, 2)}\n`);
+      await this.filesystem.writeText(`${courseDirectory}/active.json`, `${JSON.stringify(activePointer, null, 2)}\n`);
+      return { courseId: course.id, courseName: course.name, releaseId, manifestHash, deduplicated };
     } catch (error) {
-      await this.filesystem.removeDirectory(stagingRelative).catch(() => undefined);
       if (error instanceof KnowledgeSyncError) throw error;
-      throw new KnowledgeSyncError("INTEGRITY_FAILED", error instanceof Error ? error.message : "资料同步校验失败", 422);
+      throw new KnowledgeSyncError("INTEGRITY_FAILED", "资料同步校验或提交失败");
+    } finally {
+      if (!moved) await this.filesystem.removeDirectory(stagingRelative).catch(() => undefined);
     }
   }
 
@@ -230,8 +182,127 @@ export class KnowledgeSyncService {
   }
 }
 
+async function extractSyncFiles(zip: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const invalidZip = () => new KnowledgeSyncError("INVALID_BUNDLE", "无法解压资料包，请确认格式为有效 ZIP", 400);
+  const invalidEntryCount = () => new KnowledgeSyncError("INVALID_BUNDLE", "资料包文件数量异常", 422);
+  try {
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const u16 = (offset: number) => view.getUint16(offset, true);
+    const u32 = (offset: number) => view.getUint32(offset, true);
+
+    // The 22-byte end record can be followed by a 16-bit-length comment.
+    let end = zip.byteLength - 22;
+    const earliestEnd = Math.max(0, end - 0xffff);
+    for (; end >= earliestEnd; end -= 1) {
+      if (u32(end) === 0x06054b50 && end + 22 + u16(end + 20) === zip.byteLength) break;
+    }
+    if (end < earliestEnd || u16(end + 4) !== 0 || u16(end + 6) !== 0 || u16(end + 8) !== u16(end + 10)) {
+      throw invalidZip();
+    }
+    const entryCount = u16(end + 10);
+    if (entryCount === 0 || entryCount > MAX_ENTRY_COUNT) throw invalidEntryCount();
+    const directoryStart = u32(end + 16);
+    if (directoryStart + u32(end + 12) !== end) throw invalidZip();
+
+    const entries: Array<{
+      path: string | undefined;
+      compression: number;
+      checksum: number;
+      originalSize: number;
+      localOffset: number;
+      dataStart: number;
+      dataEnd: number;
+      recordEnd: number;
+    }> = [];
+    const paths = new Set<string>();
+    let expandedBytes = 0;
+    let offset = directoryStart;
+    for (let count = 0; count < entryCount; count += 1) {
+      // Read sizes from the central directory, including for files with a data descriptor.
+      if (offset + 46 > end || u32(offset) !== 0x02014b50) throw invalidZip();
+      const flags = u16(offset + 8);
+      const compression = u16(offset + 10);
+      const checksum = u32(offset + 16);
+      const compressedSize = u32(offset + 20);
+      const originalSize = u32(offset + 24);
+      const nameLength = u16(offset + 28);
+      const localOffset = u32(offset + 42);
+      const next = offset + 46 + nameLength + u16(offset + 30) + u16(offset + 32);
+      if (next > end || u16(offset + 34) !== 0 || !nameLength || (flags & 1) !== 0
+        || (compression !== 0 && compression !== 8) || (compression === 0 && originalSize !== compressedSize)) {
+        throw invalidZip();
+      }
+
+      const name = zip.subarray(offset + 46, offset + 46 + nameLength);
+      const rawPath = strFromU8(name, (flags & 0x800) === 0);
+      const entryPath = rawPath.endsWith("/") ? undefined : validateEntryPath(rawPath);
+      if (entryPath !== undefined) {
+        const pathKey = process.platform === "win32" ? entryPath.toLowerCase() : entryPath;
+        if (paths.has(pathKey)) throw new KnowledgeSyncError("UNSAFE_ENTRY", `资料包包含重复路径: ${entryPath}`);
+        paths.add(pathKey);
+      }
+      if (originalSize > MAX_SINGLE_FILE_BYTES) {
+        throw new KnowledgeSyncError("INVALID_BUNDLE", `文件 ${entryPath ?? rawPath} 超过单文件大小上限`, 413);
+      }
+      expandedBytes += originalSize;
+      if (expandedBytes > MAX_SYNC_BUNDLE_BYTES) {
+        throw new KnowledgeSyncError("INVALID_BUNDLE", "资料包解压后总大小超限", 413);
+      }
+
+      // Match the local header and bound the compressed data to its span before inflation.
+      if (localOffset + 30 + nameLength > directoryStart || u32(localOffset) !== 0x04034b50
+        || u16(localOffset + 6) !== flags || u16(localOffset + 8) !== compression || u16(localOffset + 26) !== nameLength
+        || !name.every((byte, index) => byte === zip[localOffset + 30 + index])) {
+        throw invalidZip();
+      }
+      const dataStart = localOffset + 30 + nameLength + u16(localOffset + 28);
+      const dataEnd = dataStart + compressedSize;
+      if (dataEnd > directoryStart) throw invalidZip();
+      let recordEnd = dataEnd;
+      if ((flags & 8) !== 0) {
+        const matchesDescriptor = (at: number) => at + 12 <= directoryStart
+          && u32(at) === checksum && u32(at + 4) === compressedSize && u32(at + 8) === originalSize;
+        if (matchesDescriptor(dataEnd)) {
+          recordEnd += 12;
+        } else if (matchesDescriptor(dataEnd + 4) && u32(dataEnd) === 0x08074b50) {
+          recordEnd += 16;
+        } else {
+          throw invalidZip();
+        }
+      } else if (u32(localOffset + 14) !== checksum || u32(localOffset + 18) !== compressedSize || u32(localOffset + 22) !== originalSize) {
+        throw invalidZip();
+      }
+      entries.push({ path: entryPath, compression, checksum, originalSize, localOffset, dataStart, dataEnd, recordEnd });
+      offset = next;
+    }
+    if (offset !== end) throw invalidZip();
+    if (paths.size === 0) throw invalidEntryCount();
+
+    entries.sort((left, right) => left.localOffset - right.localOffset);
+    let previousRecordEnd = 0;
+    const files = new Map<string, Uint8Array>();
+    for (const entry of entries) {
+      if (entry.localOffset < previousRecordEnd) throw invalidZip();
+      previousRecordEnd = entry.recordEnd;
+    }
+    for (const entry of entries) {
+      const compressed = zip.subarray(entry.dataStart, entry.dataEnd);
+      // Node's inflater stops buffering output beyond the size validated during preflight.
+      const bytes = entry.compression === 0
+        ? Uint8Array.from(compressed)
+        : await inflateZipEntry(compressed, { maxOutputLength: Math.max(1, entry.originalSize) });
+      if (bytes.byteLength !== entry.originalSize || crc32(bytes) !== entry.checksum) throw invalidZip();
+      if (entry.path !== undefined) files.set(entry.path, bytes);
+    }
+    return files;
+  } catch (error) {
+    if (error instanceof KnowledgeSyncError) throw error;
+    throw invalidZip();
+  }
+}
+
 function validateEntryPath(rawPath: string): string {
-  const normalized = rawPath.replaceAll("\\", "/").replace(/^\/+/u, "");
+  const normalized = rawPath.replaceAll("\\", "/");
   if (!normalized || normalized.startsWith("/") || /^[A-Za-z]:/u.test(normalized) || normalized.includes("\0") || normalized.includes(":")) {
     throw new KnowledgeSyncError("UNSAFE_ENTRY", `非法路径: ${rawPath}`, 422);
   }

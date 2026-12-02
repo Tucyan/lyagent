@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -24,14 +25,18 @@ afterEach(() => {
 async function seedCourse(workspaceRoot: string, name = "操作系统") {
   const materials = new MaterialService(workspaceRoot);
   const course = await materials.createCourse(name);
-  const imported = await materials.createImport(course.id, [
-    { relativePath: "ch1.md", content: "# 进程\n进程是资源分配的基本单位。\n" },
+  await publishQaContent(materials, course.id, "进程是资源分配的基本单位。");
+  return course;
+}
+
+async function publishQaContent(materials: MaterialService, courseId: string, text: string) {
+  const imported = await materials.createImport(courseId, [
+    { relativePath: "ch1.md", content: `# 进程\n${text}\n` },
   ]);
-  const draft = await materials.renderPlan(course.id, imported.id, {
+  const draft = await materials.renderPlan(courseId, imported.id, {
     documents: [{ path: "01-进程.md", title: "进程概念", sectionIds: ["ch1.md#0"] }],
   });
-  await materials.publish(course.id, imported.id, draft.version, draft.manifestHash);
-  return course;
+  return materials.publish(courseId, imported.id, draft.version, draft.manifestHash);
 }
 
 describe("Student QuotaService & QA Server API", () => {
@@ -229,5 +234,64 @@ describe("Student QuotaService & QA Server API", () => {
     expect(quotaRes.json().quota.dailyUsed).toBe(1);
 
     await server.close();
+  });
+
+  it("previews verified student citations only on their release and rejects old-session asks before charging quota", async () => {
+    const dir = makeTempDir("lyagent-student-citations-");
+    const course = await seedCourse(dir);
+    const materials = new MaterialService(dir);
+    let modelCalls = 0;
+    const server = await createStudentServer({
+      config: loadStudentServerConfig({ STUDENT_WORKSPACE_ROOT: dir }),
+      courseQaAgentFactory: () => ({
+        async answer() {
+          modelCalls += 1;
+          return { answer: "参见资料", citations: [{ type: "knowledge", path: "01-进程.md", startLine: 2, endLine: 2 }], insufficient: false };
+        },
+      }),
+    });
+    try {
+      const teacher = await server.auth.createInitialTeacher({ username: "admin", password: "Password123", displayName: "Admin" });
+      const student = await server.accounts.createStudent({ username: "s01", displayName: "学生一", password: "Password123", courseIds: [course.id], grantedBy: teacher.user.id });
+      const login = await server.app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "s01", password: "Password123" } });
+      const headers = { cookie: login.headers["set-cookie"] as string };
+      const base = `/api/student/courses/${course.id}`;
+      const session = (await server.app.inject({ method: "POST", url: `${base}/sessions`, headers })).json() as { id: string; releaseId: string };
+      const detailUrl = `${base}/sessions/${session.id}`;
+      const ask = () => server.app.inject({ method: "POST", url: `${detailUrl}/ask`, headers, payload: { question: "什么是进程？" } });
+      expect((await ask()).body).toContain("event: final");
+
+      const detail = (await server.app.inject({ url: detailUrl, headers })).json() as { messages: Array<{ citationSourceId?: string }> };
+      const sourceId = detail.messages[1]?.citationSourceId;
+      expect(sourceId).toMatch(/^[\da-f-]{36}$/iu);
+      const rawUrl = `${base}/qa/content?${new URLSearchParams({ path: "01-进程.md", startLine: "2", endLine: "2" })}`;
+      const sessionUrl = `${rawUrl}&sessionId=${session.id}`;
+      const citationUrl = `${sessionUrl}&citationSourceId=${sourceId}`;
+      expect((await server.app.inject({ url: citationUrl, headers })).json()).toMatchObject({ content: "进程是资源分配的基本单位。\n" });
+
+      await publishQaContent(materials, course.id, "新版同一路径、同一行。");
+      const stalePreview = await server.app.inject({ url: citationUrl, headers });
+      expect(stalePreview.statusCode).toBe(409);
+      expect(stalePreview.json()).toMatchObject({ code: "CITATION_RELEASE_CHANGED" });
+      expect(stalePreview.json()).not.toHaveProperty("content");
+      expect((await server.app.inject({ url: rawUrl, headers })).json()).toMatchObject({ content: "新版同一路径、同一行。\n" });
+      const staleAsk = await ask();
+      expect(staleAsk.statusCode).toBe(409);
+      expect(staleAsk.json()).toMatchObject({ code: "SESSION_RELEASE_CHANGED" });
+      expect(modelCalls).toBe(1);
+      expect(server.quotas.getStudentQuotaSummary(student.user.id, course.id).dailyUsed).toBe(1);
+
+      // Simulate a pre-versioning assistant turn that might actually reference newer text.
+      const sessionFile = path.join(dir, "student-sessions", student.user.id, course.id, `${session.id}.json`);
+      const stored = JSON.parse(await readFile(sessionFile, "utf8")) as { messages: Array<{ citationSourceId?: string }> };
+      delete stored.messages[1]!.citationSourceId;
+      await writeFile(sessionFile, JSON.stringify(stored));
+      await materials.activateRelease(course.id, session.releaseId);
+      const legacyPreview = await server.app.inject({ url: sessionUrl, headers });
+      expect(legacyPreview.statusCode).toBe(409);
+      expect(legacyPreview.json()).toMatchObject({ code: "CITATION_RELEASE_UNVERIFIED" });
+      expect(legacyPreview.json()).not.toHaveProperty("content");
+      expect((await server.app.inject({ url: detailUrl, headers })).json().messages).toHaveLength(2);
+    } finally { await server.close(); }
   });
 });

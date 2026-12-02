@@ -18,6 +18,7 @@ interface QaMessage {
   role: "user" | "assistant";
   content: string;
   citations?: Citation[];
+  citationSourceId?: string;
   insufficient?: boolean;
   steps?: ToolStep[];
   process?: string;
@@ -75,6 +76,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const [input, setInput] = useState("");
   const [streamingMessageId, setStreamingMessageId] = useState<string>();
   const [error, setError] = useState("");
+  const [citationError, setCitationError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [source, setSource] = useState<{ citation: Extract<Citation, { type: "knowledge" }>; content: string }>();
@@ -82,8 +84,12 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const runIdRef = useRef<string | undefined>(undefined);
   const sessionsEpochRef = useRef(0);
   const courseEpochRef = useRef(0);
+  const sessionRequestRef = useRef({ id: "" });
+  const citationEpochRef = useRef(0);
   const courseIdRef = useRef(courseId);
+  const displayedSessionIdRef = useRef(sessionId);
   courseIdRef.current = courseId;
+  displayedSessionIdRef.current = sessionId;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
@@ -131,30 +137,49 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     if (sessionsRes.sessions.length > 0) {
       await openSession(cid, sessionsRes.sessions[0]!.id);
     } else {
+      sessionRequestRef.current = { id: "" };
       setSessionId("");
       setMessages([]);
+      clearCitation();
     }
+  };
+
+  const clearCitation = () => {
+    citationEpochRef.current += 1;
+    setSource(undefined);
+    setCitationError("");
   };
 
   const openSession = async (cid: string, sid: string) => {
     const expectedCourseEpoch = courseEpochRef.current;
-    const detail = await studentJson<{
-      id: string;
-      releaseId: string;
-      messages: Array<{ role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean }>;
-    }>(`/api/student/courses/${encodeURIComponent(cid)}/sessions/${encodeURIComponent(sid)}`);
-    if (cid !== courseIdRef.current || expectedCourseEpoch !== courseEpochRef.current) return;
-    setSessionId(detail.id);
-    setMessages(detail.messages.map((m, idx) => ({ ...m, id: `${detail.id}-${idx}` })));
-    setSource(undefined);
-    setSidebarOpen(false);
+    const request = { id: sid };
+    sessionRequestRef.current = request;
+    clearCitation();
+    setError("");
+    const ownsSessionRequest = () => cid === courseIdRef.current && expectedCourseEpoch === courseEpochRef.current && sessionRequestRef.current === request;
+    try {
+      const detail = await studentJson<{
+        id: string;
+        releaseId: string;
+        messages: Array<Omit<QaMessage, "id">>;
+      }>(`/api/student/courses/${encodeURIComponent(cid)}/sessions/${encodeURIComponent(sid)}`);
+      if (!ownsSessionRequest()) return;
+      setSessionId(detail.id);
+      setMessages(detail.messages.map((m, idx) => ({ ...m, id: `${detail.id}-${idx}` })));
+      setSidebarOpen(false);
+    } catch (err) {
+      if (!ownsSessionRequest()) return;
+      sessionRequestRef.current = { id: displayedSessionIdRef.current };
+      setError(err instanceof StudentApiError ? err.message : "无法打开答疑会话");
+    }
   };
 
   useEffect(() => {
     controllerRef.current?.abort();
     courseEpochRef.current += 1;
+    sessionRequestRef.current = { id: "" };
     setStreamingMessageId(undefined);
-    setSource(undefined);
+    clearCitation();
     setSessions([]);
     setSessionId("");
     setMessages([]);
@@ -165,6 +190,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     }
     return () => {
       controllerRef.current?.abort();
+      citationEpochRef.current += 1;
     };
   }, [courseId]);
 
@@ -175,9 +201,11 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
 
   const beginNewChat = () => {
     if (streaming) return;
+    sessionRequestRef.current = { id: "" };
     setSessionId("");
     setMessages([]);
-    setSource(undefined);
+    clearCitation();
+    setError("");
     setSidebarOpen(false);
   };
 
@@ -213,19 +241,25 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     await loadCourseState(courseId);
   };
 
-  const openCitation = async (citation: Citation) => {
+  const openCitation = async (citation: Citation, citationSourceId?: string) => {
     if (citation.type === "web") {
       window.open(citation.url, "_blank", "noopener,noreferrer");
       return;
     }
-    if (!courseId) return;
+    if (!courseId || !sessionId || sessionId !== sessionRequestRef.current.id) return;
+    clearCitation();
+    const citationEpoch = citationEpochRef.current;
+    const sessionRequest = sessionRequestRef.current;
+    const ownsCitation = () => citationEpoch === citationEpochRef.current && courseId === courseIdRef.current && sessionRequest === sessionRequestRef.current;
+    const query = new URLSearchParams({ sessionId, path: citation.path, startLine: String(citation.startLine), endLine: String(citation.endLine) });
+    if (citationSourceId) query.set("citationSourceId", citationSourceId);
     try {
       const res = await studentJson<{ content: string }>(
-        `/api/student/courses/${encodeURIComponent(courseId)}/qa/content?path=${encodeURIComponent(citation.path)}&startLine=${citation.startLine}&endLine=${citation.endLine}`,
+        `/api/student/courses/${encodeURIComponent(courseId)}/qa/content?${query}`,
       );
-      setSource({ citation, content: res.content });
+      if (ownsCitation()) setSource({ citation, content: res.content });
     } catch (err) {
-      setError(err instanceof StudentApiError ? err.message : "无法读取引用资料");
+      if (ownsCitation()) setCitationError(err instanceof StudentApiError ? err.message : "无法读取引用资料");
     }
   };
 
@@ -244,6 +278,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
     const requestCourseId = courseId;
     const requestCourseEpoch = courseEpochRef.current;
     setError("");
+    setCitationError("");
     const assistantMsgId = `a-${Date.now()}`;
     const userMsgId = `u-${Date.now()}`;
     setStreamingMessageId(assistantMsgId);
@@ -257,6 +292,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
         );
         if (requestCourseId !== courseIdRef.current || requestCourseEpoch !== courseEpochRef.current) return;
         targetSessionId = created.id;
+        sessionRequestRef.current = { id: created.id };
         setSessionId(created.id);
       }
 
@@ -303,7 +339,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           delta?: string;
           message?: string;
           answer?: { answer: string; citations?: Citation[]; insufficient?: boolean };
-          session?: { id: string; releaseId?: string; title?: string; updatedAt?: string };
+          session?: { id: string; releaseId?: string; title?: string; updatedAt?: string; messages?: Array<Pick<QaMessage, "citationSourceId">> };
           sessionId?: string;
           title?: string;
           updatedAt?: string;
@@ -330,10 +366,12 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
               return { ...m, process: `${m.process ?? ""}${data.delta}` };
             }
             if (event === "final" && data.answer) {
+              const citationSourceId = data.session?.messages?.at(-1)?.citationSourceId;
               return {
                 ...m,
                 content: data.answer.answer,
                 ...(data.answer.citations ? { citations: data.answer.citations } : {}),
+                ...(citationSourceId ? { citationSourceId } : {}),
                 ...(data.answer.insufficient ? { insufficient: true } : {}),
               };
             }
@@ -529,7 +567,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
           </div>
         </header>
 
-        {(!modelConfigured || error) && (
+        {(!modelConfigured || error || citationError) && (
           <div className="qa-banners">
             {!modelConfigured && (
               <div className="student-info-banner">
@@ -537,6 +575,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
               </div>
             )}
             {error && <div className="student-error-banner">{error}</div>}
+            {citationError && <div className="student-error-banner" role="status">{citationError}</div>}
           </div>
         )}
 
@@ -604,7 +643,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
                           ? `${citation.path}-${citation.startLine}`
                           : `${citation.sourceId}-${citation.startLine}`
                       }
-                      onClick={() => void openCitation(citation)}
+                      onClick={() => void openCitation(citation, message.citationSourceId)}
                     >
                       {citation.type === "knowledge"
                         ? `${citation.path.split("/").at(-1)} · L${citation.startLine}–L${citation.endLine}`

@@ -103,4 +103,6 @@
 
 独立部署的学生端服务（`src/student-main.ts`）通过环境变量配置监听地址、模型密钥与 `STUDENT_PUBLIC_ORIGIN`（不依赖 Windows DPAPI），使用 `HttpOnly; SameSite=Lax` Cookie 会话与 `Origin` 校验；置于 Nginx/Caddy HTTPS 反向代理后需开启 `STUDENT_TRUST_PROXY=true`。本地教师端保存的远程同步令牌仍通过 Windows DPAPI 存储在 `%LOCALAPPDATA%\CourseAgent\secrets\<workspace-sha256>` 中，不进入 `app.json` 或普通日志。
 
-独立部署首次启动时应在可信网络完成管理员初始化，再开放对外访问。HTTPS 上设置公开来源 `STUDENT_PUBLIC_ORIGIN`，代理正确转发协议。学生端管理员在管理页生成同步令牌，教师端在资料库的同步设置中填服务器地址与令牌。地址使用 HTTPS，本机试验可用环回 HTTP。同步以当前已发布版本为输入，服务器校验整包哈希、文件内容和路径后再更新该课程的 active 指针。
+独立部署首次启动时应在可信网络完成管理员初始化，再开放对外访问。HTTPS 上设置公开来源 `STUDENT_PUBLIC_ORIGIN`，代理正确转发协议。学生端管理员在管理页生成同步令牌，教师端在资料库的同步设置中填服务器地址与令牌。地址使用 HTTPS，本机试验可用环回 HTTP。同步以当前已发布版本为输入，校验规则见[知识版本规则](domain-and-storage.md#知识版本规则)。
+
+同步接口先校验令牌，再读取请求体。单个学生端进程同时处理最多两次同步，超出时返回 `429 SYNC_BUSY`，教师可在已有同步结束后重试。资料包的压缩大小和解压总大小各限 100 MiB，单文件限 10 MiB，ZIP 条目限 2,000 个（含目录）。服务器核对条目大小和数据范围后分块解压。

@@ -38,6 +38,29 @@ export class KnowledgeService {
       (documentPath) => this.materials.readReleaseContent(courseId, release.id, documentPath),
     );
   }
+
+  async isActiveRelease(courseId: string, releaseId: string): Promise<boolean> {
+    try {
+      return (await this.forCourse(courseId)).release.id === releaseId;
+    } catch (error) {
+      if (error instanceof KnowledgeAccessError && error.code === "ACTIVE_RELEASE_NOT_FOUND") return false;
+      throw error;
+    }
+  }
+
+  async readActiveLines(courseId: string, lines: Omit<KnowledgeLineRange, "content">, releaseId?: string): Promise<KnowledgeLineRange | undefined> {
+    let courseKnowledge: CourseKnowledgeService;
+    try {
+      courseKnowledge = await this.forCourse(courseId);
+    } catch (error) {
+      if (releaseId && error instanceof KnowledgeAccessError && error.code === "ACTIVE_RELEASE_NOT_FOUND") return undefined;
+      throw error;
+    }
+    if (releaseId && releaseId !== courseKnowledge.release.id) return undefined;
+    const result = await courseKnowledge.readLines(lines.path, lines.startLine, lines.endLine);
+    if (releaseId && !await this.isActiveRelease(courseId, releaseId)) return undefined;
+    return result;
+  }
 }
 
 export class CourseKnowledgeService {

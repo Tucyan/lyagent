@@ -6,7 +6,11 @@ import { SessionNotFoundError } from "../../services/session-service.js";
 
 export interface StudentCourseQaSession extends CourseQaSession {
   userId: string;
+  messages: StudentSessionMessage[];
 }
+
+type StudentSessionMessage = Extract<SessionMessage, { role: "user" }>
+  | (Extract<SessionMessage, { role: "assistant" }> & { citationSourceId?: string });
 
 export class StudentSessionService {
   private readonly filesystem: SafeFilesystem;
@@ -58,7 +62,7 @@ export class StudentSessionService {
       const updated: StudentCourseQaSession = {
         ...session,
         updatedAt: new Date().toISOString(),
-        messages: [...session.messages, user, assistant].slice(-20),
+        messages: [...session.messages, user, { ...assistant, citationSourceId: randomUUID() }].slice(-20),
       };
       await this.write(updated);
       return updated;

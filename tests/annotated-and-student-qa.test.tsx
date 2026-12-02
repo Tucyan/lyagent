@@ -263,4 +263,44 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     expect(sidebarTexts).toContain("课程B专属会话");
     expect(sidebarTexts).not.toContain("课程A陈旧会话");
   });
+
+  it("scopes student citations to saved evidence, rejects legacy preview and drops a switched session's response", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let resolveSource!: (response: Response) => void;
+    const pendingSource = new Promise<Response>((resolve) => { resolveSource = resolve; });
+    const base = "/api/student/courses/citations";
+    const citation = { type: "knowledge", path: "lesson.md", startLine: 2, endLine: 2 };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === `${base}/quota`) return Response.json({ role: "teacher", modelConfigured: true, webSearchAvailable: false, quota: {} });
+      if (url === `${base}/tree`) return Response.json({ documents: [] });
+      if (url === `${base}/sessions`) return Response.json({ sessions: [{ id: "verified", releaseId: "r-1", summary: "已校验会话" }, { id: "legacy", releaseId: "r-1", summary: "旧会话" }, { id: "missing", releaseId: "r-1", summary: "已删除会话" }] });
+      if (url === `${base}/sessions/verified`) return Response.json({ id: "verified", releaseId: "r-1", messages: [{ role: "assistant", content: "资料解释", citations: [citation], citationSourceId: "source-123" }] });
+      if (url === `${base}/sessions/legacy`) return Response.json({ id: "legacy", releaseId: "r-1", messages: [{ role: "assistant", content: "旧资料解释", citations: [citation] }] });
+      if (url === `${base}/sessions/missing`) return Response.json({ code: "SESSION_NOT_FOUND", message: "答疑会话不存在" }, { status: 404 });
+      if (url.startsWith(`${base}/qa/content?`)) {
+        const query = new URL(url, location.origin).searchParams;
+        if (query.get("sessionId") === "verified" && query.get("citationSourceId") === "source-123") return pendingSource;
+        if (query.get("sessionId") === "legacy" && !query.has("citationSourceId")) {
+          return Response.json({ code: "CITATION_RELEASE_UNVERIFIED", message: "旧引用的资料版本无法核实" }, { status: 409 });
+        }
+      }
+      throw new Error(`Unexpected student API call: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(StudentQaPage, { courseId: "citations", courseName: "课程" })));
+    await act(async () => container!.querySelector<HTMLButtonElement>(".citation")!.click());
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining("citationSourceId=source-123"));
+    await act(async () => container!.querySelector<HTMLButtonElement>('button[title="旧会话"]')!.click());
+    await act(async () => resolveSource(Response.json({ content: "晚到旧会话原文" })));
+    expect(container.querySelector(".source-drawer")).toBeNull();
+    await act(async () => container!.querySelector<HTMLButtonElement>('button[title="已删除会话"]')!.click());
+    expect(container.querySelector(".student-error-banner")?.textContent).toBe("答疑会话不存在");
+    await act(async () => container!.querySelector<HTMLButtonElement>(".citation")!.click());
+    expect(container.querySelector('.student-error-banner[role="status"]')?.textContent).toBe("旧引用的资料版本无法核实");
+    expect(container.querySelector(".source-drawer")).toBeNull();
+  });
 });

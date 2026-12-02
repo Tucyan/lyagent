@@ -7,7 +7,9 @@ import { ZodError, z } from "zod";
 import { sseComment, sseFrame } from "./streaming/sse.js";
 import type { PiCourseQaAgent } from "../agents/course-qa/agent.js";
 import type { CourseQaTitleGenerator } from "../agents/course-qa/title-generator.js";
-import { type CourseQaEvent } from "../schemas/qa-stream.js";
+import { matchesKnowledgeCitation, type CourseQaEvent } from "../schemas/qa-stream.js";
+import { lineContentQuerySchema } from "../schemas/knowledge.js";
+import { userErrorMessage } from "../schemas/user-feedback.js";
 import { KnowledgeAccessError, KnowledgeService } from "../services/knowledge-service.js";
 import { DashboardService } from "../services/dashboard-service.js";
 import { SessionNotFoundError, SessionService } from "../services/session-service.js";
@@ -155,8 +157,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   const rubrics = new RubricService(options.workspaceRoot);
   const modelStatus = options.modelStatus ?? { provider: "deepseek", model: "deepseek-v4-flash", configured: false };
   const courseRoute = "/api/courses/:courseId";
+  const rubricAssignmentRoute = "/api/rubrics/assignments/:assignmentId";
   let courseDeletionInProgress = false;
   let activeWorkspaceRequests = 0;
+  let rubricDeletionInProgress = false;
+  let activeRubricReferenceRequests = 0;
   app.addHook("onRoute", (route) => {
     const isGrading = route.url.startsWith("/api/grading/");
     const isCourseOrRubric = route.url.startsWith(`${courseRoute}/`) || route.url === courseRoute
@@ -165,6 +170,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const writesWorkspace = methods.some((method) => /^(POST|PUT|PATCH|DELETE)$/.test(method));
     if (!isGrading && !(isCourseOrRubric && writesWorkspace)) return;
     const deletesCourse = route.url === courseRoute && route.method === "DELETE";
+    const deletesRubric = route.url === rubricAssignmentRoute && route.method === "DELETE";
+    // These routes can persist a rubric reference after reading the frozen
+    // version, even if no previous reference remains when the write happens.
+    const createsRubricReference = route.method === "POST" && (
+      route.url === "/api/grading/sessions" || route.url === "/api/grading/sessions/:id/revisions"
+      || route.url === "/api/grading/batch-uploads"
+    );
     const handle = route.handler;
     // Some grading reads repair derived files. Keep those and write handlers
     // out of the cleanup window, including streams that continue after disconnect.
@@ -172,13 +184,21 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       if (courseDeletionInProgress || (deletesCourse && activeWorkspaceRequests > 0)) {
         throw new GradingConflictError("工作台正在处理课程、评分或批改请求，请稍后重试");
       }
+      if ((deletesRubric && (rubricDeletionInProgress || activeRubricReferenceRequests > 0))
+        || (createsRubricReference && rubricDeletionInProgress)) {
+        throw new GradingConflictError("正在删除评分标准或新建批改记录，请稍后重试");
+      }
       if (deletesCourse) courseDeletionInProgress = true;
       else activeWorkspaceRequests += 1;
+      if (deletesRubric) rubricDeletionInProgress = true;
+      if (createsRubricReference) activeRubricReferenceRequests += 1;
       try {
         return await handle.call(this, request, reply);
       } finally {
         if (deletesCourse) courseDeletionInProgress = false;
         else activeWorkspaceRequests -= 1;
+        if (deletesRubric) rubricDeletionInProgress = false;
+        if (createsRubricReference) activeRubricReferenceRequests -= 1;
       }
     };
   });
@@ -421,8 +441,15 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { assignmentId } = rubricAssignmentIdSchema.parse(request.params);
     return rubrics.renameAssignment(assignmentId, rubricTitleSchema.parse(request.body).title);
   });
-  app.delete("/api/rubrics/assignments/:assignmentId", async (request, reply) => {
-    await rubrics.deleteAssignment(rubricAssignmentIdSchema.parse(request.params).assignmentId);
+  app.delete(rubricAssignmentRoute, async (request, reply) => {
+    const { assignmentId } = rubricAssignmentIdSchema.parse(request.params);
+    if (gradingApi.hasRubricReferences(assignmentId)) {
+      return reply.code(409).send({
+        code: "RUBRIC_IN_USE",
+        message: "该评分标准关联批改会话、批次或上传草稿，无法删除。需要修改标准时，可从冻结版本创建修订。",
+      });
+    }
+    await rubrics.deleteAssignment(assignmentId);
     return reply.code(204).send();
   });
   app.get("/api/rubrics/assignments/:assignmentId/recommendations", async (request) => {
@@ -533,7 +560,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
     const payload = importSchema.parse(request.body);
     const imported = await materials.createImport(courseId, payload.files);
-    const draft = await materials.renderPlan(courseId, imported.id, await planner(await materials.getSourceSections(courseId, imported.id)));
+    const draft = await materials.planImport(courseId, imported.id, planner);
     return reply.code(201).send({ ...imported, draftVersion: draft.version, manifestHash: draft.manifestHash, status: "ready" });
   });
 
@@ -641,7 +668,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
   app.post("/api/courses/:courseId/imports/:importId/rerun", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
-    return materials.renderPlan(courseId, importId, await planner(await materials.getSourceSections(courseId, importId)));
+    return materials.planImport(courseId, importId, planner);
   });
   app.post("/api/courses/:courseId/imports/:importId/publish", async (request, reply) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
@@ -723,10 +750,18 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     await sessions.delete(courseId, sessionId);
     return reply.code(204).send();
   });
-  app.get("/api/courses/:courseId/qa/active/content", async (request) => {
+  app.get("/api/courses/:courseId/qa/active/content", async (request, reply) => {
     const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.params);
-    const payload = z.object({ path: z.string().min(1).max(240), startLine: z.coerce.number().int().min(1), endLine: z.coerce.number().int().min(1) }).parse(request.query);
-    return (await knowledge.forCourse(courseId)).readLines(payload.path, payload.startLine, payload.endLine);
+    const query = lineContentQuerySchema.parse(request.query);
+    if (!query.sessionId) return knowledge.readActiveLines(courseId, query);
+    reply.header("cache-control", "no-store");
+    const session = await sessions.get(courseId, query.sessionId);
+    if (!session.messages.some((message) => message.role === "assistant" && message.citations.some((citation) => matchesKnowledgeCitation(citation, query)))) {
+      return reply.code(404).send({ code: "CITATION_NOT_FOUND", message: userErrorMessage("CITATION_NOT_FOUND") });
+    }
+    const lines = await knowledge.readActiveLines(courseId, query, session.releaseId);
+    if (!lines) return reply.code(409).send({ code: "CITATION_RELEASE_CHANGED", message: userErrorMessage("CITATION_RELEASE_CHANGED") });
+    return lines;
   });
   app.post("/api/courses/:courseId/qa/sessions/:sessionId/messages/stream", async (request, reply) => {
     const { courseId, sessionId } = z.object({ courseId: z.string().uuid(), sessionId: z.string().uuid() }).parse(request.params);
@@ -764,6 +799,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
       try {
         const web = allowWebSearch ? options.webEvidenceFactory?.() : undefined;
         const answer = await options.courseQaAgentFactory(courseKnowledge, web).answer(question, emit, controller.signal);
+        // A later publication may make the committed turn historical without changing its release binding.
+        if (!controller.signal.aborted && !await knowledge.isActiveRelease(courseId, courseKnowledge.release.id)) {
+          emit({ type: "error", code: "SESSION_RELEASE_CHANGED", message: userErrorMessage("SESSION_RELEASE_CHANGED") });
+          return reply;
+        }
         if (!controller.signal.aborted) {
           activeAgentRuns.delete(runId);
           const savedSession = await sessions.appendCompletedTurn(

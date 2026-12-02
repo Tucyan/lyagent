@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { SafeFilesystem, UnsafePathError } from "../core/safe-filesystem.js";
@@ -90,6 +91,8 @@ export type DraftOperation =
 
 interface StoredImport extends ImportRecord {
   sections: SourceSection[];
+  pendingPublication?: { release: KnowledgeRelease; version: number; manifestHash: string };
+  publishedReleaseId?: string;
 }
 
 interface StoredDraft extends DraftSummary {
@@ -102,6 +105,9 @@ export class KnowledgeReleaseError extends Error {
     this.name = "KnowledgeReleaseError";
   }
 }
+
+const importUpdates = new Map<string, Promise<void>>();
+const activeUpdates = new Map<string, Promise<void>>();
 
 export class MaterialService {
   public readonly root: string;
@@ -231,7 +237,7 @@ export class MaterialService {
   }
 
   async getImport(courseId: string, importId: string): Promise<ImportRecord> {
-    const imported = await this.readImport(importId);
+    const { pendingPublication: _pending, publishedReleaseId: _published, ...imported } = await this.readImport(importId);
     this.assertImportCourse(imported, courseId);
     return imported;
   }
@@ -244,7 +250,7 @@ export class MaterialService {
       return drafts
         .filter((imported) => imported.courseId === courseId && imported.status === "ready")
         .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-        .map(({ sections: _sections, ...imported }) => imported);
+        .map(({ sections: _sections, pendingPublication: _pending, publishedReleaseId: _published, ...imported }) => imported);
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
@@ -264,8 +270,38 @@ export class MaterialService {
     documentContents?: readonly string[],
     validationSections?: readonly SourceSection[],
   ): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
+    return this.mutateImport(importId, () =>
+      this.renderPlanUnlocked(courseId, importId, plan, documentContents, validationSections));
+  }
+
+  async planImport(
+    courseId: string,
+    importId: string,
+    planner: (sections: SourceSection[]) => Promise<KnowledgePlan>,
+  ): Promise<DraftSummary> {
+    const snapshot = await this.mutateImport(importId, async () => {
+      const imported = await this.readImportForMutation(courseId, importId);
+      if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
+      return imported;
+    });
+    const plan = await planner(snapshot.sections);
+    return this.mutateImport(importId, async () => {
+      const imported = await this.readImportForMutation(courseId, importId);
+      if (imported.draftVersion !== snapshot.draftVersion || imported.status !== snapshot.status) {
+        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing");
+      }
+      return this.renderPlanUnlocked(courseId, importId, plan);
+    });
+  }
+
+  private async renderPlanUnlocked(
+    courseId: string,
+    importId: string,
+    plan: KnowledgePlan,
+    documentContents?: readonly string[],
+    validationSections?: readonly SourceSection[],
+  ): Promise<DraftSummary> {
+    const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
     const tree = validatePlan(validationSections ?? imported.sections, plan);
     const nextVersion = imported.draftVersion + 1;
@@ -300,8 +336,11 @@ export class MaterialService {
   }
 
   async editDraft(courseId: string, importId: string, expectedVersion: number, operations: DraftOperation[]): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
+    return this.mutateImport(importId, () => this.editDraftUnlocked(courseId, importId, expectedVersion, operations));
+  }
+
+  private async editDraftUnlocked(courseId: string, importId: string, expectedVersion: number, operations: DraftOperation[]): Promise<DraftSummary> {
+    const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
     if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
@@ -326,7 +365,7 @@ export class MaterialService {
     }
     const survivingSectionIds = new Set(documents.flatMap((document) => document.sectionIds));
     const survivingSections = imported.sections.filter((section) => survivingSectionIds.has(section.id));
-    return this.renderPlan(courseId, importId, { documents }, nextContents, survivingSections);
+    return this.renderPlanUnlocked(courseId, importId, { documents }, nextContents, survivingSections);
   }
 
   async addFilesToDraft(
@@ -335,8 +374,16 @@ export class MaterialService {
     expectedVersion: number,
     files: Array<{ relativePath: string; content: string }>,
   ): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
+    return this.mutateImport(importId, () => this.addFilesToDraftUnlocked(courseId, importId, expectedVersion, files));
+  }
+
+  private async addFilesToDraftUnlocked(
+    courseId: string,
+    importId: string,
+    expectedVersion: number,
+    files: Array<{ relativePath: string; content: string }>,
+  ): Promise<DraftSummary> {
+    const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     if (files.length === 0) throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
@@ -412,12 +459,15 @@ export class MaterialService {
       sections: allSections,
       updatedAt: new Date().toISOString(),
     });
-    return this.renderPlan(courseId, importId, { documents: allDocuments }, [...existingContents, ...addedContents], allSections);
+    return this.renderPlanUnlocked(courseId, importId, { documents: allDocuments }, [...existingContents, ...addedContents], allSections);
   }
 
   async deleteDraft(courseId: string, importId: string): Promise<void> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
+    return this.mutateImport(importId, () => this.deleteDraftUnlocked(courseId, importId));
+  }
+
+  private async deleteDraftUnlocked(courseId: string, importId: string): Promise<void> {
+    const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status === "published") {
       throw new KnowledgeReleaseError("已发布的草稿记录不能删除");
     }
@@ -432,8 +482,11 @@ export class MaterialService {
   }
 
   async updateDraftContent(courseId: string, importId: string, expectedVersion: number, relativePath: string, content: string): Promise<DraftSummary> {
-    const imported = await this.readImport(importId);
-    this.assertImportCourse(imported, courseId);
+    return this.mutateImport(importId, () => this.updateDraftContentUnlocked(courseId, importId, expectedVersion, relativePath, content));
+  }
+
+  private async updateDraftContentUnlocked(courseId: string, importId: string, expectedVersion: number, relativePath: string, content: string): Promise<DraftSummary> {
+    const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     if (Buffer.byteLength(content) > 10 * 1024 * 1024) throw new KnowledgeReleaseError(`File is too large: ${relativePath}`);
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
@@ -460,44 +513,99 @@ export class MaterialService {
   }
 
   async publish(courseId: string, importId: string, expectedVersion: number, expectedManifestHash: string): Promise<KnowledgeRelease> {
+    return this.mutateActive(courseId, () =>
+      this.mutateImport(importId, () => this.publishUnlocked(courseId, importId, expectedVersion, expectedManifestHash)));
+  }
+
+  private async publishUnlocked(courseId: string, importId: string, expectedVersion: number, expectedManifestHash: string): Promise<KnowledgeRelease> {
     const imported = await this.readImport(importId);
     this.assertImportCourse(imported, courseId);
-    if (imported.status !== "ready") throw new KnowledgeReleaseError("Only ready imports can be published");
-    const draft = await this.getDraft(courseId, importId);
+    if (imported.status !== "ready" && imported.status !== "published") throw new KnowledgeReleaseError("Only ready imports can be published");
+    if (imported.draftVersion !== expectedVersion || imported.manifestHash !== expectedManifestHash) {
+      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
+    }
+    if (imported.status === "published") {
+      const stored = imported.publishedReleaseId
+        ? await this.readReleaseMetadata(courseId, imported.publishedReleaseId)
+        : (await this.listReleases(courseId)).find((release) => release.importId === imported.id);
+      if (stored?.importId !== imported.id) throw new KnowledgeReleaseError("Published release metadata is missing or invalid");
+      return stored;
+    }
+    const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, imported.id, "index/draft.json"));
     if (draft.version !== expectedVersion || draft.manifestHash !== expectedManifestHash) {
       throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
     }
-    await this.validateDraftLinks(courseId, importId, draft.tree);
+    const pending = imported.pendingPublication;
+    const prepared = pending?.version === expectedVersion && pending.manifestHash === expectedManifestHash ? pending.release : undefined;
+    if (prepared && (prepared.courseId !== courseId || prepared.importId !== imported.id || !isUuid(prepared.id))) {
+      throw new KnowledgeReleaseError("Prepared publication does not match its import");
+    }
+    const release = prepared && await this.filesystem.directoryExists(this.releaseRelativeDirectory(courseId, prepared.id))
+      ? await this.verifyPreparedRelease(prepared)
+      : await this.prepareRelease(imported, draft, prepared);
+    await this.writeActive(release);
+    await this.finishPublication(imported, release);
+    return release;
+  }
+
+  private async prepareRelease(imported: StoredImport, draft: StoredDraft, prepared?: KnowledgeRelease): Promise<KnowledgeRelease> {
+    const { courseId, id: importId } = imported;
     const staging = this.stagingRelativeDirectory(courseId, importId);
     const draftManifest = await this.readJson<StoredReleaseManifest>(this.stagingFile(courseId, importId, "index/manifest.json"));
-    const contentEntries = isContentManifest(draftManifest.entries, draft.tree)
-      ? draftManifest.entries
-      : await this.calculateManifestEntries(staging, draft.tree);
-    if (hashJson(contentEntries) !== draft.manifestHash)
+    if (!draftManifest || (draftManifest.entries !== undefined && !isContentManifest(draftManifest.entries, draft.tree))) {
+      throw new KnowledgeReleaseError("Draft content manifest entries are invalid");
+    }
+    const contentEntries = draftManifest.entries ?? await this.calculateManifestEntries(staging, draft.tree);
+    if (draftManifest.manifestHash !== draft.manifestHash || hashJson(contentEntries) !== draft.manifestHash
+      || !samePaths(draftManifest.files, draft.tree.map((entry) => entry.path))) {
       throw new KnowledgeReleaseError("Draft content manifest does not match its content");
+    }
     const treeHash = hashJson(draft.tree);
+    if (hashJson(await this.readJson<KnowledgeTreeEntry[]>(`${staging}/index/tree.json`)) !== treeHash) {
+      throw new KnowledgeReleaseError("Draft tree does not match its index");
+    }
     const files = draft.tree.map(({ path: targetPath }) => targetPath);
     const manifestIndex = { contentManifestHash: draft.manifestHash, treeHash, files, entries: contentEntries };
     const manifestIndexHash = hashJson(manifestIndex);
     const release: KnowledgeRelease = {
-      id: randomUUID(),
+      id: prepared?.id ?? randomUUID(),
       courseId,
       importId,
       manifestHash: hashJson({ manifestIndexHash, treeHash }),
       treeHash,
-      createdAt: new Date().toISOString(),
+      createdAt: prepared?.createdAt ?? new Date().toISOString(),
     };
-    const releaseDirectory = this.releaseRelativeDirectory(courseId, release.id);
-    await this.filesystem.moveDirectory(staging, releaseDirectory);
-    await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/release.json"), this.stringify(release));
-    await this.filesystem.writeText(this.releaseFile(courseId, release.id, "index/manifest.json"), this.stringify({
-      manifestHash: release.manifestHash,
-      ...manifestIndex,
-      manifestIndexHash,
-    }));
-    await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId: release.id, manifestHash: release.manifestHash }));
-    await this.writeImport({ ...imported, status: "published", updatedAt: new Date().toISOString() });
-    return release;
+    if (prepared && !sameRelease(release, prepared)) throw new KnowledgeReleaseError("Prepared publication does not match its draft");
+    const candidate = `inbox/materials/${importId}/publish-candidate`;
+    if (await this.filesystem.directoryExists(candidate)) await this.filesystem.removeDirectory(candidate);
+    try {
+      for (const targetPath of files) {
+        const bytes = await this.filesystem.readBytes(`${staging}/${targetPath}`);
+        await this.filesystem.writeBytes(`${candidate}/${targetPath}`, bytes);
+      }
+      await this.filesystem.writeText(`${candidate}/index/tree.json`, this.stringify(draft.tree));
+      await this.filesystem.writeText(`${candidate}/index/draft.json`, this.stringify(draft));
+      await this.filesystem.writeText(`${candidate}/index/release.json`, this.stringify(release));
+      await this.filesystem.writeText(`${candidate}/index/manifest.json`, this.stringify({
+        manifestHash: release.manifestHash,
+        ...manifestIndex,
+        manifestIndexHash,
+      }));
+      await this.verifyReleaseIntegrity(candidate, release, true);
+      await this.validateDraftLinks(candidate, draft.tree);
+      await this.writeImport({ ...imported, pendingPublication: { release, version: draft.version, manifestHash: draft.manifestHash } });
+      await this.filesystem.moveDirectory(candidate, this.releaseRelativeDirectory(courseId, release.id));
+      return release;
+    } finally {
+      await this.filesystem.removeDirectory(candidate).catch(() => undefined);
+    }
+  }
+
+  private async verifyPreparedRelease(prepared: KnowledgeRelease): Promise<KnowledgeRelease> {
+    const stored = await this.readReleaseMetadata(prepared.courseId, prepared.id);
+    if (!stored || !sameRelease(stored, prepared)) throw new KnowledgeReleaseError("Prepared release metadata does not match its publication");
+    await this.verifyReleaseIntegrity(this.releaseRelativeDirectory(stored.courseId, stored.id), stored, true);
+    return stored;
   }
 
   async getActiveRelease(courseId: string): Promise<KnowledgeRelease | undefined> {
@@ -511,7 +619,7 @@ export class MaterialService {
       const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, active.releaseId, "index/release.json"));
       if (release.courseId !== courseId || release.id !== active.releaseId || release.manifestHash !== active.manifestHash)
         throw new KnowledgeReleaseError("Active knowledge release pointer does not match release metadata");
-      const integrity = await this.verifyReleaseIntegrity(courseId, release);
+      const integrity = await this.verifyReleaseIntegrity(this.releaseRelativeDirectory(courseId, release.id), release);
       return { release, ...integrity };
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -520,20 +628,27 @@ export class MaterialService {
   }
 
   async listReleases(courseId: string): Promise<KnowledgeRelease[]> {
-    try {
-      const entries = await this.filesystem.listDirectories(`knowledge/${courseId}/releases`);
-      const releases = await Promise.all(entries.map((releaseId) => this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"))));
-      return releases.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
+    const entries = await this.filesystem.listDirectories(`knowledge/${courseId}/releases`);
+    const releases = await Promise.all(entries.map(async (releaseId) => {
+      const release = await this.readReleaseMetadata(courseId, releaseId);
+      if (!release) return undefined;
+      const [tree, manifest] = await Promise.all([
+        this.readCatalogJson<unknown>(this.releaseFile(courseId, releaseId, "index/tree.json")),
+        this.readCatalogJson<StoredReleaseManifest>(this.releaseFile(courseId, releaseId, "index/manifest.json")),
+      ]);
+      if (!isKnowledgeTree(tree) || tree.length === 0 || !manifest || manifest.manifestHash !== release.manifestHash
+        || !samePaths(manifest.files, tree.map((entry) => entry.path))) return undefined;
+      if (release.treeHash && release.treeHash !== hashJson(tree)) return undefined;
+      if (manifest.entries !== undefined && !isContentManifest(manifest.entries, tree)) return undefined;
+      return release;
+    }));
+    return releases.filter((release) => release !== undefined).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async getReleaseTree(courseId: string, releaseId: string): Promise<KnowledgeTreeEntry[]> {
     const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
     if (release.courseId !== courseId) throw new KnowledgeReleaseError("Release belongs to another course");
-    return (await this.verifyReleaseIntegrity(courseId, release)).tree;
+    return (await this.verifyReleaseIntegrity(this.releaseRelativeDirectory(courseId, release.id), release)).tree;
   }
 
   async createRevisionDraft(courseId: string, releaseId: string): Promise<{ imported: ImportRecord; draft: DraftSummary }> {
@@ -543,33 +658,36 @@ export class MaterialService {
       content: await this.readReleaseContent(courseId, releaseId, entry.path),
     })));
     const created = await this.createImport(courseId, files);
-    const sections = await this.getSourceSections(courseId, created.id);
-    const draft = await this.renderPlan(courseId, created.id, {
-      documents: tree.map((entry) => ({
-        path: entry.path,
-        title: entry.title,
-        sectionIds: sections.filter((section) => section.sourcePath === entry.path).map((section) => section.id),
-      })),
+    return this.mutateImport(created.id, async () => {
+      const stored = await this.readImport(created.id);
+      const updated: StoredImport = { ...stored, baseReleaseId: releaseId };
+      await this.writeImport(updated);
+      const draft = await this.renderPlanUnlocked(courseId, created.id, {
+        documents: tree.map((entry) => ({
+          path: entry.path,
+          title: entry.title,
+          sectionIds: stored.sections.filter((section) => section.sourcePath === entry.path).map((section) => section.id),
+        })),
+      });
+      const { sections: _sections, ...imported } = await this.readImport(created.id);
+      return { imported, draft };
     });
-    const stored = await this.readImport(created.id);
-    const updated: StoredImport = { ...stored, baseReleaseId: releaseId };
-    await this.writeImport(updated);
-    const { sections: _sections, ...imported } = updated;
-    return { imported, draft };
   }
 
   async activateRelease(courseId: string, releaseId: string): Promise<KnowledgeRelease> {
-    const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
-    if (release.courseId !== courseId) throw new KnowledgeReleaseError("Release belongs to another course");
-    await this.verifyReleaseIntegrity(courseId, release);
-    await this.filesystem.writeText(this.activeFile(courseId), this.stringify({ releaseId, manifestHash: release.manifestHash }));
-    return release;
+    return this.mutateActive(courseId, async () => {
+      const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
+      if (release.courseId !== courseId || release.id !== releaseId) throw new KnowledgeReleaseError("Release metadata does not match its course and ID");
+      await this.verifyReleaseIntegrity(this.releaseRelativeDirectory(courseId, release.id), release);
+      await this.writeActive(release);
+      return release;
+    });
   }
 
   async readReleaseContent(courseId: string, releaseId: string, relativePath: string): Promise<string> {
     const release = await this.readJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
     if (release.courseId !== courseId) throw new KnowledgeReleaseError("Release belongs to another course");
-    const integrity = await this.verifyReleaseIntegrity(courseId, release);
+    const integrity = await this.verifyReleaseIntegrity(this.releaseRelativeDirectory(courseId, release.id), release);
     if (!integrity.tree.some(({ path: targetPath }) => targetPath === relativePath))
       throw new KnowledgeReleaseError("Requested document is not part of the release");
     const content = await this.filesystem.readText(this.releaseFile(courseId, releaseId, relativePath));
@@ -578,23 +696,46 @@ export class MaterialService {
     return content;
   }
 
-  private async verifyReleaseIntegrity(courseId: string, release: KnowledgeRelease): Promise<Pick<ActiveKnowledgeReleaseSnapshot, "tree" | "contentHashes">> {
+  async verifyReleaseForSync(courseId: string, releaseId: string, releaseDirectory = this.releaseRelativeDirectory(courseId, releaseId)): Promise<ActiveKnowledgeReleaseSnapshot> {
+    const release = await this.readJson<KnowledgeRelease>(`${releaseDirectory}/index/release.json`);
+    if (!release || release.id !== releaseId || release.courseId !== courseId
+      || typeof release.importId !== "string" || !release.importId
+      || typeof release.createdAt !== "string" || !Number.isFinite(Date.parse(release.createdAt))
+      || typeof release.manifestHash !== "string" || !/^[a-f0-9]{64}$/u.test(release.manifestHash)
+      || (release.treeHash !== undefined && (typeof release.treeHash !== "string" || !/^[a-f0-9]{64}$/u.test(release.treeHash)))) {
+      throw new KnowledgeReleaseError("Invalid sync release metadata");
+    }
+    return { release, ...await this.verifyReleaseIntegrity(releaseDirectory, release, true) };
+  }
+
+  private async verifyReleaseIntegrity(releaseDirectory: string, release: KnowledgeRelease, verifyBodies = false): Promise<Pick<ActiveKnowledgeReleaseSnapshot, "tree" | "contentHashes">> {
     let tree: KnowledgeTreeEntry[];
     try {
-      tree = await this.readJson<KnowledgeTreeEntry[]>(this.releaseFile(courseId, release.id, "index/tree.json"));
-      if (!Array.isArray(tree) || tree.some((entry) => !entry || typeof entry.path !== "string" || entry.type !== "file"
-        || typeof entry.title !== "string" || !Array.isArray(entry.sourceSectionIds)))
-        throw new Error("Invalid release tree");
+      tree = await this.readJson<KnowledgeTreeEntry[]>(`${releaseDirectory}/index/tree.json`);
+      if (!isKnowledgeTree(tree)) throw new Error("Invalid release tree");
+      if (verifyBodies) {
+        const paths = new Set<string>();
+        if (tree.length === 0) throw new Error("Release tree is empty");
+        for (const entry of tree) {
+          validateDocumentPath(entry.path);
+          const pathKey = entry.path.toLowerCase();
+          if (entry.path.includes("\\") || paths.has(pathKey) || !entry.title.trim() || entry.sourceSectionIds.length === 0
+            || !entry.sourceSectionIds.every((id) => typeof id === "string" && id.length > 0)) {
+            throw new Error("Invalid release tree entry");
+          }
+          paths.add(pathKey);
+        }
+      }
       const treeHash = hashJson(tree);
       if (release.treeHash && treeHash !== release.treeHash)
         throw new Error("Release tree hash does not match its metadata");
       if (!release.treeHash) {
         // Older releases predate treeHash; publish kept the original draft as a second tree record.
-        const draft = await this.readJson<StoredDraft>(this.releaseFile(courseId, release.id, "index/draft.json"));
+        const draft = await this.readJson<StoredDraft>(`${releaseDirectory}/index/draft.json`);
         if (draft.manifestHash !== release.manifestHash || hashJson(draft.tree) !== treeHash)
           throw new Error("Legacy release tree does not match its preserved draft");
       }
-      const manifest = await this.readJson<StoredReleaseManifest>(this.releaseFile(courseId, release.id, "index/manifest.json"));
+      const manifest = await this.readJson<StoredReleaseManifest>(`${releaseDirectory}/index/manifest.json`);
       let entries: ContentManifestEntry[];
       if (manifest.manifestIndexHash !== undefined || manifest.entries !== undefined) {
         if (!isContentManifest(manifest.entries, tree)) throw new Error("Release manifest entries are invalid");
@@ -610,12 +751,21 @@ export class MaterialService {
         if (manifest.manifestIndexHash !== manifestIndexHash ||
           hashJson({ manifestIndexHash, treeHash }) !== release.manifestHash)
           throw new Error("Release manifest hash does not match its metadata");
+        if (verifyBodies) {
+          for (const entry of entries) {
+            if (await this.hashReleaseBody(`${releaseDirectory}/${entry.path}`) !== entry.contentHash)
+              throw new Error("Release document hash does not match its manifest");
+          }
+        }
       } else {
+        if (verifyBodies && (manifest.manifestHash === undefined || manifest.files === undefined)) {
+          throw new Error("Legacy release manifest is missing its hash or file list");
+        }
         // Older releases have no per-file hash index. Verify the whole body set
         // once per persistent MaterialService instance, then every caller still
         // hashes the selected body immediately before use.
-        const cacheKey = `${courseId}:${release.id}:${release.manifestHash}`;
-        const cachedHashes = this.verifiedLegacyContentHashes.get(cacheKey);
+        const cacheKey = `${release.courseId}:${release.id}:${release.manifestHash}`;
+        const cachedHashes = verifyBodies ? undefined : this.verifiedLegacyContentHashes.get(cacheKey);
         const cacheUsable = Boolean(cachedHashes && cachedHashes.size === tree.length && tree.every(({ path: targetPath }) => cachedHashes.has(targetPath)));
         if (cacheUsable && cachedHashes) {
           entries = tree.map(({ path: targetPath, sourceSectionIds }) => ({
@@ -624,19 +774,20 @@ export class MaterialService {
             contentHash: cachedHashes.get(targetPath)!,
           }));
         } else {
-          entries = await this.calculateManifestEntries(this.releaseRelativeDirectory(courseId, release.id), tree);
+          entries = await this.calculateManifestEntries(releaseDirectory, tree, verifyBodies);
         }
         const contentManifestHash = hashJson(entries);
-        if ((manifest.contentManifestHash && manifest.contentManifestHash !== contentManifestHash) ||
-          (manifest.manifestHash && manifest.manifestHash !== release.manifestHash) ||
-          (manifest.files && !samePaths(manifest.files, tree.map(({ path: targetPath }) => targetPath))))
+        if ((manifest.contentManifestHash !== undefined && manifest.contentManifestHash !== contentManifestHash) ||
+          (manifest.manifestHash !== undefined && manifest.manifestHash !== release.manifestHash) ||
+          (manifest.treeHash !== undefined && manifest.treeHash !== treeHash) ||
+          (manifest.files !== undefined && !samePaths(manifest.files, tree.map(({ path: targetPath }) => targetPath))))
           throw new Error("Release content hash does not match its manifest");
         const manifestHash = release.treeHash
           ? hashJson({ contentManifestHash, treeHash })
           : contentManifestHash;
         if (manifestHash !== release.manifestHash)
           throw new Error("Release content hash does not match its metadata");
-        if (!cacheUsable) this.verifiedLegacyContentHashes.set(cacheKey, new Map(entries.map(({ path: targetPath, contentHash }) => [targetPath, contentHash])));
+        if (!verifyBodies && !cacheUsable) this.verifiedLegacyContentHashes.set(cacheKey, new Map(entries.map(({ path: targetPath, contentHash }) => [targetPath, contentHash])));
       }
       return { tree, contentHashes: new Map(entries.map(({ path: targetPath, contentHash }) => [targetPath, contentHash])) };
     } catch (error: unknown) {
@@ -645,16 +796,22 @@ export class MaterialService {
     }
   }
 
+  private async hashReleaseBody(relativePath: string): Promise<string> {
+    const bytes = await this.filesystem.readBytes(relativePath);
+    if (!isUtf8(bytes)) throw new Error("Invalid UTF-8 release document");
+    return createHash("sha256").update(bytes).digest("hex");
+  }
+
   async readDraftContent(courseId: string, importId: string, relativePath: string): Promise<string> {
     const imported = await this.readImport(importId);
     this.assertImportCourse(imported, courseId);
     return this.filesystem.readText(this.stagingFile(courseId, importId, relativePath));
   }
 
-  private async validateDraftLinks(courseId: string, importId: string, tree: KnowledgeTreeEntry[]): Promise<void> {
+  private async validateDraftLinks(directory: string, tree: KnowledgeTreeEntry[]): Promise<void> {
     const paths = new Set(tree.map((entry) => entry.path.replaceAll("\\", "/")));
     for (const entry of tree) {
-      const text = await this.readDraftContent(courseId, importId, entry.path);
+      const text = await this.filesystem.readText(`${directory}/${entry.path}`);
       for (const target of markdownTargets(text)) {
         if (target.startsWith("#") || /^[a-z]+:\/\//i.test(target) || target.startsWith("mailto:")) continue;
         const decodedTarget = decodeURIComponent(target.split("#", 1)[0] ?? "");
@@ -667,7 +824,14 @@ export class MaterialService {
     }
   }
 
-  private async calculateManifestEntries(rootRelativePath: string, tree: KnowledgeTreeEntry[]): Promise<ContentManifestEntry[]> {
+  private async calculateManifestEntries(rootRelativePath: string, tree: KnowledgeTreeEntry[], verifyBodies = false): Promise<ContentManifestEntry[]> {
+    if (verifyBodies) {
+      const entries: ContentManifestEntry[] = [];
+      for (const { path: targetPath, sourceSectionIds } of tree) {
+        entries.push({ path: targetPath, sourceSectionIds: [...sourceSectionIds], contentHash: await this.hashReleaseBody(`${rootRelativePath}/${targetPath}`) });
+      }
+      return entries;
+    }
     return Promise.all(tree.map(async ({ path: targetPath, sourceSectionIds }) => ({
       path: targetPath,
       sourceSectionIds: [...sourceSectionIds],
@@ -683,8 +847,110 @@ export class MaterialService {
     return this.readJson<StoredImport>(this.importFile(importId));
   }
 
+  private async readImportForMutation(courseId: string, importId: string): Promise<StoredImport> {
+    const imported = await this.readImport(importId);
+    this.assertImportCourse(imported, courseId);
+    if (imported.status !== "ready" || !imported.pendingPublication) return imported;
+    const active = await this.readActivePointer(courseId);
+    return this.finishActivePublication(imported, active);
+  }
+
+  private async writeActive(release: KnowledgeRelease): Promise<void> {
+    await this.filesystem.writeText(this.activeFile(release.courseId), this.stringify({
+      releaseId: release.id,
+      manifestHash: release.manifestHash,
+    }));
+  }
+
+  private async readActivePointer(courseId: string): Promise<{ releaseId: string; manifestHash: string } | undefined> {
+    const pointer = await this.readCatalogJson<{ releaseId: string; manifestHash: string }>(this.activeFile(courseId));
+    return pointer && isUuid(pointer.releaseId) && typeof pointer.manifestHash === "string" ? pointer : undefined;
+  }
+
+  private async finishActivePublication(imported: StoredImport, active: { releaseId: string; manifestHash: string } | undefined): Promise<StoredImport> {
+    const pending = imported.pendingPublication;
+    if (imported.status !== "ready" || !pending || pending.release.id !== active?.releaseId
+      || pending.release.manifestHash !== active.manifestHash || pending.release.courseId !== imported.courseId
+      || pending.release.importId !== imported.id || pending.version !== imported.draftVersion || pending.manifestHash !== imported.manifestHash) {
+      return imported;
+    }
+    return this.finishPublication(imported, pending.release);
+  }
+
+  private async finishPublication(imported: StoredImport, release: KnowledgeRelease): Promise<StoredImport> {
+    const { pendingPublication: _pending, ...current } = imported;
+    const published: StoredImport = {
+      ...current,
+      status: "published",
+      publishedReleaseId: release.id,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.writeImport(published);
+    await this.filesystem.removeDirectory(this.stagingRelativeDirectory(imported.courseId, imported.id)).catch(() => undefined);
+    return published;
+  }
+
+  private async reconcileCurrentPublication(courseId: string): Promise<void> {
+    const active = await this.readActivePointer(courseId);
+    if (!active) return;
+    const release = await this.readReleaseMetadata(courseId, active.releaseId);
+    if (!release || release.manifestHash !== active.manifestHash || !isUuid(release.importId)) return;
+    await this.mutateImport(release.importId, async () => {
+      const imported = await this.readImport(release.importId).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (imported?.courseId === courseId && imported.id === release.importId) await this.finishActivePublication(imported, active);
+    });
+  }
+
+  private async readReleaseMetadata(courseId: string, releaseId: string): Promise<KnowledgeRelease | undefined> {
+    const release = await this.readCatalogJson<KnowledgeRelease>(this.releaseFile(courseId, releaseId, "index/release.json"));
+    return release && release.id === releaseId && release.courseId === courseId
+      && typeof release.importId === "string" && release.importId.length > 0
+      && typeof release.createdAt === "string" && Number.isFinite(Date.parse(release.createdAt))
+      && typeof release.manifestHash === "string" && /^[a-f0-9]{64}$/u.test(release.manifestHash)
+      && (release.treeHash === undefined || (typeof release.treeHash === "string" && /^[a-f0-9]{64}$/u.test(release.treeHash)))
+      ? release : undefined;
+  }
+
+  private async readCatalogJson<T>(relativePath: string): Promise<T | undefined> {
+    try {
+      return await this.readJson<T>(relativePath);
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
   private async writeImport(imported: StoredImport): Promise<void> {
     await this.filesystem.writeText(this.importFile(imported.id), this.stringify(imported));
+  }
+
+  private async mutateImport<T>(importId: string, action: () => Promise<T>): Promise<T> {
+    return this.enqueueUpdate(importUpdates, importId, action);
+  }
+
+  private async mutateActive<T>(courseId: string, action: () => Promise<T>): Promise<T> {
+    return this.enqueueUpdate(activeUpdates, courseId, async () => {
+      // Finish any previous pointer commit while active.json still proves it happened.
+      await this.reconcileCurrentPublication(courseId);
+      return action();
+    });
+  }
+
+  private async enqueueUpdate<T>(updates: Map<string, Promise<void>>, id: string, action: () => Promise<T>): Promise<T> {
+    const workspace = process.platform === "win32" ? this.root.toLowerCase() : this.root;
+    const key = `${workspace}\0${id.toLowerCase()}`;
+    const previous = updates.get(key) ?? Promise.resolve();
+    const update = previous.then(action);
+    const tail = update.then(() => undefined, () => undefined);
+    updates.set(key, tail);
+    try {
+      return await update;
+    } finally {
+      if (updates.get(key) === tail) updates.delete(key);
+    }
   }
 
   private async readJson<T>(relativePath: string): Promise<T> {
@@ -804,6 +1070,20 @@ function hashJson(value: unknown): string {
 
 function hashText(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(value);
+}
+
+function sameRelease(left: KnowledgeRelease, right: KnowledgeRelease): boolean {
+  return left.id === right.id && left.courseId === right.courseId && left.importId === right.importId
+    && left.manifestHash === right.manifestHash && left.treeHash === right.treeHash && left.createdAt === right.createdAt;
+}
+
+function isKnowledgeTree(value: unknown): value is KnowledgeTreeEntry[] {
+  return Array.isArray(value) && value.every((entry) => entry && typeof entry.path === "string" && entry.type === "file"
+    && typeof entry.title === "string" && Array.isArray(entry.sourceSectionIds));
 }
 
 function isContentManifest(value: unknown, tree: KnowledgeTreeEntry[]): value is ContentManifestEntry[] {

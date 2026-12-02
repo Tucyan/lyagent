@@ -6,7 +6,7 @@
 |---|---|---|
 |Course|一门课程及其知识库|`courseId`|
 |Import|一次资料导入尝试|`courseId + importId`|
-|Knowledge Release|一次成功发布的不可变知识版本|`courseId + releaseId`|
+|Knowledge Release|通过发布校验并存入历史的不可变知识版本|`courseId + releaseId`|
 |Assignment|作业要求和评分表集合|`assignmentId`|
 |Rubric Version|冻结后不可修改的评分标准|`assignmentId + rubricVersion`|
 |Grading Batch|使用固定作业、Rubric、Prompt和配置的一批任务|`batchId`|
@@ -35,7 +35,7 @@ workspace/
 
 ## 学生端 Workspace
 
-学生答疑以 `userId + courseId` 隔离，历史以 JSON 存在 `student-sessions/{userId}/{courseId}/{sessionId}.json`。`state/student-portal.sqlite` 保存账号、登录会话、课程访问许可、邀请码、同步令牌记录、额度策略和用量账本。学生端按课程从 `knowledge/` 读取当前 active release。独立部署时由教师端主动推送已发布知识版本。两个入口从同一仓库使用默认 Workspace 时会共用 `knowledge/`，并行开发的独立目录设置见[本地开发](development.md#独立学生端)。
+学生答疑以 `userId + courseId` 隔离，历史以 JSON 存在 `student-sessions/{userId}/{courseId}/{sessionId}.json`。`state/student-portal.sqlite` 保存账号、登录会话、课程访问许可、邀请码、同步令牌记录、额度策略和用量账本。学生端按课程从 `knowledge/` 读取当前 active release。两个入口从同一仓库使用默认 Workspace 时，学生端直接读取教师端发布的 `knowledge/`。学生端使用独立 Workspace 时，由教师端主动推送已发布知识版本。并行开发的独立目录设置见[本地开发](development.md#独立学生端)。
 
 ## 事实来源
 
@@ -79,7 +79,11 @@ workspace/batch-grading/{batchId}/
 
 同一`SessionService`实例按`courseId + sessionId`串行化完成轮次追加、重命名和删除的读改写；失败操作释放锁，不同会话互不阻塞。删除后排队写入会重新读取并发现会话不存在，不能用旧快照重建文件。该锁是进程内协调，不用于多个独立服务进程共享写入同一Workspace。
 
-每个会话保存`courseId`、创建时的`releaseId`、时间、可选的会话标题与最近 20 条用户/助手消息。助手消息只在结构化答案和引用均通过验证后写入；被用户停止的流式草稿不保存。仅当会话在首轮完成问答且尚未设置标题、并已配置模型时，教师端与学生端才会在发出 `final` 回答后自动生成简短标题并通过`renameIfUntitled`（受同一会话锁保护）写入，不阻塞最终回答也不覆盖已手动设置的标题；首轮生成失败时回退到首条问题截断摘要，后续轮次不再重复尝试。学生端自动重命名产生的 Token 消耗在生成后计入该次已完成问答的账本；答疑取消在持久化提交边界同步切换，一旦进入提交边界，取消接口返回不可取消。会话始终按课程目录隔离，新的会话只绑定当时的 active release。原会话保留历史消息和引用记录。答疑页的课程引用原文通过 `/qa/active/content` 读取当前生效版本。若绑定版本已不再生效，发送下一条消息返回 `SESSION_RELEASE_CHANGED`，需要新建会话。标题只能由当前课程会话的重命名接口或同会话的自动重命名逻辑写入；删除只删除该会话文件，前端必须先获得二次确认。课程引用包含逻辑路径和行号；网络引用包含本会话`sourceId`、标题、URL和已读行号，不持久化完整网页正文。读取旧会话时，缺少`type`的历史引用按课程引用兼容处理。
+每个会话保存`courseId`、创建时的`releaseId`、时间、可选的会话标题与最近 20 条用户/助手消息。新会话绑定创建时的 active release。教师端与学生端在启动模型前检查绑定版本，版本已变更时返回 `SESSION_RELEASE_CHANGED`，学生端此时尚未预占额度。结构化答案和引用通过验证后，程序在进入持久化提交前再次确认版本仍然生效。运行中发现版本变化时结束当前轮次，学生端退还额度。提交前核验通过后发生的发布会使该轮成为历史记录，答案继续绑定其取证版本。被用户停止的流式草稿不保存。进入持久化提交边界后，取消接口返回不可取消。
+
+会话按课程隔离，学生端另按用户隔离。原会话保留历史消息和引用记录。答疑页预览时提交会话 ID，由服务端核对该会话保存的引用路径和行号，且只在绑定版本仍是 active release 时返回原文。学生端的新助手消息另存程序生成的 `citationSourceId`，用于定位原引用所属的消息。缺少这个凭据的学生旧引用可能曾取证于其他版本，预览返回 `409 CITATION_RELEASE_UNVERIFIED`。已验证引用的版本已切换时返回 `409 CITATION_RELEASE_CHANGED`。课程引用包含逻辑路径和行号。网络引用包含本会话`sourceId`、标题、URL和已读行号，完整网页正文不持久化。读取旧会话时，缺少`type`的历史引用按课程引用兼容处理。
+
+已配置模型时，教师端与学生端在首轮完成问答后为尚未命名的会话尝试自动生成简短标题。标题生成在 `final` 发出后执行，通过受同一会话锁保护的 `renameIfUntitled` 写入。生成失败时回退到首条问题的截断摘要，后续轮次不重试。学生端自动重命名产生的 Token 消耗计入该次已完成问答的账本。标题只能由当前课程会话的重命名接口或同会话的自动重命名逻辑写入。删除只删除该会话文件，前端须先获得二次确认。
 
 ## 知识版本规则
 
@@ -87,11 +91,15 @@ workspace/batch-grading/{batchId}/
 - 课程可同时存在多个`ready`状态草稿；管理页按课程列出草稿并在刷新后恢复最近更新的一份。
 - 从release发起修改时，Service读取该release的受控目录并创建新的Import/staging；新Import通过`baseReleaseId`记录来源，原release与active指针保持不变。
 - 草稿正文保存必须携带`expectedVersion`；成功保存后递增草稿版本，并以路径、来源章节和正文SHA-256共同重建manifest哈希。
+- 教师端进程内按 Workspace 和导入 ID 串行化草稿生成、正文保存、目录编辑、文件追加、删除和发布的状态校验与写入。重新整理在生成计划后重新校验版本和状态，期间若有更新则返回冲突。不同导入的草稿修改可以并行。
 - 草稿重命名或移动必须保留当前staging正文，不能从原始导入章节覆盖教师已经保存的修改。
-- 发布前校验文件、链接、图片、manifest及哈希。
+- 教师端发布先以当前草稿正文构建候选目录，校验文件、链接、目录树和 manifest，再将候选 release ID 与草稿版本、manifest 哈希一起写入导入记录。候选目录完整验证后才原子移入 `releases/`。替换 `active.json` 前失败会保留旧 active 和可编辑草稿。同一版本和 manifest 哈希重试时复用已记录的 release ID。
+- 教师端同一课程的发布与回滚在进程内串行替换 `active.json`。指针替换成功后保存发布状态与 release ID，随后清理草稿。状态写入中断时，下次教师端发布、回滚或该草稿的修改会根据仍指向该 release 的活动指针补齐发布状态。重复提交已发布版本返回同一 release，保留此时的活动指针。
 - release不可变；修改课程资料产生新release。
+- 历史列表按发布时间倒序呈现有完整可读索引的目录，包括已验证并移入 `releases/`、等待替换活动指针的版本。缺索引或格式损坏的目录跳过。实际使用某个版本时继续按下述完整性规则校验。
 - `active.json`只保存活动release及manifest哈希；读取时必须与release元数据的manifest哈希匹配。
-- 新release的 `manifest.json` 索引完整内容由release哈希绑定，并保存逐文件正文SHA-256；读取active release时验证active指针、release元数据、索引和完整树，不扫描所有正文。QA搜索或读取每篇正文前按索引校验该文件哈希，`MaterialService.readReleaseContent`也只在目标正文校验通过后返回内容。旧格式release没有逐文件索引时，持久`MaterialService`实例首次读取会全量扫描正文并缓存通过release/manifest哈希校验的逐文件预期哈希；之后每次仍验证active指针、release元数据和由原始draft保护的树，且在实际使用目标正文前重新校验该文件哈希。缓存不改写旧release；缺少原始draft或树不一致时拒绝读取。回滚前验证目标release，回滚只切换active指针，不修改历史release。
+- 学生端在同步暂存目录中验证候选 release 的元数据、树、manifest 和全部索引正文。进程内同一 Workspace、同一课程的同步串行提交，最后原子替换 `active.json`。重复同步还会重验已存 release 的元数据、树和全部正文；同一 release ID 的不同版本会返回冲突。校验失败清理当次暂存，指针写入失败时保留已验证的发布目录供重试，两种失败均保留旧 active 指针。旧格式 release 同步时按原始 draft 和重新计算的全文哈希校验。
+- 新release的 `manifest.json` 索引完整内容由release哈希绑定，并保存逐文件正文SHA-256；读取active release时验证active指针、release元数据、索引和完整树，不扫描所有正文。QA搜索或读取每篇正文前按索引校验该文件哈希，`MaterialService.readReleaseContent`也只在目标正文校验通过后返回内容。旧格式release没有逐文件索引时，持久`MaterialService`实例首次读取会全量扫描正文并缓存通过release/manifest哈希校验的逐文件预期哈希；之后每次仍验证active指针、release元数据和由原始draft保护的树，且在实际使用目标正文前重新校验该文件哈希。缓存不改写旧release；缺少原始draft或树不一致时拒绝读取。回滚前验证目标release，历史release目录保持不变。
 
 ## Rubric规则
 
@@ -104,7 +112,8 @@ workspace/batch-grading/{batchId}/
 - 已选评分制度在存在草稿或冻结版本后不可改变；重进会话只恢复本地状态，不触发模型调用。
 - 草稿写入使用`expectedVersion`乐观并发；冻结后删除可编辑草稿并写入带哈希的不可变`rubric-vN.json`。
 - 从冻结版本创建修订会复制为新的草稿并记录`baseRubricVersion`，不会覆盖历史版本。
-- 删除评分会话必须先由前端二次确认；服务端删除整个受控Assignment目录，因此参考资料、`design-session.json`聊天记录、当前草稿和全部冻结正式版本会一并永久删除，不提供回退。
+- 删除评分会话必须先由前端二次确认。存在引用该 Assignment 的批改会话（含待清理记录）、批次或批次上传草稿时，删除返回 `409 RUBRIC_IN_USE`。教师端在删除期间拒绝新建批改会话、批改会话修订和批次上传草稿。这些请求正在处理时，删除也返回冲突。创建批次上传草稿前会验证所选冻结版本存在。
+- 无批改引用时，服务端永久删除整个受控 Assignment 目录，其中含参考资料、`design-session.json` 聊天记录、当前草稿和全部冻结版本。永久删除课程时先清理批改数据，再清理课程内的 Assignment。
 - 冻结的JSON是评分规则事实来源；Markdown是包含评分等级、证据要求、加/扣分、总分封顶与重叠组语义的可读导出。嵌套规则不使用CSV作为事实来源。
 - `schemaVersion: "2.0"` 是新草稿与修订草稿的规范格式；已冻结的 `1.0` 版本保持不可变、只读兼容加载，不原地改写。基于 `1.0` 冻结版本创建修订时自动无损升级为 `2.0` 草稿。
 - `2.0` 主体评分项移除全局 `partialCreditAllowed`，采用 `levels`（按档定分，含 0/满分二档）或 `scored`（区间/连续打分，步长 `step: 1 | 0.5 | 0.1 | 0.01`，默认 `0.5`，参考分档不重叠即可并按 `step` 判定衔接）。

@@ -577,6 +577,12 @@ export class GradingBatchService {
     ).run(now, this.workerId).changes;
   }
 
+  referencesRubricAssignment(assignmentId: string): boolean {
+    return Boolean(this.database.prepare(
+      "SELECT 1 FROM grading_batches WHERE assignment_id = ? LIMIT 1",
+    ).get(assignmentId));
+  }
+
   hasActiveBatchesForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
     for (const row of this.courseBatchRows(courseId, assignmentIds)) {
       const queue = this.queues.get(row.id);

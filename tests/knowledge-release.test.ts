@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SafeFilesystem } from "../src/core/safe-filesystem.js";
 import { KnowledgeReleaseError, MaterialService } from "../src/services/material-service.js";
 import { KnowledgeService } from "../src/services/knowledge-service.js";
 
@@ -15,8 +16,24 @@ async function serviceForTest(): Promise<MaterialService> {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
+
+async function publicationFixture() {
+  const service = await serviceForTest();
+  const course = await service.createCourse("发布恢复");
+  const first = await service.createImport(course.id, [{ relativePath: "first.md", content: "# First\n" }]);
+  const firstDraft = await service.renderPlan(course.id, first.id, {
+    documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+  });
+  const oldRelease = await service.publish(course.id, first.id, firstDraft.version, firstDraft.manifestHash);
+  const second = await service.createRevisionDraft(course.id, oldRelease.id);
+  const editedBody = "# First\nTeacher revision.\n";
+  const draft = await service.updateDraftContent(course.id, second.imported.id, second.draft.version, "first.md", editedBody);
+  const publish = (materials: MaterialService) => materials.publish(course.id, second.imported.id, draft.version, draft.manifestHash);
+  return { service, course, oldRelease, importId: second.imported.id, draft, editedBody, publish };
+}
 
 describe("knowledge release", () => {
   it("does not let renderPlan delete an existing directory outside staging through a junction", async ({ skip }) => {
@@ -83,6 +100,105 @@ describe("knowledge release", () => {
     expect((await service.getActiveRelease(course.id))?.id).toBe(release.id);
     expect(await service.readReleaseContent(course.id, release.id, "01-概述/AI.md")).toContain("## 医疗");
     expect(await readFile(path.join(service.root, "knowledge", course.id, "active.json"), "utf8")).toContain(release.id);
+  });
+
+  it("preserves the edited draft and history when candidate metadata cannot be written", async () => {
+    const { service, course, oldRelease, importId, draft, editedBody, publish } = await publicationFixture();
+    const writeText = SafeFilesystem.prototype.writeText;
+    const fault = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(async function (this: SafeFilesystem, file, content) {
+      if (file.endsWith("/index/release.json")) throw new Error("interrupted candidate metadata");
+      return writeText.call(this, file, content);
+    });
+
+    await expect(publish(service)).rejects.toThrow("interrupted candidate metadata");
+    fault.mockRestore();
+
+    const restarted = new MaterialService(service.root);
+    await expect(restarted.getActiveRelease(course.id)).resolves.toEqual(oldRelease);
+    await expect(restarted.listReleases(course.id)).resolves.toEqual([oldRelease]);
+    await expect(restarted.getDraft(course.id, importId)).resolves.toEqual(draft);
+    await expect(restarted.readDraftContent(course.id, importId, "first.md")).resolves.toBe(editedBody);
+    const release = await publish(restarted);
+    await expect(restarted.readReleaseContent(course.id, release.id, "first.md")).resolves.toBe(editedBody);
+  });
+
+  it("reuses the complete candidate after interrupted active pointer replacement", async () => {
+    const { service, course, oldRelease, importId, editedBody, publish } = await publicationFixture();
+    const writeText = SafeFilesystem.prototype.writeText;
+    let pendingReleaseId: string | undefined;
+    const fault = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(async function (this: SafeFilesystem, file, content) {
+      if (file === `knowledge/${course.id}/active.json`) {
+        pendingReleaseId = (JSON.parse(content) as { releaseId: string }).releaseId;
+        throw new Error("interrupted active pointer");
+      }
+      return writeText.call(this, file, content);
+    });
+
+    await expect(publish(service)).rejects.toThrow("interrupted active pointer");
+    fault.mockRestore();
+
+    const restarted = new MaterialService(service.root);
+    await expect(restarted.getActiveRelease(course.id)).resolves.toEqual(oldRelease);
+    await expect(restarted.readDraftContent(course.id, importId, "first.md")).resolves.toBe(editedBody);
+    expect((await restarted.listReleases(course.id)).map(({ id }) => id)).toEqual([pendingReleaseId, oldRelease.id]);
+    const release = await publish(restarted);
+    expect(release.id).toBe(pendingReleaseId);
+    await expect(publish(restarted)).resolves.toEqual(release);
+    expect((await restarted.listReleases(course.id)).map(({ id }) => id)).toEqual([release.id, oldRelease.id]);
+  });
+
+  it("completes an interrupted import status before rollback and leaves rollback active on retry", async () => {
+    const { service, course, oldRelease, importId, draft, publish } = await publicationFixture();
+    const writeText = SafeFilesystem.prototype.writeText;
+    const fault = vi.spyOn(SafeFilesystem.prototype, "writeText").mockImplementation(async function (this: SafeFilesystem, file, content) {
+      if (file === `inbox/materials/${importId}/import.json` && (JSON.parse(content) as { status: string }).status === "published") {
+        throw new Error("interrupted import status");
+      }
+      return writeText.call(this, file, content);
+    });
+
+    await expect(publish(service)).rejects.toThrow("interrupted import status");
+    fault.mockRestore();
+    const committed = await service.getActiveRelease(course.id);
+    expect(committed?.id).not.toBe(oldRelease.id);
+
+    const restarted = new MaterialService(service.root);
+    await restarted.activateRelease(course.id, oldRelease.id);
+    await expect(publish(restarted)).resolves.toEqual(committed);
+    await expect(restarted.getActiveRelease(course.id)).resolves.toEqual(oldRelease);
+    await expect(restarted.getImport(course.id, importId)).resolves.toMatchObject({ status: "published" });
+    await expect(restarted.publish(course.id, importId, draft.version - 1, draft.manifestHash)).rejects.toThrow("Draft has changed");
+  });
+
+  it("keeps usable history when release metadata is missing or malformed", async () => {
+    const { service, course, oldRelease, publish } = await publicationFixture();
+    const release = await publish(service);
+    const directory = path.join(service.root, "knowledge", course.id, "releases");
+    await mkdir(path.join(directory, "missing"));
+    await mkdir(path.join(directory, "malformed", "index"), { recursive: true });
+    await writeFile(path.join(directory, "malformed", "index", "release.json"), "{bad json}", "utf8");
+    await mkdir(path.join(directory, "other", "index"), { recursive: true });
+    await writeFile(path.join(directory, "other", "index", "release.json"), JSON.stringify(release), "utf8");
+
+    await expect(service.listReleases(course.id)).resolves.toEqual([release, oldRelease]);
+    const manifestPath = path.join(directory, oldRelease.id, "index", "manifest.json");
+    const manifest = await readFile(manifestPath, "utf8");
+    await rm(manifestPath);
+    await expect(service.listReleases(course.id)).resolves.toEqual([release]);
+    await writeFile(manifestPath, "{}", "utf8");
+    await expect(service.listReleases(course.id)).resolves.toEqual([release]);
+    await writeFile(manifestPath, manifest, "utf8");
+    await writeFile(path.join(directory, oldRelease.id, "index", "tree.json"), "[]", "utf8");
+    await expect(service.listReleases(course.id)).resolves.toEqual([release]);
+  });
+
+  it("rejects a staged body changed behind its draft manifest", async () => {
+    const { service, course, oldRelease, importId, publish } = await publicationFixture();
+    const stagingBody = path.join(service.root, "knowledge", course.id, "staging", importId, "first.md");
+    await writeFile(stagingBody, "# First\nUntracked edit.\n", "utf8");
+
+    await expect(publish(service)).rejects.toBeInstanceOf(KnowledgeReleaseError);
+    await expect(service.getActiveRelease(course.id)).resolves.toEqual(oldRelease);
   });
 
   it("does not publish an incomplete draft or disturb an existing active release", async () => {
@@ -228,6 +344,7 @@ describe("knowledge release", () => {
     await writeFile(manifestPath, JSON.stringify({ manifestHash: draft.manifestHash, files: ["chapter.md"] }), "utf8");
     await writeFile(activePath, JSON.stringify({ releaseId: release.id, manifestHash: draft.manifestHash }), "utf8");
     await expect(service.getActiveRelease(course.id)).resolves.toMatchObject({ id: release.id });
+    await expect(service.listReleases(course.id)).resolves.toEqual([metadata]);
     const contentPath = path.join(releaseDirectory, "chapter.md");
     await writeFile(contentPath, "# 原文\n篡改内容\n", "utf8");
     await expect(service.readReleaseContent(course.id, release.id, "chapter.md")).rejects.toThrow(/release|manifest|integrity/i);
@@ -238,6 +355,30 @@ describe("knowledge release", () => {
     await writeFile(treePath, JSON.stringify(tree), "utf8");
 
     await expect(service.getActiveRelease(course.id)).rejects.toThrow(/release|manifest|integrity/i);
+  });
+
+  it("requires both historical manifest fields when verifying a legacy release for sync", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("旧版同步校验");
+    const imported = await service.createImport(course.id, [{ relativePath: "source.md", content: "# 原文\n" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "chapter.md", title: "原文", sectionIds: ["source.md#0"] }],
+    });
+    const release = await service.publish(course.id, imported.id, draft.version, draft.manifestHash);
+    const indexDir = path.join(service.root, "knowledge", course.id, "releases", release.id, "index");
+    const manifestPath = path.join(indexDir, "manifest.json");
+    const { treeHash: _treeHash, ...legacyRelease } = release;
+    const manifestHash = draft.manifestHash;
+    const files = draft.tree.map(({ path }) => path);
+    await writeFile(path.join(indexDir, "release.json"), JSON.stringify({ ...legacyRelease, manifestHash }));
+
+    await writeFile(manifestPath, JSON.stringify({ manifestHash, files }));
+    await expect(service.verifyReleaseForSync(course.id, release.id)).resolves.toMatchObject({ release: { id: release.id } });
+
+    for (const incompleteManifest of [{}, { manifestHash }, { files }]) {
+      await writeFile(manifestPath, JSON.stringify(incompleteManifest));
+      await expect(service.verifyReleaseForSync(course.id, release.id)).rejects.toThrow(KnowledgeReleaseError);
+    }
   });
 
   it("rolls back to an intact earlier release by changing the active pointer", async () => {
@@ -329,6 +470,25 @@ describe("knowledge release", () => {
 
     expect(renamed.tree).toEqual([expect.objectContaining({ path: "renamed.md" })]);
     expect(await service.readDraftContent(course.id, imported.id, "renamed.md")).toContain("Teacher revision");
+  });
+
+  it("accepts only one of two concurrent saves against the same draft version", async () => {
+    const service = await serviceForTest();
+    const course = await service.createCourse("并发保存");
+    const imported = await service.createImport(course.id, [{ relativePath: "first.md", content: "# Original\n" }]);
+    const draft = await service.renderPlan(course.id, imported.id, {
+      documents: [{ path: "first.md", title: "First", sectionIds: ["first.md#0"] }],
+    });
+
+    const [first, second] = await Promise.allSettled([
+      service.updateDraftContent(course.id, imported.id, draft.version, "first.md", "# First save\n"),
+      service.updateDraftContent(course.id, imported.id, draft.version, "first.md", "# Second save\n"),
+    ]);
+
+    expect(first).toMatchObject({ status: "fulfilled", value: { version: draft.version + 1 } });
+    expect(second).toMatchObject({ status: "rejected", reason: new KnowledgeReleaseError("Draft has changed; refresh before editing") });
+    expect(await service.readDraftContent(course.id, imported.id, "first.md")).toBe("# First save\n");
+    expect(await service.getDraft(course.id, imported.id)).toMatchObject({ version: draft.version + 1 });
   });
 
   it("deletes a draft document while preserving remaining edits and blocks deleting the last document", async () => {

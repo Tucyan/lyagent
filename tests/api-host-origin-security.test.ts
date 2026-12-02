@@ -17,30 +17,42 @@ describe("API Host and Origin boundary", () => {
       modelApiSecurity: { csrfToken: "test-token", allowedOrigin: "http://127.0.0.1:3010", isLoopback: (request) => request.ip === "127.0.0.1" || request.ip === "::1" },
       materialPlanner: async (sections) => ({ documents: [{ path: "notes.md", title: "Notes", sectionIds: sections.map(({ id }) => id) }] }),
     });
-    const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "受保护课程" } })).json() as { id: string };
-    const imported = (await app.inject({
-      method: "POST", url: `/api/courses/${course.id}/imports`,
-      payload: { files: [{ relativePath: "source.md", content: "STUDENT_AND_COURSE_SECRET" }] },
-    })).json() as { id: string; draftVersion: number; manifestHash: string };
-    const release = (await app.inject({
-      method: "POST", url: `/api/courses/${course.id}/imports/${imported.id}/publish`,
-      payload: { expectedVersion: imported.draftVersion, expectedManifestHash: imported.manifestHash },
-    })).json() as { id: string };
-    const assignment = (await app.inject({ method: "POST", url: "/api/rubrics/assignments", payload: {
-      courseId: course.id, title: "受保护评分表", totalScore: 10, requirements: "报告要求", sources: [],
-    } })).json() as { id: string };
-    await app.inject({ method: "PUT", url: `/api/rubrics/assignments/${assignment.id}/mode`, payload: { mode: "additive" } });
-    const rubric = {
-      schemaVersion: "1.0", mode: "additive", totalScore: 10, partialCreditAllowed: true,
-      criteria: [{ id: "quality", name: "质量", maxScore: 10, description: "报告质量", scorePolicy: "continuous", evidenceRequired: true }],
-    };
-    await app.inject({ method: "PUT", url: `/api/rubrics/assignments/${assignment.id}/draft`, payload: { expectedVersion: 0, rubric } });
-    await app.inject({ method: "POST", url: `/api/rubrics/assignments/${assignment.id}/freeze`, payload: { expectedVersion: 1, acknowledgedWarningCodes: [] } });
-    const upload = (await app.inject({ method: "POST", url: "/api/grading/batch-uploads", payload: {
-      title: "受保护学生作业", assignmentId: assignment.id, rubricVersion: 1, concurrency: 1,
-      items: [{ filename: "20260001_张晓明_校园AI报告.md" }],
-    } })).json() as { id: string };
     try {
+      const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "受保护课程" } })).json() as { id: string };
+      const imported = (await app.inject({
+        method: "POST", url: `/api/courses/${course.id}/imports`,
+        payload: { files: [{ relativePath: "source.md", content: "STUDENT_AND_COURSE_SECRET" }] },
+      })).json() as { id: string; draftVersion: number; manifestHash: string };
+      const release = (await app.inject({
+        method: "POST", url: `/api/courses/${course.id}/imports/${imported.id}/publish`,
+        payload: { expectedVersion: imported.draftVersion, expectedManifestHash: imported.manifestHash },
+      })).json() as { id: string };
+      const assignmentResponse = await app.inject({ method: "POST", url: "/api/rubrics/assignments", payload: {
+        courseId: course.id, title: "受保护评分表", totalScore: 10, requirements: "报告要求", sources: [],
+      } });
+      expect(assignmentResponse.statusCode, assignmentResponse.body).toBe(201);
+      const assignment = assignmentResponse.json<{ id: string }>();
+      const rubricUrl = `/api/rubrics/assignments/${assignment.id}`;
+      const mode = await app.inject({ method: "PUT", url: `${rubricUrl}/mode`, payload: { mode: "additive" } });
+      expect(mode.statusCode, mode.body).toBe(200);
+      const rubric = {
+        schemaVersion: "1.0", mode: "additive", totalScore: 10, partialCreditAllowed: true,
+        criteria: [{ id: "quality", name: "质量", maxScore: 10, description: "报告质量", scorePolicy: "continuous", evidenceRequired: true }],
+      };
+      const draft = await app.inject({ method: "PUT", url: `${rubricUrl}/draft`, payload: { expectedVersion: 0, rubric } });
+      expect(draft.statusCode, draft.body).toBe(200);
+      const frozen = await app.inject({
+        method: "POST", url: `${rubricUrl}/freeze`,
+        payload: { expectedVersion: 1, acknowledgedWarningCodes: ["CONTINUOUS_WITHOUT_ANCHORS"] },
+      });
+      expect(frozen.statusCode, frozen.body).toBe(201);
+      const uploadResponse = await app.inject({ method: "POST", url: "/api/grading/batch-uploads", payload: {
+        title: "受保护学生作业", assignmentId: assignment.id, rubricVersion: frozen.json<{ version: number }>().version, concurrency: 1,
+        items: [{ filename: "20260001_张晓明_校园AI报告.md" }],
+      } });
+      expect(uploadResponse.statusCode, uploadResponse.body).toBe(201);
+      const upload = uploadResponse.json<{ id: string }>();
+
       const local = await app.inject({
         method: "GET", url: `/api/courses/${course.id}/releases/${release.id}/content?path=notes.md`,
         headers: { host: "127.0.0.1:5173", origin: "http://127.0.0.1:3010" },

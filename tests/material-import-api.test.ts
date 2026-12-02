@@ -131,6 +131,47 @@ describe("material import API", () => {
     await app.close();
   });
 
+  it("rejects a rerun when a newer edit was saved during planning", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
+    roots.push(root);
+    let finishPlanning!: () => void;
+    let reportPlanning!: () => void;
+    const pending = new Promise<void>((resolve) => { finishPlanning = resolve; });
+    const planning = new Promise<void>((resolve) => { reportPlanning = resolve; });
+    let isRerun = false;
+    const app = await createServer({ workspaceRoot: root, materialPlanner: async (sections) => {
+      if (isRerun) {
+        reportPlanning();
+        await pending;
+      }
+      return { documents: [{ path: "one.md", title: "One", sectionIds: sections.map((section) => section.id) }] };
+    } });
+    try {
+      const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "重新整理并发测试" } })).json() as { id: string };
+      const imports = `/api/courses/${course.id}/imports`;
+      const imported = (await app.inject({
+        method: "POST", url: imports, payload: { files: [{ relativePath: "one.md", content: "# Original\n" }] },
+      })).json() as { id: string; draftVersion: number };
+      const url = `${imports}/${imported.id}`;
+      isRerun = true;
+      const rerunning = app.inject({ method: "POST", url: `${url}/rerun` }).then((response) => response);
+      await planning;
+      const saved = await app.inject({
+        method: "PATCH", url: `${url}/content`,
+        payload: { expectedVersion: imported.draftVersion, path: "one.md", content: "# Newer edit\n" },
+      });
+      finishPlanning();
+      const rerun = await rerunning;
+      expect(saved.statusCode).toBe(200);
+      expect(rerun.statusCode).toBe(409);
+      expect(rerun.json()).toMatchObject({ code: "CONFLICT" });
+      expect((await app.inject({ method: "GET", url: `${url}/content?path=one.md` })).json()).toEqual({ content: "# Newer edit\n" });
+    } finally {
+      finishPlanning();
+      await app.close();
+    }
+  });
+
   it("browses a release and edits an isolated revision through the API", async () => {
     const app = await serverForTest();
     const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "测试课程" } })).json() as { id: string };

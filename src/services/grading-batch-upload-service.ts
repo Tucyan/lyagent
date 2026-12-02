@@ -444,6 +444,12 @@ export class GradingBatchUploadService {
     for (const item of items) this.startProcessing(item.upload_id, item.id);
   }
 
+  referencesRubricAssignment(assignmentId: string): boolean {
+    return Boolean(this.database.prepare(
+      "SELECT 1 FROM grading_batch_uploads WHERE assignment_id = ? LIMIT 1",
+    ).get(assignmentId));
+  }
+
   hasActiveUploadsForAssignments(assignmentIds: readonly string[]): boolean {
     if (assignmentIds.length === 0) return false;
     const uploadRows = this.database.prepare(

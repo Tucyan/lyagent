@@ -16,6 +16,11 @@ export interface WebCitation {
 
 export type CourseCitation = KnowledgeCitation | WebCitation;
 
+export function matchesKnowledgeCitation(citation: CourseCitation, lines: Omit<KnowledgeCitation, "type">): boolean {
+  return citation.type === "knowledge" && citation.path === lines.path
+    && citation.startLine === lines.startLine && citation.endLine === lines.endLine;
+}
+
 export interface CourseAnswer {
   answer: string;
   citations: CourseCitation[];

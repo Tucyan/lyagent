@@ -698,6 +698,12 @@ export class GradingSessionService {
       throw new GradingConflictError("The grading session could not be deleted safely");
   }
 
+  referencesRubricAssignment(assignmentId: string): boolean {
+    return Boolean(this.database.prepare(
+      "SELECT 1 FROM grading_sessions WHERE assignment_id = ? LIMIT 1",
+    ).get(assignmentId));
+  }
+
   hasActiveSessionsForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
     const row = this.database.prepare(
       `SELECT 1 FROM grading_sessions

@@ -159,6 +159,7 @@ export type GradingAgentBuilder = (
 export interface GradingApiControl {
   cancel(runId: string): Promise<boolean | undefined>;
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number; batchCount: number }>;
+  hasRubricReferences(assignmentId: string): boolean;
   deleteCourseData(courseId: string, assignmentIds: readonly string[]): Promise<void>;
   close(): void;
 }
@@ -330,9 +331,11 @@ export function registerGradingApi(
       return available;
     });
 
-    scoped.post("/api/grading/batch-uploads", async (request, reply) =>
-      reply.code(201).send(await uploads.createUpload(createBatchUploadSchema.parse(request.body))),
-    );
+    scoped.post("/api/grading/batch-uploads", async (request, reply) => {
+      const input = createBatchUploadSchema.parse(request.body);
+      await options.rubrics.getVersion(input.assignmentId, input.rubricVersion);
+      return reply.code(201).send(await uploads.createUpload(input));
+    });
     scoped.get("/api/grading/batch-uploads/:id", async (request) =>
       uploads.getUpload(batchUploadParams.parse(request.params).id),
     );
@@ -1104,6 +1107,11 @@ export function registerGradingApi(
         };
       }
       return result;
+    },
+    hasRubricReferences(assignmentId) {
+      return sessions.referencesRubricAssignment(assignmentId)
+        || batches.referencesRubricAssignment(assignmentId)
+        || uploads.referencesRubricAssignment(assignmentId);
     },
     async deleteCourseData(courseId: string, assignmentIds: readonly string[]) {
       await recovery;
