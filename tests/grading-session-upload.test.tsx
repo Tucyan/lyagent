@@ -19,13 +19,16 @@ async function openUploadForm(createError?: {
   status: number;
   message?: string;
   issues?: Array<{ path: string; message: string }>;
-}) {
+}, runtimeStatus?: "ready" | "unavailable") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/grading?rubric=assignment%3A1");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/courses") return Response.json([]);
+    if (url === "/api/system/runtime" && runtimeStatus) {
+      return Response.json({ converter: { status: runtimeStatus } });
+    }
     if (url === "/api/grading/rubrics") {
       return Response.json([{ assignmentId: "assignment", title: "模拟评分表", version: 1 }]);
     }
@@ -141,4 +144,19 @@ it.each(["txt", "TXT"])("guides a .%s report with image references to an actiona
   expect(message).not.toContain("Markdown 图片目录（可选）");
   expect(reportInput.getAttribute("aria-invalid")).toBe("true");
   expect(form.querySelector("input[name='assetDirectory']")?.getAttribute("aria-invalid")).toBeNull();
+});
+
+it("warns upfront in single-grading upload panel when Docling is unavailable and highlights selected image/binary files", async () => {
+  const { form, chooseReport } = await openUploadForm(undefined, "unavailable");
+  expect(form.textContent).toContain("Docling");
+  expect(form.textContent).toContain("暂未就绪");
+
+  await chooseReport(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "图作业.png", { type: "image/png" }));
+  expect(form.textContent).toContain("图作业.png");
+  expect(form.textContent).toContain("暂未就绪");
+});
+
+it("does not show Docling offline warning in single-grading upload panel when converter is ready", async () => {
+  const { form } = await openUploadForm(undefined, "ready");
+  expect(form.textContent).not.toContain("暂未就绪");
 });

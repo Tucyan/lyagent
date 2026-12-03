@@ -47,7 +47,7 @@ function detail(status: string) {
 }
 
 function workflow(id: string) {
-  return container.querySelector(`a[href='/grading?session=${id}'] .grading-workflow-tag`)?.textContent;
+  return container.querySelector(`a[href='/grading?session=${id}'] .grading-compact-status`)?.getAttribute("title");
 }
 
 it("keeps the selected card consistent with the preview when the list sees conversion changes first", async () => {

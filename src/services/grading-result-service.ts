@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import {
-  AUTO_CONFIRM_REVIEW_NOTE,
+  AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+  AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
   finalizeGradingDraft,
+  formatAutoConfirmReviewNote,
   gradingDraftSchema,
   isHighConfidenceAutoConfirmEligible,
   type GradingDraft,
@@ -59,14 +61,40 @@ export class GradingReviewRequiredError extends GradingResultServiceError {
   }
 }
 
+export interface AutoConfirmConfig {
+  enabled: boolean;
+  overallThreshold: number;
+  minimumThreshold: number;
+}
+
 export class GradingResultService {
   private readonly filesystem: SafeFilesystem;
   private readonly now: () => string;
+  private readonly resolveAutoConfirmConfig?: ((sessionId: string) => AutoConfirmConfig | undefined) | undefined;
   private readonly sessionLocks = new Map<string, Promise<void>>();
 
-  constructor(private readonly root: string, private readonly sessions: GradingSessionService, private readonly rubrics: RubricService, options: { now?: () => string } = {}) {
+  constructor(
+    private readonly root: string,
+    private readonly sessions: GradingSessionService,
+    private readonly rubrics: RubricService,
+    options: {
+      now?: () => string;
+      resolveAutoConfirmConfig?: (sessionId: string) => AutoConfirmConfig | undefined;
+    } = {},
+  ) {
     this.filesystem = new SafeFilesystem(root, { allowedExtensions: new Set([".json", ".jsonl", ".md"]) });
     this.now = options.now ?? (() => new Date().toISOString());
+    this.resolveAutoConfirmConfig = options.resolveAutoConfirmConfig;
+  }
+
+  private effectiveAutoConfirmConfig(session: GradingSession): AutoConfirmConfig {
+    const resolved = this.resolveAutoConfirmConfig?.(session.id);
+    if (resolved) return resolved;
+    return {
+      enabled: session.autoConfirmHighConfidence,
+      overallThreshold: session.autoConfirmOverallThreshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+      minimumThreshold: session.autoConfirmMinimumThreshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+    };
   }
 
   async readDraft(sessionId: string): Promise<StoredGradingDraft | undefined> {
@@ -88,7 +116,16 @@ export class GradingResultService {
     if ((existing?.version ?? 0) !== expectedVersion) throw new GradingDraftConflictError();
     const frozen = await this.rubrics.getVersion(session.assignmentId, session.rubricVersion);
     if (frozen.hash !== session.rubricHash) throw new GradingResultServiceError("Frozen rubric hash does not match the grading session");
-    const result = finalizeGradingDraft({ rubric: frozen.rubric, submission: await this.sessions.getLockedSubmission(sessionId), draft });
+    const autoConfig = this.effectiveAutoConfirmConfig(session);
+    const lowConfidenceThreshold = autoConfig.enabled
+      ? Math.min(AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD, autoConfig.minimumThreshold)
+      : AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD;
+    const result = finalizeGradingDraft({
+      rubric: frozen.rubric,
+      submission: await this.sessions.getLockedSubmission(sessionId),
+      draft,
+      lowConfidenceThreshold,
+    });
     const stored: StoredGradingDraft = { version: expectedVersion + 1, result, updatedAt: this.now() };
     await this.filesystem.writeText(this.draftPath(session), stringify(stored));
     if (actor.type === "teacher") {
@@ -123,10 +160,19 @@ export class GradingResultService {
       const draft = await this.readDraft(sessionId);
       if (!draft || draft.version !== input.expectedVersion) throw new GradingDraftConflictError();
       const confirmationMode = input.confirmationMode ?? "manual";
-      if (confirmationMode === "auto" && !isHighConfidenceAutoConfirmEligible(draft.result, { gradingStatus: session.gradingStatus })) {
+      const autoConfig = this.effectiveAutoConfirmConfig(session);
+      if (
+        confirmationMode === "auto"
+        && !isHighConfidenceAutoConfirmEligible(draft.result, {
+          gradingStatus: session.gradingStatus,
+          threshold: autoConfig.overallThreshold,
+          minimumThreshold: autoConfig.minimumThreshold,
+        })
+      ) {
         throw new GradingReviewRequiredError();
       }
-      const reviewNote = input.reviewNote.trim() || (confirmationMode === "auto" ? AUTO_CONFIRM_REVIEW_NOTE : "");
+      const defaultAutoNote = formatAutoConfirmReviewNote(autoConfig.overallThreshold, autoConfig.minimumThreshold);
+      const reviewNote = input.reviewNote.trim() || (confirmationMode === "auto" ? defaultAutoNote : "");
       const missingReasons = draft.result.review.reasons.filter((reason) => !input.acknowledgedReasons.includes(reason));
       if (draft.result.review.requiresReview && (!reviewNote || missingReasons.length > 0)) throw new GradingReviewRequiredError();
       const confirmed = await this.publishConfirmation(session, draft, confirmationMode, reviewNote, input.acknowledgedReasons);
@@ -135,7 +181,11 @@ export class GradingResultService {
     });
   }
 
-  async tryAutoConfirm(sessionId: string, expectedVersion: number): Promise<ConfirmedGradingResult | undefined> {
+  async tryAutoConfirm(
+    sessionId: string,
+    expectedVersion: number,
+    overrides: { overallThreshold?: number; minimumThreshold?: number } = {},
+  ): Promise<ConfirmedGradingResult | undefined> {
     return this.withSessionLock(sessionId, async () => {
       const session = await this.sessions.getSession(sessionId);
       if (session.gradingStatus === "waiting_for_teacher") return undefined;
@@ -143,10 +193,20 @@ export class GradingResultService {
       if (existing) return existing;
       const draft = await this.readDraft(sessionId);
       if (!draft || draft.version !== expectedVersion) return undefined;
-      if (!isHighConfidenceAutoConfirmEligible(draft.result, { gradingStatus: session.gradingStatus })) return undefined;
+      const autoConfig = this.effectiveAutoConfirmConfig(session);
+      const overallThreshold = overrides.overallThreshold ?? autoConfig.overallThreshold;
+      const minimumThreshold = overrides.minimumThreshold ?? autoConfig.minimumThreshold;
+      if (
+        !isHighConfidenceAutoConfirmEligible(draft.result, {
+          gradingStatus: session.gradingStatus,
+          threshold: overallThreshold,
+          minimumThreshold,
+        })
+      ) return undefined;
 
       // Leave a saved draft available for manual confirmation if publishing the JSON fails.
-      const confirmed = await this.publishConfirmation(session, draft, "auto", AUTO_CONFIRM_REVIEW_NOTE, [])
+      const autoNote = formatAutoConfirmReviewNote(overallThreshold, minimumThreshold);
+      const confirmed = await this.publishConfirmation(session, draft, "auto", autoNote, [])
         .catch(() => undefined);
       if (confirmed) await this.repairConfirmation(session, confirmed);
       return confirmed;

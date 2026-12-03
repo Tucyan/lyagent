@@ -14,6 +14,8 @@ export function GradingResultOverviewStrip({
   result,
   confirmed,
   confirmationMode,
+  autoConfirmOverallThreshold,
+  autoConfirmMinimumThreshold,
   extraActions,
 }: {
   mode: "single" | "batch";
@@ -21,16 +23,21 @@ export function GradingResultOverviewStrip({
   result: GradingResultSummaryInput;
   confirmed: boolean;
   confirmationMode?: "auto" | "manual" | undefined;
+  autoConfirmOverallThreshold?: number | undefined;
+  autoConfirmMinimumThreshold?: number | undefined;
   extraActions?: ReactNode;
 }) {
   const summary = summarizeGradingResult(result, {
     mode,
     confirmed,
     ...(confirmationMode ? { confirmationMode } : {}),
+    ...(autoConfirmOverallThreshold !== undefined ? { autoConfirmOverallThreshold } : {}),
   });
+  const overallPercent = Math.round((autoConfirmOverallThreshold ?? 0.85) * 100);
+  const minimumPercent = Math.round((autoConfirmMinimumThreshold ?? 0.7) * 100);
   const hint = confirmed
     ? confirmationMode === "auto"
-      ? "整体置信度 ≥ 85%，已自动归档"
+      ? `整体置信度 ≥ ${overallPercent}%，已自动归档`
       : "教师已人工确认归档"
     : summary.requiresReview
       ? "需要教师复核，点击「进入复核」开启全屏双栏对照、修订或确认成绩"
@@ -51,7 +58,7 @@ export function GradingResultOverviewStrip({
             {summary.statusLabel}
           </span>
           <span
-            className={`grading-confidence-pill${summary.lowConfidenceCount > 0 || summary.minimumConfidencePercent < 70 ? " is-warn" : ""}`}
+            className={`grading-confidence-pill${summary.lowConfidenceCount > 0 || summary.minimumConfidencePercent < minimumPercent ? " is-warn" : ""}`}
           >
             整体置信度 {summary.overallConfidencePercent}%
             {summary.attentionItemCount > 0 ? ` · ${summary.attentionItemCount} 项需关注` : ""}
@@ -83,6 +90,8 @@ export function GradingResultReviewShell({
   rubric,
   confirmed,
   confirmationMode,
+  autoConfirmOverallThreshold,
+  autoConfirmMinimumThreshold,
   editing,
   saving = false,
   acknowledgedReasons,
@@ -105,6 +114,8 @@ export function GradingResultReviewShell({
   rubric?: AnyRubricLike;
   confirmed: boolean;
   confirmationMode?: "auto" | "manual" | undefined;
+  autoConfirmOverallThreshold?: number | undefined;
+  autoConfirmMinimumThreshold?: number | undefined;
   editing: boolean;
   saving?: boolean;
   acknowledgedReasons: string[];
@@ -139,7 +150,9 @@ export function GradingResultReviewShell({
     mode,
     confirmed,
     ...(confirmationMode ? { confirmationMode } : {}),
+    ...(autoConfirmOverallThreshold !== undefined ? { autoConfirmOverallThreshold } : {}),
   });
+  const minimumPercent = Math.round((autoConfirmMinimumThreshold ?? 0.7) * 100);
   const reasons = result.review.reasons ?? [];
   const notices = Array.isArray(result.decisions.warnings)
     ? (result.decisions.warnings as string[])
@@ -163,7 +176,7 @@ export function GradingResultReviewShell({
               {summary.statusLabel}
             </span>
             <span
-              className={`grading-confidence-pill${summary.lowConfidenceCount > 0 || summary.minimumConfidencePercent < 70 ? " is-warn" : ""}`}
+              className={`grading-confidence-pill${summary.lowConfidenceCount > 0 || summary.minimumConfidencePercent < minimumPercent ? " is-warn" : ""}`}
             >
               置信度 {summary.overallConfidencePercent}%
               {summary.attentionItemCount > 0 ? ` · ${summary.attentionItemCount} 项需关注` : ""}

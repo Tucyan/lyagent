@@ -36,6 +36,7 @@ import {
   numberReleases,
   previewRepeatsTitle,
   resolveInitialKnowledgeView,
+  validateDraftRenameFilename,
   type ImportStrategyMode,
 } from "./knowledge-library-model";
 
@@ -119,7 +120,8 @@ export function KnowledgeLibraryPage() {
     value: string;
     placeholder?: string;
     suggestions?: string[];
-    onConfirm: (value: string) => Promise<void> | void;
+    error?: string;
+    onConfirm: (value: string) => Promise<boolean> | boolean;
   }>();
 
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
@@ -717,8 +719,9 @@ export function KnowledgeLibraryPage() {
       | { type: "rename"; path: string; name: string }
       | { type: "move"; path: string; directory: string }
       | { type: "delete"; path: string },
-  ) => {
-    if (!courseId || !currentImport || !draft) return;
+    options: { inlinePromptError?: boolean } = {},
+  ): Promise<boolean> => {
+    if (!courseId || !currentImport || !draft) return false;
     const requestCourseId = courseId;
     const importId = currentImport.id;
     const targetPath = draftPath;
@@ -728,41 +731,57 @@ export function KnowledgeLibraryPage() {
         method: "PATCH",
         body: JSON.stringify({ expectedVersion: draft.version, operations: [operation] }),
       });
-      if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return;
+      if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return true;
       setDraft(next);
       setCurrentImport({ ...currentImport, draftVersion: next.version, manifestHash: next.manifestHash });
       const keepCurrentFile = operation.type === "delete" && targetPath !== operation.path
         && next.tree.some((entry) => entry.path === targetPath);
       if (!keepCurrentFile) await readDraftFile(requestCourseId, importId, next.tree[0]?.path ?? "");
       const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
-      if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current) return;
+      if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current) return true;
       setDrafts(nextDrafts);
       clearBanner();
       toast.info(operation.type === "delete" ? "已从当前草稿移除文件" : "草稿目录已更新");
+      return true;
     } catch (error) {
-      if (requestCourseId === courseIdRef.current) showError((error as Error).message);
+      if (requestCourseId === courseIdRef.current) {
+        const message = (error as Error).message;
+        if (options.inlinePromptError) {
+          setPromptState((current) => (current ? { ...current, error: message } : current));
+        } else {
+          showError(message);
+        }
+      }
+      return false;
     } finally {
       if (requestCourseId === courseIdRef.current) setBusy(false);
     }
   };
 
-  const editTree = (
+  const editTree = async (
     operation:
       | { type: "rename"; path: string; name: string }
       | { type: "move"; path: string; directory: string }
       | { type: "delete"; path: string },
-  ) => {
+  ): Promise<boolean> => {
+    if (operation.type === "rename") {
+      const validationError = validateDraftRenameFilename(operation.name);
+      if (validationError) {
+        setPromptState((current) => (current ? { ...current, error: validationError } : current));
+        return false;
+      }
+    }
     if (dirty) {
       setConfirmState({
         title: "放弃未保存的正文修改？",
         description: "调整目录结构前，当前尚未保存的正文修改将被丢弃。",
         confirmLabel: "放弃修改并继续",
         tone: "danger",
-        onConfirm: () => performEditTree(operation),
+        onConfirm: () => void performEditTree(operation),
       });
-      return;
+      return true;
     }
-    void performEditTree(operation);
+    return performEditTree(operation, { inlinePromptError: true });
   };
 
   const performRerun = async () => {
@@ -1195,7 +1214,7 @@ export function KnowledgeLibraryPage() {
               description: `确定要从当前修订草稿移除“${entry.title}”（${entry.path}）吗？此操作仅影响当前草稿。${dirty && entry.path === draftPath ? "此文件未保存的修改也会丢失。" : ""}`,
               confirmLabel: "删除文件",
               tone: "danger",
-              onConfirm: () => performEditTree({ type: "delete", path: entry.path }),
+              onConfirm: () => void performEditTree({ type: "delete", path: entry.path }),
             })
           }
         />
@@ -1352,12 +1371,18 @@ export function KnowledgeLibraryPage() {
         placeholder={promptState?.placeholder}
         suggestions={promptState?.suggestions}
         busy={busy}
-        onChange={(value) => setPromptState((current) => (current ? { ...current, value } : current))}
+        error={promptState?.error}
+        onChange={(value) => setPromptState((current) => (current ? { ...current, value, error: undefined } : current))}
         onConfirm={() => {
           const action = promptState?.onConfirm;
           const val = promptState?.value ?? "";
-          setPromptState(undefined);
-          if (action) void action(val);
+          if (!action) {
+            setPromptState(undefined);
+            return;
+          }
+          void Promise.resolve(action(val)).then((shouldClose) => {
+            if (shouldClose !== false) setPromptState(undefined);
+          });
         }}
         onCancel={() => setPromptState(undefined)}
       />

@@ -75,6 +75,8 @@ type SessionDetail = {
   studentNumber: string;
   submissionTitle?: string;
   submissionVersion?: number;
+  autoConfirmOverallThreshold?: number;
+  autoConfirmMinimumThreshold?: number;
   submission: { markdown: string; locked: boolean } | null;
   draft: Draft | null;
   confirmed: ({ resultHash: string; confirmationMode?: "auto" | "manual" } & Draft) | null;
@@ -696,6 +698,8 @@ export function GradingBatchReviewPage() {
                   rubric={currentDetail?.rubric}
                   confirmed={Boolean(currentDetail?.confirmed)}
                   confirmationMode={currentDetail?.confirmed?.confirmationMode}
+                  autoConfirmOverallThreshold={currentDetail?.autoConfirmOverallThreshold}
+                  autoConfirmMinimumThreshold={currentDetail?.autoConfirmMinimumThreshold}
                   editing={Boolean(editing && currentDetail?.draft)}
                   saving={busyAction === "save"}
                   acknowledgedReasons={acknowledgedReasons}
@@ -715,7 +719,7 @@ export function GradingBatchReviewPage() {
                       <div className="confirmed-badge-row">
                         <p title={`防篡改校验摘要：${currentDetail.confirmed.resultHash}`}>
                           {currentDetail.confirmed.confirmationMode === "auto"
-                            ? "成绩已自动确认（整体置信度 ≥ 85%）"
+                            ? `成绩已自动确认（整体置信度 ≥ ${Math.round((currentDetail.autoConfirmOverallThreshold ?? 0.85) * 100)}%）`
                             : "成绩已人工确认，复核记录已保存"}
                         </p>
                         <div className="preview-actions">
@@ -855,6 +859,8 @@ export function GradingBatchReviewPage() {
                 result={result.result}
                 confirmed={Boolean(currentDetail?.confirmed)}
                 confirmationMode={currentDetail?.confirmed?.confirmationMode}
+                autoConfirmOverallThreshold={currentDetail?.autoConfirmOverallThreshold}
+                autoConfirmMinimumThreshold={currentDetail?.autoConfirmMinimumThreshold}
                 extraActions={currentDetail?.confirmed ? (
                   <a href={withCourseQuery(`/grading?session=${currentDetail.id}`, readCourseFromUrl())}>
                     前往单份页面修订

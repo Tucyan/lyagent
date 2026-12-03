@@ -206,4 +206,36 @@ describe("batch grading page draft restore rerenders", () => {
 
     expect(storage.get("batch-grading-upload-draft")).toBe("draft-new");
   });
+
+  it("shows a pre-upload warning in batch create view when Docling is unavailable", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+    window.history.replaceState(null, "", "/grading/batches");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/courses") return jsonResponse([]);
+      if (url === "/api/system/runtime") return jsonResponse({ converter: { status: "unavailable" } });
+      if (url === "/api/grading/rubrics") return jsonResponse([{ assignmentId: "assignment-one", title: "评分标准", version: 1 }]);
+      if (url.startsWith("/api/grading/batches?")) return jsonResponse([]);
+      throw new Error(`Unexpected API request: ${url}`);
+    }));
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(GradingBatchPage)));
+
+    expect(container.textContent).toContain("Docling");
+    expect(container.textContent).toContain("暂未就绪");
+
+    const fileInput = container.querySelector<HTMLInputElement>("input[aria-label='选择学生报告']")!;
+    Object.defineProperty(fileInput, "files", {
+      configurable: true,
+      value: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "图表.png", { type: "image/png" })],
+    });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("检测到 1 份需转换的文件");
+  });
 });

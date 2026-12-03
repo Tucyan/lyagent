@@ -333,3 +333,83 @@ it("supports draft view mode switching and displays post-publish QA link after p
   expect(qaLink).not.toBeNull();
   expect(qaLink?.textContent).toContain("前往课程答疑测试");
 });
+
+it("blocks draft rename without .md suffix inline without closing the modal or firing PATCH", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/knowledge?course=course-one");
+  let currentTree = [...tree];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/student-sync") return Response.json({ configured: false });
+    if (url === "/api/system/runtime") return Response.json({ converter: { status: "ready" } });
+    if (url === `${courseUrl}/releases`) return Response.json([]);
+    if (url === `${courseUrl}/active`) return Response.json(null);
+    if (url === `${courseUrl}/drafts`) return Response.json([{ id: "draft-one", draftVersion: 1, manifestHash: "one", status: "ready" }]);
+    if (url === `${draftUrl}/tree` && init?.method === "PATCH") {
+      currentTree = [{ path: "renamed.md", title: "第一份" }, tree[1]!];
+      return Response.json({ version: 2, manifestHash: "two", tree: currentTree });
+    }
+    if (url === `${draftUrl}/tree`) return Response.json({ version: 1, manifestHash: "one", tree: currentTree });
+    if (url === `${draftUrl}/content?path=first.md`) return Response.json({ content: "# 第一份" });
+    if (url === `${draftUrl}/content?path=renamed.md`) return Response.json({ content: "# 第一份" });
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
+  await click("重命名");
+  const dialog = () => document.querySelector('[role="dialog"]')!;
+  expect(dialog()).not.toBeNull();
+
+  await enter(dialog().querySelector("input")!, "renamed");
+  await click("保存", dialog());
+  expect(fetchMock.mock.calls.some(([url, init]) => url === `${draftUrl}/tree` && init?.method === "PATCH")).toBe(false);
+  expect(dialog()).not.toBeNull();
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(".md");
+
+  await enter(dialog().querySelector("input")!, "renamed.md");
+  await click("保存", dialog());
+  expect(fetchMock.mock.calls.some(([url, init]) => url === `${draftUrl}/tree` && init?.method === "PATCH")).toBe(true);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(container.textContent).toContain("renamed.md");
+});
+
+it("keeps rename modal open with an inline error when the server rejects a tree operation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/knowledge?course=course-one");
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/student-sync") return Response.json({ configured: false });
+    if (url === "/api/system/runtime") return Response.json({ converter: { status: "ready" } });
+    if (url === `${courseUrl}/releases`) return Response.json([]);
+    if (url === `${courseUrl}/active`) return Response.json(null);
+    if (url === `${courseUrl}/drafts`) return Response.json([{ id: "draft-one", draftVersion: 1, manifestHash: "one", status: "ready" }]);
+    if (url === `${draftUrl}/tree` && init?.method === "PATCH") {
+      return Response.json({ code: "KNOWLEDGE_DUPLICATE_PATH", message: "Duplicate target path" }, { status: 422 });
+    }
+    if (url === `${draftUrl}/tree`) return Response.json({ version: 1, manifestHash: "one", tree });
+    if (url === `${draftUrl}/content?path=first.md`) return Response.json({ content: "# 第一份" });
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
+  await click("重命名");
+  const dialog = () => document.querySelector('[role="dialog"]')!;
+  await enter(dialog().querySelector("input")!, "second.md");
+  await click("保存", dialog());
+
+  expect(dialog()).not.toBeNull();
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("同名");
+  expect(container.querySelector(".kl-banner.error")).toBeNull();
+});

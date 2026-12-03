@@ -100,7 +100,7 @@ interface StoredDraft extends DraftSummary {
 }
 
 export class KnowledgeReleaseError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code = "KNOWLEDGE_ERROR") {
     super(message);
     this.name = "KnowledgeReleaseError";
   }
@@ -353,7 +353,7 @@ export class MaterialService {
       if (!document) throw new KnowledgeReleaseError("Draft document does not exist");
       if (operation.type === "delete") {
         if (documents.length <= 1) {
-          throw new KnowledgeReleaseError("草稿至少需保留一份资料，无法删除最后一份文件");
+          throw new KnowledgeReleaseError("草稿至少需保留一份资料，无法删除最后一份文件", "KNOWLEDGE_LAST_DOCUMENT");
         }
         documents.splice(index, 1);
         nextContents.splice(index, 1);
@@ -400,8 +400,8 @@ export class MaterialService {
       const normalized = file.relativePath.replaceAll("\\", "/");
       const normalizedLower = normalized.toLowerCase();
       validateDocumentPath(normalized);
-      if (addedPathsLower.has(normalizedLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${normalized}`);
-      if (existingPaths.has(normalizedLower)) throw new KnowledgeReleaseError(`草稿中已存在同名路径（请勿重名或仅改大小写）：${normalized}`);
+      if (addedPathsLower.has(normalizedLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${normalized}`, "KNOWLEDGE_DUPLICATE_PATH");
+      if (existingPaths.has(normalizedLower)) throw new KnowledgeReleaseError(`草稿中已存在同名路径（请勿重名或仅改大小写）：${normalized}`, "KNOWLEDGE_DUPLICATE_PATH");
       const size = Buffer.byteLength(file.content);
       if (size > 10 * 1024 * 1024) throw new KnowledgeReleaseError(`File is too large: ${normalized}`);
       addedBytes += size;
@@ -1031,7 +1031,7 @@ function validatePlan(sections: readonly SourceSection[], plan: KnowledgePlan): 
     if (!document.title.trim()) throw new KnowledgeReleaseError("Document title is required");
     const documentPath = document.path.replaceAll("\\", "/");
     const documentPathLower = documentPath.toLowerCase();
-    if (pathsLower.has(documentPathLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${document.path}`);
+    if (pathsLower.has(documentPathLower)) throw new KnowledgeReleaseError(`Duplicate target path: ${document.path}`, "KNOWLEDGE_DUPLICATE_PATH");
     pathsLower.add(documentPathLower);
     validateDocumentPath(documentPath);
     if (document.sectionIds.length === 0) throw new KnowledgeReleaseError(`Document ${document.path} has no source sections`);
@@ -1060,7 +1060,7 @@ function validateDocumentPath(documentPath: string): void {
     || segments.some((segment) => segment.length === 0 || segment === "." || segment === ".." || segment.includes(":"))
     || ![".md", ".markdown"].includes(path.posix.extname(documentPath).toLowerCase())
   ) {
-    throw new KnowledgeReleaseError(`Invalid knowledge document path: ${documentPath}`);
+    throw new KnowledgeReleaseError(`Invalid knowledge document path: ${documentPath}`, "KNOWLEDGE_DOCUMENT_PATH_INVALID");
   }
 }
 

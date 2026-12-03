@@ -52,9 +52,9 @@ workspace/
 
 ## M5 批次状态与结果
 
-SQLite 表 `grading_batches` 保存批次绑定的唯一 Assignment、冻结 Rubric 版本、并发上限、高置信度自动确认开关（`auto_confirm_high_confidence`，批次成员运行时使用此设置）和运行状态；`grading_batch_jobs` 保存与 M4 会话的一对一成员关系、学生标识、尝试次数、下一轮会话信息、租约拥有者和租约到期时间。一个 M4 会话全局只能属于一个批次，同一批次内学生编号唯一；被批次预留的会话不能从 M4 直接启动 grade/chat 或删除，以免两个运行争用同一草稿或破坏成员文件。批次预留、M4 状态 CAS、run 创建与删除 claim 均使用 SQLite immediate 事务，并在事务内同时检查会话状态、删除标记、活动 run 与 reservation。批次允许 `draft`、`running`、`paused`、`completed`，job 允许 `pending`、`running`、`waiting_for_teacher`、`needs_review`、`completed`、`failed`、`cancelled`。
+SQLite 表 `grading_batches` 保存批次绑定的唯一 Assignment、冻结 Rubric 版本、并发上限、高置信度自动确认开关与阈值（`auto_confirm_high_confidence`、`auto_confirm_overall_threshold`、`auto_confirm_minimum_threshold`，批次成员运行时使用此设置）和运行状态；`grading_batch_jobs` 保存与 M4 会话的一对一成员关系、学生标识、尝试次数、下一轮会话信息、租约拥有者和租约到期时间。一个 M4 会话全局只能属于一个批次，同一批次内学生编号唯一；被批次预留的会话不能从 M4 直接启动 grade/chat 或删除，以免两个运行争用同一草稿或破坏成员文件。批次预留、M4 状态 CAS、run 创建与删除 claim 均使用 SQLite immediate 事务，并在事务内同时检查会话状态、删除标记、活动 run 与 reservation。批次允许 `draft`、`running`、`paused`、`completed`，job 允许 `pending`、`running`、`waiting_for_teacher`、`needs_review`、`completed`、`failed`、`cancelled`。
 
-`grading_batch_uploads` 与 `grading_batch_upload_items` 保存正式批次创建前的可恢复上传状态（包括 `auto_confirm_high_confidence` 开关，并在处理单项报告和提交批次时透传到成员会话与正式批次）。草稿项允许 `pending`、`identity_required`、`converting`、`naming`、`ready`、`failed`、`committed`；报告与筛选后的附件位于受控 staging。同一 item 的文件替换、处理、身份修改、重试和移除使用项级串行锁，避免旧转换/命名轮次把新文件状态写成 `ready`；不同 item 仍可并行处理。正式提交和取消会按 item ID 稳定顺序取得该上传草稿全部现有 item 锁，并在锁内重新读取草稿与 item 状态；因此提交等待正在进行的替换/处理，替换也不能在批次创建 await 窗口改写已提交 session 快照。批次仅从锁内复读的全部 `ready` 项创建；创建失败保持草稿可重试，成功后 item 状态与批次 session 集合一致。替换先验证报告、附件引用并将完整新文件集写入临时目录；`grading_batch_upload_replacements` 以版本迁移记录 prepare/cleanup 意图，文件切换与 item 变为 `pending`、清空旧 `session_id` 同事务提交，之后才删除旧会话。清理 journal 的 ID 必须是 UUID、路径必须落在受控 Workspace 并通过 `SafeFilesystem`；旧会话删除或备份目录清理失败时保留清理记录供启动恢复重试，不回滚到可能已 tombstone 或部分删除的旧会话；准备阶段中断则恢复原文件。无效替换不会覆盖原 `ready` 项。移除或取消草稿默认保留已创建会话；正式提交在创建 `grading_batches/grading_batch_jobs` 的同一事务内写入 `committed_batch_id`，因此重复请求只能得到同一正式批次。
+`grading_batch_uploads` 与 `grading_batch_upload_items` 保存正式批次创建前的可恢复上传状态（包括 `auto_confirm_high_confidence` 开关与 `auto_confirm_overall_threshold`/`auto_confirm_minimum_threshold` 阈值，并在处理单项报告和提交批次时透传到成员会话与正式批次）。草稿项允许 `pending`、`identity_required`、`converting`、`naming`、`ready`、`failed`、`committed`；报告与筛选后的附件位于受控 staging。同一 item 的文件替换、处理、身份修改、重试和移除使用项级串行锁，避免旧转换/命名轮次把新文件状态写成 `ready`；不同 item 仍可并行处理。正式提交和取消会按 item ID 稳定顺序取得该上传草稿全部现有 item 锁，并在锁内重新读取草稿与 item 状态；因此提交等待正在进行的替换/处理，替换也不能在批次创建 await 窗口改写已提交 session 快照。批次仅从锁内复读的全部 `ready` 项创建；创建失败保持草稿可重试，成功后 item 状态与批次 session 集合一致。替换先验证报告、附件引用并将完整新文件集写入临时目录；`grading_batch_upload_replacements` 以版本迁移记录 prepare/cleanup 意图，文件切换与 item 变为 `pending`、清空旧 `session_id` 同事务提交，之后才删除旧会话。清理 journal 的 ID 必须是 UUID、路径必须落在受控 Workspace 并通过 `SafeFilesystem`；旧会话删除或备份目录清理失败时保留清理记录供启动恢复重试，不回滚到可能已 tombstone 或部分删除的旧会话；准备阶段中断则恢复原文件。无效替换不会覆盖原 `ready` 项。移除或取消草稿默认保留已创建会话；正式提交在创建 `grading_batches/grading_batch_jobs` 的同一事务内写入 `committed_batch_id`，因此重复请求只能得到同一正式批次。
 
 批量结果的受控目录为：
 
@@ -154,7 +154,7 @@ assignments/{assignmentId}/
 
 `grading_sessions`同时保存转换尝试次数以及可选的安全错误代码、教师可读固定消息、可重试标记、最后失败时间和下次重试时间。不得保存转换供应商的原始异常、学生正文或外部响应；重试和成功完成会清除旧错误字段。迁移前的通用`failed`记录根据是否已有外部任务ID迁移为等待服务或终态失败，并使用明确的历史兼容错误码。
 
-已开始批改的提交与已确认结果不原地覆盖；教师选择“创建提交修订”或“创建结果修订”时，系统从当前锁定Markdown及其受控图片资源创建新的单份批改会话，原会话及正式JSON保持只读。`submissionHash`始终包含原件、当前Markdown和资源路径/内容哈希。相同会话同一时刻只允许一个排队或运行中的Agent run，grade与chat运行都会持久化`activeRunId`供页面恢复。
+已开始批改的提交与已确认结果不原地覆盖；教师选择“创建副本以编辑”或“创建副本重批”时，系统从当前锁定Markdown及其受控图片资源创建新的单份批改会话，原会话及正式JSON保持只读。`submissionHash`始终包含原件、当前Markdown和资源路径/内容哈希。相同会话同一时刻只允许一个排队或运行中的Agent run，grade与chat运行都会持久化`activeRunId`供页面恢复。
 
 批改失败、显式取消或服务重启中断后，原锁定提交可在同一会话重新排队；已有草稿的修订轮次仍可再次进入`waiting_for_teacher`。重启恢复会清理中断run的活动索引，尚未执行的queued run保留活动索引并继续单线程执行。
 

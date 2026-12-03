@@ -20,6 +20,15 @@ import {
   GradingResultReviewShell,
 } from "../components/grading/GradingResultReviewShell";
 import {
+  HighConfidenceAutoConfirmControl,
+  readInitialAutoConfirmControlState,
+  type AutoConfirmControlState,
+} from "../components/grading/HighConfidenceAutoConfirmControl";
+import {
+  ConverterOfflineNotice,
+  useConverterStatus,
+} from "../components/grading/ConverterOfflineNotice";
+import {
   collectAllEvidenceTargets,
   QUICK_EDIT_NOTES,
   QUICK_REVIEW_NOTES,
@@ -82,6 +91,7 @@ type GradingSession = {
   };
   assignmentId: string;
   rubricVersion: number;
+  owningBatchId?: string | null;
   conversionStatus: string;
   conversionAttemptCount: number;
   conversionError?: {
@@ -93,6 +103,8 @@ type GradingSession = {
   };
   gradingStatus: string;
   autoConfirmHighConfidence?: boolean;
+  autoConfirmOverallThreshold?: number;
+  autoConfirmMinimumThreshold?: number;
   confirmationMode?: "auto" | "manual";
   activeRunId?: string;
   submissionVersion?: number;
@@ -179,6 +191,9 @@ export function GradingPage() {
     [sessionActionError, setSessionActionError] = useState(""),
     [sessionSearch, setSessionSearch] = useState(""),
     [sessionStatusFilter, setSessionStatusFilter] = useState<GradingSessionFilterStatus>("all"),
+    [hideBatchSessions, setHideBatchSessions] = useState(
+      () => localStorage.getItem("grading-hide-batch-sessions") === "true",
+    ),
     [rubricPickerOpen, setRubricPickerOpen] = useState(false),
     [rubricSearch, setRubricSearch] = useState("");
   const [retryingTitle, setRetryingTitle] = useState<string>();
@@ -192,9 +207,19 @@ export function GradingPage() {
   const editingRef = useRef(editing);
   const markdownSessionRef = useRef<string | undefined>(undefined);
   const operationKeysRef = useRef(new Set<string>());
+  const messageListRef = useRef<HTMLDivElement>(null);
   selectedIdRef.current = selectedId;
   editingRef.current = editing;
   useUnsavedGuard(editing);
+
+  useEffect(() => {
+    const el = messageListRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140 || (live && !live.complete)) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [detail?.conversation.messages.length, live?.process, live?.content, live?.tools.length, live?.complete]);
   const navigateWithinGrading = (search: URLSearchParams) => {
     const currentCourse = readCourseFromUrl() || activeCourseId;
     if (currentCourse && !search.has("course")) search.set("course", currentCourse);
@@ -830,13 +855,16 @@ export function GradingPage() {
                 ? { ...session, conversionStatus: detail.conversionStatus }
                 : session)
               : sessions;
-            const statusCounts = countGradingSessionsByStatus(displayedSessions);
+            const visibleSessions = hideBatchSessions
+              ? displayedSessions.filter((session) => !session.owningBatchId)
+              : displayedSessions;
+            const statusCounts = countGradingSessionsByStatus(visibleSessions);
             const filteredSessions = filterGradingSessions(
-              displayedSessions,
+              visibleSessions,
               sessionStatusFilter,
               sessionSearch,
             );
-            const isFiltered = Boolean(sessionSearch.trim()) || sessionStatusFilter !== "all";
+            const isFiltered = Boolean(sessionSearch.trim()) || sessionStatusFilter !== "all" || hideBatchSessions;
             const filterItems: Array<[GradingSessionFilterStatus, string, number]> = [
               ["all", "全部", statusCounts.all],
               ["pending", "待确认", statusCounts.pending],
@@ -851,7 +879,7 @@ export function GradingPage() {
                   <div className="grading-sidebar-heading">
                     <div>
                       <strong>批改会话</strong>
-                      <span>{sessions.length}</span>
+                      <span>{visibleSessions.length}</span>
                     </div>
                     <button
                       className="rubric-pane-collapse"
@@ -893,6 +921,19 @@ export function GradingPage() {
                           </button>
                         ))}
                       </div>
+                      <label className="grading-hide-batch-toggle">
+                        <input
+                          type="checkbox"
+                          aria-label="隐藏批量批改会话"
+                          checked={hideBatchSessions}
+                          onChange={(event) => {
+                            const next = event.target.checked;
+                            setHideBatchSessions(next);
+                            localStorage.setItem("grading-hide-batch-sessions", String(next));
+                          }}
+                        />
+                        <span>隐藏批量批改会话</span>
+                      </label>
                     </div>
                   )}
                 </div>
@@ -906,6 +947,10 @@ export function GradingPage() {
                         onClick={() => {
                           setSessionSearch("");
                           setSessionStatusFilter("all");
+                          if (hideBatchSessions) {
+                            setHideBatchSessions(false);
+                            localStorage.setItem("grading-hide-batch-sessions", "false");
+                          }
                         }}
                       >
                         清除筛选
@@ -1036,16 +1081,29 @@ export function GradingPage() {
             ) : (
               <>
                 <div className="grading-chat-heading">
-                  <div>
-                    <h2>与批改 Agent 对话</h2>
-                    <p>
-                      评分标准版本 {detail.rubricVersion} ·{" "}
-                      {gradingStatusLabel(detail.gradingStatus, detail.confirmed?.confirmationMode ?? detail.confirmationMode)}
-                      {detail.autoConfirmHighConfidence ? " · 已启用高置信度自动确认" : ""}
-                    </p>
-                    <p>
-                      作业名称：
-                      {titlePresentation?.label}
+                  <div className="grading-chat-heading-main">
+                    <div className="grading-chat-title-row">
+                      <h2>与批改 Agent 对话</h2>
+                      {live && !live.complete && (
+                        <span className="grading-live-pill" role="status">
+                          <i className="grading-live-dot" aria-hidden="true" />
+                          批改进行中
+                        </span>
+                      )}
+                    </div>
+                    <div className="grading-chat-meta-row">
+                      <span className="grading-chat-chip">评分标准 v{detail.rubricVersion}</span>
+                      <span className={`grading-chat-chip is-status-${gradingSessionCompactStatus(detail).tone}`}>
+                        {gradingStatusLabel(detail.gradingStatus, detail.confirmed?.confirmationMode ?? detail.confirmationMode)}
+                      </span>
+                      {detail.autoConfirmHighConfidence && (
+                        <span className="grading-chat-chip">
+                          高置信度自动确认（≥ {Math.round((detail.autoConfirmOverallThreshold ?? 0.85) * 100)}%）
+                        </span>
+                      )}
+                    </div>
+                    <p className="grading-chat-assignment">
+                      作业名称：{titlePresentation?.label}
                     </p>
                     {titlePresentation?.error && (
                       <p className="modal-error">
@@ -1083,7 +1141,7 @@ export function GradingPage() {
                       </button>
                     )}
                 </div>
-                <div className="grading-message-list">
+                <div className="grading-message-list" ref={messageListRef}>
                   {detail.conversation.messages.map((item, index) => (
                     <ConversationBubble
                       message={item}
@@ -1098,11 +1156,26 @@ export function GradingPage() {
                         runId === live.runId && role === "assistant",
                     ) && <LiveBubble message={live} />}
                 </div>
-                {detail.owningBatchId ? <div className="grading-composer grading-composer-help" role="status">
-                  <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次复核工作台核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
-                  <a href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}>进入本批次复核</a>
-                </div> : detail.gradingStatus === "confirmed" ? <div className="grading-composer grading-composer-help" role="status">
-                  <p>当前成绩已确认归档，已锁定草稿修改；如需调整提交内容或重新批改，请在右侧“学生作业”创建「提交修订」或另建批改会话。</p>
+                {detail.owningBatchId ? <div className="grading-composer grading-composer-help is-batch" role="status">
+                  <div className="grading-composer-help-card">
+                    <div className="grading-composer-help-text">
+                      <span className="grading-composer-help-badge">批量批改会话</span>
+                      <p>此会话属于批量批改，不能在单份页面发送对话。请进入批次复核工作台核对评分、人工修订或确认；需要回答教师问题时，请到批量工作台处理。</p>
+                    </div>
+                    <a
+                      className="grading-composer-help-cta"
+                      href={`/grading/batches/review?batch=${encodeURIComponent(detail.owningBatchId)}&session=${encodeURIComponent(detail.id)}`}
+                    >
+                      进入本批次复核 →
+                    </a>
+                  </div>
+                </div> : detail.gradingStatus === "confirmed" ? <div className="grading-composer grading-composer-help is-confirmed" role="status">
+                  <div className="grading-composer-help-card">
+                    <div className="grading-composer-help-text">
+                      <span className="grading-composer-help-badge is-confirmed">成绩已归档锁定</span>
+                      <p>当前成绩已确认归档，已锁定草稿修改；如需调整提交内容或重新批改，请在右侧“学生作业”点击「创建副本以编辑」或另建批改会话。</p>
+                    </div>
+                  </div>
                 </div> : <form
                   className="grading-composer"
                   onSubmit={(event) => {
@@ -1308,13 +1381,15 @@ export function GradingPage() {
                       result={(detail.confirmed ?? detail.draft)!.result}
                       confirmed={Boolean(detail.confirmed)}
                       confirmationMode={detail.confirmed?.confirmationMode}
+                      autoConfirmOverallThreshold={detail.autoConfirmOverallThreshold}
+                      autoConfirmMinimumThreshold={detail.autoConfirmMinimumThreshold}
                       extraActions={detail.confirmed ? (
                         <button
                           type="button"
                           disabled={isSessionOperationBusy("revision")}
                           onClick={() => void createRevision()}
                         >
-                          {isSessionOperationBusy("revision") ? "正在创建…" : "创建结果修订"}
+                          {isSessionOperationBusy("revision") ? "正在创建…" : "创建副本重批"}
                         </button>
                       ) : undefined}
                     />
@@ -1375,6 +1450,112 @@ export function GradingPage() {
   );
 }
 
+function parseDraftScoreUpdate(content: string): { score: string; total: string } | undefined {
+  const match = /^批改草稿已更新[：:]\s*([0-9]+(?:\.[0-9]+)?)\s*\/\s*([0-9]+(?:\.[0-9]+)?)[。.]?\s*$/.exec(content.trim());
+  if (!match) return undefined;
+  return { score: match[1]!, total: match[2]! };
+}
+
+function formatElapsedSeconds(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function GradingRunTimeline({
+  process,
+  tools,
+  streaming,
+  defaultOpen,
+}: {
+  process?: string;
+  tools?: GradingToolStep[];
+  streaming: boolean;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(Boolean(defaultOpen ?? streaming));
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (streaming) {
+      setOpen(true);
+    } else if (defaultOpen === false) {
+      setOpen(false);
+    }
+  }, [streaming, defaultOpen]);
+
+  useEffect(() => {
+    if (!streaming) return;
+    setElapsed(0);
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [streaming]);
+
+  const stepList = tools ?? [];
+  const runningTool = stepList.find((item) => item.status === "running");
+  const failedCount = stepList.filter((item) => item.status === "failed").length;
+  const completedCount = stepList.filter((item) => item.status === "completed").length;
+
+  const summaryTitle = streaming
+    ? runningTool
+      ? `正在${runningTool.label}…`
+      : "正在核查评分标准与作业内容…"
+    : stepList.length > 0
+      ? failedCount > 0
+        ? `已完成 ${completedCount}/${stepList.length} 步核查（${failedCount} 项异常）`
+        : `已完成 ${stepList.length} 步核查`
+      : "已完成评分分析";
+
+  return (
+    <div className={`grading-timeline-card ${streaming ? "is-streaming" : "is-complete"} ${open ? "is-open" : ""}`}>
+      <button
+        type="button"
+        className="grading-timeline-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="grading-timeline-status-icon" aria-hidden="true">
+          {streaming ? (
+            <span className="grading-spinner" />
+          ) : failedCount > 0 ? (
+            <span className="grading-check-badge is-warn">!</span>
+          ) : (
+            <span className="grading-check-badge">✓</span>
+          )}
+        </span>
+        <span className="grading-timeline-title">{summaryTitle}</span>
+        {streaming && (
+          <span className="grading-timeline-timer" aria-label="已运行时间">
+            {formatElapsedSeconds(elapsed)}
+          </span>
+        )}
+        <span className="grading-timeline-chevron" aria-hidden="true">
+          {open ? "收起 ▴" : "查看过程 ▾"}
+        </span>
+      </button>
+
+      {open && (
+        <div className="grading-timeline-body">
+          {process && (
+            <p className="grading-timeline-process">
+              {streaming ? process : process.replace(/^正在分析/, "已分析")}
+            </p>
+          )}
+          {stepList.length > 0 && <ToolList tools={stepList} />}
+          {!process && stepList.length === 0 && (
+            <p className="grading-timeline-process">
+              {streaming ? "正在建立受控批改上下文并读取评分标准…" : "已完成受控评分分析。"}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ConversationBubble({
   message,
   onOption,
@@ -1384,10 +1565,34 @@ export function ConversationBubble({
   onOption(option: string): void;
   canAnswer: boolean;
 }) {
+  const scoreUpdate = message.role === "assistant" ? parseDraftScoreUpdate(message.content) : undefined;
   return (
     <article className={`grading-message ${message.role}`}>
-      <div>
-        <RichMarkdown>{message.content}</RichMarkdown>
+      <div className="grading-message-body">
+        {message.role === "assistant" && (
+          <GradingRunTimeline
+            process={message.process}
+            tools={message.tools}
+            streaming={false}
+            defaultOpen={false}
+          />
+        )}
+        {scoreUpdate ? (
+          <div className="grading-score-reply-card">
+            <div className="grading-score-reply-head">
+              <span className="grading-score-reply-label">批改草稿已更新</span>
+              <strong className="grading-score-reply-value">
+                {scoreUpdate.score}
+                <small> / {scoreUpdate.total}</small>
+              </strong>
+            </div>
+            <p className="grading-score-reply-hint">
+              可在右侧「评分概览」核对逐项依据，或点击「进入复核」对照学生原文。
+            </p>
+          </div>
+        ) : (
+          <RichMarkdown>{message.content}</RichMarkdown>
+        )}
         {message.options && message.options.length > 0 && (canAnswer ? (
           <div className="preview-actions">
             {message.options.map((option) => (
@@ -1401,20 +1606,6 @@ export function ConversationBubble({
             ))}
           </div>
         ) : <section className="grading-question-history"><small>历史提问选项，仅作记录；请使用当前对话中的操作。</small><ul>{message.options.map(option => <li key={option}>{option}</li>)}</ul></section>)}
-        {message.role === "assistant" && (
-          <>
-            <details>
-              <summary>处理过程</summary>
-              <p>{message.process || "已完成安全的评分分析。"}</p>
-            </details>
-            {message.tools && message.tools.length > 0 && (
-              <details>
-                <summary>工具调用（{message.tools.length}）</summary>
-                <ToolList tools={message.tools} />
-              </details>
-            )}
-          </>
-        )}
       </div>
     </article>
   );
@@ -1422,26 +1613,45 @@ export function ConversationBubble({
 function LiveBubble({ message }: { message: LiveGradingMessage }) {
   return (
     <article className="grading-message assistant live">
-      <div>
-        <details open={!message.complete}>
-          <summary>{message.complete ? "处理过程" : "正在处理…"}</summary>
-          <p>{message.process}</p>
-        </details>
-        <ToolList tools={message.tools} />
-        {message.content && (
-          <RichMarkdown>{message.content}</RichMarkdown>
-        )}
+      <div className="grading-message-body">
+        <GradingRunTimeline
+          process={message.process}
+          tools={message.tools}
+          streaming={!message.complete}
+          defaultOpen={!message.complete}
+        />
+        {message.content ? (
+          <div className={!message.complete ? "grading-streaming-reply" : undefined}>
+            <RichMarkdown>{message.content}</RichMarkdown>
+            {!message.complete && <span className="grading-stream-cursor" aria-hidden="true" />}
+          </div>
+        ) : !message.complete ? (
+          <p className="grading-live-waiting">
+            Agent 正在逐项对照评分标准与作业原文，完成后将自动生成评分草稿…
+          </p>
+        ) : null}
       </div>
     </article>
   );
 }
 function ToolList({ tools }: { tools: GradingToolStep[] }) {
   return (
-    <ol className="grading-tools">
+    <ol className="grading-tools grading-timeline-list">
       {tools.map((tool) => (
-        <li className={tool.status} key={tool.id}>
-          <strong>{tool.label}</strong>
-          <span>{tool.summary}</span>
+        <li className={`grading-timeline-item is-${tool.status}`} key={tool.id}>
+          <span className="grading-timeline-node" aria-hidden="true">
+            {tool.status === "running" ? (
+              <span className="grading-node-pulse" />
+            ) : tool.status === "failed" ? (
+              "!"
+            ) : (
+              "✓"
+            )}
+          </span>
+          <div className="grading-timeline-content">
+            <strong>{tool.label}</strong>
+            <span>{tool.summary}</span>
+          </div>
         </li>
       ))}
     </ol>
@@ -1523,7 +1733,7 @@ function SubmissionPreview({
             disabled={operationBusy.revision}
             onClick={() => void createRevision()}
           >
-            {operationBusy.revision ? "正在创建…" : "创建提交修订"}
+            {operationBusy.revision ? "正在创建…" : "创建副本以编辑"}
           </button>
         ) : editing ? (
           <>
@@ -1618,6 +1828,8 @@ function ResultPreview({
         rubric={detail.rubric}
         confirmed={Boolean(detail.confirmed)}
         confirmationMode={detail.confirmed?.confirmationMode}
+        autoConfirmOverallThreshold={detail.autoConfirmOverallThreshold}
+        autoConfirmMinimumThreshold={detail.autoConfirmMinimumThreshold}
         editing={Boolean(manual && !detail.confirmed)}
         saving={operationBusy.save}
         acknowledgedReasons={acknowledgedReasons}
@@ -1635,7 +1847,7 @@ function ResultPreview({
             <div className="confirmed-badge-row">
               <p title={`防篡改校验摘要：${detail.confirmed.resultHash}`}>
                 {detail.confirmed.confirmationMode === "auto"
-                  ? "成绩已自动确认并归档（整体置信度 ≥ 85%）"
+                  ? `成绩已自动确认并归档（整体置信度 ≥ ${Math.round((detail.autoConfirmOverallThreshold ?? 0.85) * 100)}%）`
                   : "成绩已人工确认并归档"}
               </p>
               <div className="preview-actions">
@@ -1650,7 +1862,7 @@ function ResultPreview({
                   disabled={operationBusy.revision}
                   onClick={() => void createRevision()}
                 >
-                  {operationBusy.revision ? "正在创建…" : "创建结果修订"}
+                  {operationBusy.revision ? "正在创建…" : "创建副本重批"}
                 </button>
               </div>
             </div>
@@ -1781,7 +1993,12 @@ function NewSessionPanel({
 }) {
   const [error, setError] = useState<{ message: string; fields: string[]; missingReport?: true }>(),
     [submitting, setSubmitting] = useState(false),
-    [assetFiles, setAssetFiles] = useState<File[]>([]);
+    [selectedFileName, setSelectedFileName] = useState(""),
+    [assetFiles, setAssetFiles] = useState<File[]>([]),
+    [autoConfirmState, setAutoConfirmState] = useState<AutoConfirmControlState>(() =>
+      readInitialAutoConfirmControlState("grading-auto-confirm"),
+    );
+  const converterStatus = useConverterStatus(true);
   const errorFields = error?.fields ?? [];
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1805,8 +2022,9 @@ function NewSessionPanel({
       form.set("assetManifest", JSON.stringify(assetManifest));
       if (!form.has("autoStartAfterConversion"))
         form.set("autoStartAfterConversion", "false");
-      if (!form.has("autoConfirmHighConfidence"))
-        form.set("autoConfirmHighConfidence", "false");
+      form.set("autoConfirmHighConfidence", String(autoConfirmState.enabled));
+      form.set("autoConfirmOverallThreshold", String(autoConfirmState.overallThreshold));
+      form.set("autoConfirmMinimumThreshold", String(autoConfirmState.minimumThreshold));
       const response = await apiFetch("/api/grading/sessions", {
         method: "POST",
         body: form,
@@ -1885,6 +2103,7 @@ function NewSessionPanel({
               aria-invalid={errorFields.includes("file") || undefined}
               onChange={(event) => {
                 const report = event.currentTarget.files?.[0];
+                setSelectedFileName(report?.name ?? "");
                 if (report && report.size > 0) {
                   setError((current) => current?.missingReport ? undefined : current);
                 }
@@ -1906,6 +2125,11 @@ function NewSessionPanel({
             <small>{assetFiles.length ? `已选择 ${assetFiles.length} 个附件` : "仅 Markdown 引用本地图片时选择 assets 目录"}</small>
           </label>
         </div>
+        <ConverterOfflineNotice
+          status={converterStatus}
+          selectedFilenames={selectedFileName ? [selectedFileName] : []}
+          mode="single"
+        />
         <label className="inline-check inline-check-with-hint">
           <input
             name="autoStartAfterConversion"
@@ -1928,28 +2152,13 @@ function NewSessionPanel({
             </small>
           </span>
         </label>
-        <label className="inline-check inline-check-with-hint">
-          <input
-            name="autoConfirmHighConfidence"
-            type="checkbox"
-            value="true"
-            defaultChecked={
-              localStorage.getItem("grading-auto-confirm") === "true"
-            }
-            onChange={(event) =>
-              localStorage.setItem(
-                "grading-auto-confirm",
-                String(event.target.checked),
-              )
-            }
-          />
-          <span>
-            <strong>高置信度结果自动复核确认</strong>
-            <small>
-              仅作用于本次会话：Agent 批改完成且整体置信度 ≥ 85%、单项 ≥ 70%、无低置信度项、无复核提示或警告且未等待教师回答时自动确认。
-            </small>
-          </span>
-        </label>
+        <HighConfidenceAutoConfirmControl
+          scopeHintPrefix="仅作用于本次会话：Agent 批改完成且"
+          enabledStorageKey="grading-auto-confirm"
+          checkboxName="autoConfirmHighConfidence"
+          value={autoConfirmState}
+          onChange={setAutoConfirmState}
+        />
         {error?.message && <p className="modal-error">{error.message}</p>}
         <div className="modal-actions">
           <button type="button" onClick={close}>

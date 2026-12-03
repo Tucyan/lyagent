@@ -9,6 +9,11 @@ import {
   validateFileSignature,
   validateSubmissionAssets,
 } from "./grading-session-service.js";
+import {
+  AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+  AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+  normalizeAutoConfirmThreshold,
+} from "../schemas/grading.js";
 import { StudentIdentityError, type StudentIdentity } from "./student-identity-service.js";
 
 export type GradingBatchUploadItemStatus =
@@ -41,6 +46,8 @@ export interface GradingBatchUpload {
   rubricVersion: number;
   concurrency: number;
   autoConfirmHighConfidence: boolean;
+  autoConfirmOverallThreshold: number;
+  autoConfirmMinimumThreshold: number;
   status: "draft" | "committed";
   committedBatchId?: string;
   items: GradingBatchUploadItem[];
@@ -67,7 +74,9 @@ export interface GradingBatchUploadDependencies {
     originalPath: string;
     originalFilename: string;
     autoStartAfterConversion: false;
-    autoConfirmHighConfidence?: boolean;
+    autoConfirmHighConfidence?: boolean | undefined;
+    autoConfirmOverallThreshold?: number | undefined;
+    autoConfirmMinimumThreshold?: number | undefined;
     revisionAssets: Array<{ path: string; bytes: Uint8Array }>;
   }): Promise<BatchUploadSessionSummary>;
   getSession(id: string): Promise<BatchUploadSessionSummary>;
@@ -80,7 +89,9 @@ export interface GradingBatchUploadDependencies {
     assignmentId: string;
     rubricVersion: number;
     concurrency: number;
-    autoConfirmHighConfidence?: boolean;
+    autoConfirmHighConfidence?: boolean | undefined;
+    autoConfirmOverallThreshold?: number | undefined;
+    autoConfirmMinimumThreshold?: number | undefined;
     sessionIds: string[];
     sourceUploadId: string;
   }): Promise<{ id: string }>;
@@ -98,6 +109,8 @@ interface UploadRow {
   rubric_version: number;
   concurrency: number;
   auto_confirm_high_confidence?: number;
+  auto_confirm_overall_threshold?: number | null;
+  auto_confirm_minimum_threshold?: number | null;
   status: "draft" | "committed";
   committed_batch_id: string | null;
   created_at: string;
@@ -171,7 +184,9 @@ export class GradingBatchUploadService {
     assignmentId: string;
     rubricVersion: number;
     concurrency: number;
-    autoConfirmHighConfidence?: boolean;
+    autoConfirmHighConfidence?: boolean | undefined;
+    autoConfirmOverallThreshold?: number | undefined;
+    autoConfirmMinimumThreshold?: number | undefined;
     items: Array<{ filename: string }>;
   }): Promise<GradingBatchUpload> {
     const title = input.title.trim();
@@ -185,12 +200,22 @@ export class GradingBatchUploadService {
     const id = randomUUID();
     const now = this.now();
     const autoConfirm = input.autoConfirmHighConfidence === true ? 1 : 0;
+    const overallThreshold = normalizeAutoConfirmThreshold(
+      input.autoConfirmOverallThreshold,
+      AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+      "autoConfirmOverallThreshold",
+    );
+    const minimumThreshold = normalizeAutoConfirmThreshold(
+      input.autoConfirmMinimumThreshold,
+      AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+      "autoConfirmMinimumThreshold",
+    );
     this.database.transaction(() => {
       this.database.prepare(
         `INSERT INTO grading_batch_uploads
-         (id, title, assignment_id, rubric_version, concurrency, auto_confirm_high_confidence, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
-      ).run(id, title, input.assignmentId, input.rubricVersion, input.concurrency, autoConfirm, now, now);
+         (id, title, assignment_id, rubric_version, concurrency, auto_confirm_high_confidence, auto_confirm_overall_threshold, auto_confirm_minimum_threshold, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      ).run(id, title, input.assignmentId, input.rubricVersion, input.concurrency, autoConfirm, overallThreshold, minimumThreshold, now, now);
       const insert = this.database.prepare(
         `INSERT INTO grading_batch_upload_items
          (id, upload_id, filename, asset_manifest_json, status, created_at, updated_at)
@@ -214,6 +239,8 @@ export class GradingBatchUploadService {
       rubricVersion: row.rubric_version,
       concurrency: row.concurrency,
       autoConfirmHighConfidence: row.auto_confirm_high_confidence === 1,
+      autoConfirmOverallThreshold: row.auto_confirm_overall_threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+      autoConfirmMinimumThreshold: row.auto_confirm_minimum_threshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
       status: row.status,
       ...(row.committed_batch_id ? { committedBatchId: row.committed_batch_id } : {}),
       items: items.map(itemFromRow),
@@ -400,6 +427,8 @@ export class GradingBatchUploadService {
       rubricVersion: upload.rubricVersion,
       concurrency: upload.concurrency,
       autoConfirmHighConfidence: upload.autoConfirmHighConfidence,
+      autoConfirmOverallThreshold: upload.autoConfirmOverallThreshold,
+      autoConfirmMinimumThreshold: upload.autoConfirmMinimumThreshold,
       sessionIds: upload.items.map((item) => item.sessionId!),
       sourceUploadId: upload.id,
     });
@@ -556,6 +585,8 @@ export class GradingBatchUploadService {
           originalFilename: row.filename,
           autoStartAfterConversion: false,
           autoConfirmHighConfidence: upload.autoConfirmHighConfidence,
+          autoConfirmOverallThreshold: upload.autoConfirmOverallThreshold,
+          autoConfirmMinimumThreshold: upload.autoConfirmMinimumThreshold,
           revisionAssets,
         });
         this.database.prepare(
@@ -790,6 +821,25 @@ export class GradingBatchUploadService {
       }
       this.database.prepare(
         "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (2, ?)",
+      ).run(this.now());
+    }).immediate();
+    const migration3 = this.database.prepare(
+      "SELECT 1 FROM grading_batch_upload_schema_migrations WHERE version = 3",
+    ).get();
+    if (!migration3) this.database.transaction(() => {
+      const cols = new Set((this.database.prepare("PRAGMA table_info(grading_batch_uploads)").all() as Array<{ name: string }>).map(({ name }) => name));
+      if (!cols.has("auto_confirm_overall_threshold")) {
+        this.database.exec(
+          "ALTER TABLE grading_batch_uploads ADD COLUMN auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85",
+        );
+      }
+      if (!cols.has("auto_confirm_minimum_threshold")) {
+        this.database.exec(
+          "ALTER TABLE grading_batch_uploads ADD COLUMN auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7",
+        );
+      }
+      this.database.prepare(
+        "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (3, ?)",
       ).run(this.now());
     }).immediate();
   }

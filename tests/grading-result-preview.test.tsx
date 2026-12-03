@@ -476,7 +476,9 @@ it("displays auto-confirmed pill, badge, and sidebar label and renders the NewSe
   await act(async () => root.render(createElement(GradingPage)));
 
   expect(container.querySelector(".grading-overview-strip .grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
-  expect(container.querySelector(".grading-workflow-tag.is-auto-confirmed")?.textContent).toContain("已自动确认");
+  const sidebarStatus = container.querySelector(".grading-compact-status.is-auto");
+  expect(sidebarStatus?.textContent).toContain("自动确认");
+  expect(sidebarStatus?.getAttribute("title")).toContain("已自动确认");
 
   await enterReview();
   expect(container.querySelector(".grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");

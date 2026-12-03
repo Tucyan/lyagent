@@ -100,15 +100,17 @@ export function nextStepHint(
   confirmed: boolean,
   requiresReview: boolean,
   confirmationMode?: "auto" | "manual",
+  overallThreshold = 0.85,
 ): string {
   if (confirmed) {
     if (confirmationMode === "auto") {
+      const percent = Math.round(overallThreshold * 100);
       return mode === "single"
-        ? "本份作业整体置信度达标（≥ 85%），系统已自动确认；可直接导出 JSON / Markdown，或按需创建结果修订。"
-        : "本份作业整体置信度达标（≥ 85%），系统已自动确认；可查看依据或前往单份批改页修订。";
+        ? `本份作业整体置信度达标（≥ ${percent}%），系统已自动确认；可直接导出 JSON / Markdown，或按需创建副本重批。`
+        : `本份作业整体置信度达标（≥ ${percent}%），系统已自动确认；可查看依据或前往单份批改页修订。`;
     }
     return mode === "single"
-      ? "成绩已人工正式确认，可直接导出 JSON / Markdown，或按需创建结果修订。"
+      ? "成绩已人工正式确认，可直接导出 JSON / Markdown，或按需创建副本重批。"
       : "本份成绩已人工确认，可点击右上角切换下一份或返回导出成绩。";
   }
   if (requiresReview) {
@@ -138,7 +140,12 @@ export interface GradingResultOverviewSummary {
 
 export function summarizeGradingResult(
   result: GradingResultSummaryInput,
-  input: { mode: "single" | "batch"; confirmed: boolean; confirmationMode?: "auto" | "manual" },
+  input: {
+    mode: "single" | "batch";
+    confirmed: boolean;
+    confirmationMode?: "auto" | "manual";
+    autoConfirmOverallThreshold?: number;
+  },
 ): GradingResultOverviewSummary {
   const entries = decisionEntries(result.decisions);
   const lowConfidenceCount = resolveLowConfidenceCount(result.confidence);
@@ -175,7 +182,13 @@ export function summarizeGradingResult(
     requiresReview,
     statusLabel,
     statusTone,
-    nextStep: nextStepHint(input.mode, input.confirmed, requiresReview, input.confirmationMode),
+    nextStep: nextStepHint(
+      input.mode,
+      input.confirmed,
+      requiresReview,
+      input.confirmationMode,
+      input.autoConfirmOverallThreshold,
+    ),
   };
 }
 

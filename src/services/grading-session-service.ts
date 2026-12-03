@@ -5,6 +5,11 @@ import Database from "better-sqlite3";
 import { Unzip } from "fflate";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import type { LockedSubmission } from "../schemas/grading.js";
+import {
+  AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+  AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+  normalizeAutoConfirmThreshold,
+} from "../schemas/grading.js";
 import type { RubricService } from "./rubric-service.js";
 
 export type ConversionStatus =
@@ -73,6 +78,8 @@ export interface GradingSession {
   submissionTitleError?: SubmissionTitleErrorDetails;
   autoStartAfterConversion: boolean;
   autoConfirmHighConfidence: boolean;
+  autoConfirmOverallThreshold: number;
+  autoConfirmMinimumThreshold: number;
   conversionStatus: ConversionStatus;
   conversionAttemptCount: number;
   conversionError?: ConversionErrorDetails;
@@ -102,6 +109,8 @@ interface SessionRow {
   submission_title_last_failed_at: string | null;
   auto_start: number;
   auto_confirm_high_confidence: number;
+  auto_confirm_overall_threshold: number | null;
+  auto_confirm_minimum_threshold: number | null;
   conversion_status: ConversionStatus;
   conversion_attempt_count: number;
   conversion_error_code: ConversionErrorCode | null;
@@ -285,6 +294,8 @@ export class GradingSessionService {
     originalFilename: string;
     autoStartAfterConversion: boolean;
     autoConfirmHighConfidence?: boolean | undefined;
+    autoConfirmOverallThreshold?: number | undefined;
+    autoConfirmMinimumThreshold?: number | undefined;
     converterAvailable?: boolean;
     revisionAssets?: Array<{ path: string; bytes: Uint8Array }>;
   }): Promise<GradingSession> {
@@ -398,6 +409,16 @@ export class GradingSessionService {
       submissionTitleStatus: submissionTitle ? "provided" : "pending",
       autoStartAfterConversion: input.autoStartAfterConversion,
       autoConfirmHighConfidence: input.autoConfirmHighConfidence ?? false,
+      autoConfirmOverallThreshold: normalizeAutoConfirmThreshold(
+        input.autoConfirmOverallThreshold,
+        AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+        "autoConfirmOverallThreshold",
+      ),
+      autoConfirmMinimumThreshold: normalizeAutoConfirmThreshold(
+        input.autoConfirmMinimumThreshold,
+        AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+        "autoConfirmMinimumThreshold",
+      ),
       conversionStatus,
       conversionAttemptCount: 0,
       gradingStatus,
@@ -1269,6 +1290,8 @@ export class GradingSessionService {
         submission_title_last_failed_at TEXT,
         auto_start INTEGER NOT NULL CHECK (auto_start IN (0, 1)),
         auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1)),
+        auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85,
+        auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7,
         conversion_status TEXT NOT NULL,
         conversion_attempt_count INTEGER NOT NULL DEFAULT 0,
         conversion_error_code TEXT,
@@ -1400,7 +1423,15 @@ export class GradingSessionService {
       this.database.exec(
         "ALTER TABLE grading_sessions ADD COLUMN auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1))",
       );
-    this.database.pragma("user_version = 6");
+    if (!columns.has("auto_confirm_overall_threshold"))
+      this.database.exec(
+        "ALTER TABLE grading_sessions ADD COLUMN auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85",
+      );
+    if (!columns.has("auto_confirm_minimum_threshold"))
+      this.database.exec(
+        "ALTER TABLE grading_sessions ADD COLUMN auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7",
+      );
+    this.database.pragma("user_version = 7");
   }
 
   private insertSession(session: GradingSession): void {
@@ -1409,10 +1440,11 @@ export class GradingSessionService {
         `INSERT INTO grading_sessions (
       id, course_id, assignment_id, rubric_version, rubric_hash, batch_id, student_key, student_name, student_number, title,
       submission_title, submission_title_status, submission_title_error_code, submission_title_error_message,
-      submission_title_last_failed_at, auto_start, auto_confirm_high_confidence, conversion_status, conversion_attempt_count,
+      submission_title_last_failed_at, auto_start, auto_confirm_high_confidence, auto_confirm_overall_threshold, auto_confirm_minimum_threshold,
+      conversion_status, conversion_attempt_count,
       conversion_error_code, conversion_error_message, conversion_retryable, conversion_last_failed_at, conversion_next_retry_at,
       grading_status, active_run_id, deletion_pending, submission_version, submission_hash, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
@@ -1432,6 +1464,8 @@ export class GradingSessionService {
         null,
         session.autoStartAfterConversion ? 1 : 0,
         session.autoConfirmHighConfidence ? 1 : 0,
+        session.autoConfirmOverallThreshold,
+        session.autoConfirmMinimumThreshold,
         session.conversionStatus,
         session.conversionAttemptCount,
         null,
@@ -1517,6 +1551,8 @@ function fromRow(row: SessionRow): GradingSession {
         }),
     autoStartAfterConversion: row.auto_start === 1,
     autoConfirmHighConfidence: row.auto_confirm_high_confidence === 1,
+    autoConfirmOverallThreshold: row.auto_confirm_overall_threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+    autoConfirmMinimumThreshold: row.auto_confirm_minimum_threshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
     conversionStatus: row.conversion_status,
     conversionAttemptCount: row.conversion_attempt_count,
     ...(row.conversion_error_code === null ||

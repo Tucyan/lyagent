@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import Database from "better-sqlite3";
 import PQueue from "p-queue";
+import {
+  AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+  AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+  normalizeAutoConfirmThreshold,
+} from "../schemas/grading.js";
 import { GradingSummaryService, renderBatchCsv, type BatchResultSnapshot } from "./grading-summary-service.js";
 
 export type GradingBatchStatus = "draft" | "running" | "paused" | "completed";
@@ -60,6 +65,8 @@ export interface GradingBatch {
   status: GradingBatchStatus;
   concurrency: number;
   autoConfirmHighConfidence: boolean;
+  autoConfirmOverallThreshold: number;
+  autoConfirmMinimumThreshold: number;
   totalJobs: number;
   counts: Record<GradingBatchJobStatus, number>;
   createdAt: string;
@@ -119,6 +126,8 @@ interface BatchRow {
   status: GradingBatchStatus;
   concurrency: number;
   auto_confirm_high_confidence: number;
+  auto_confirm_overall_threshold: number | null;
+  auto_confirm_minimum_threshold: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -187,7 +196,9 @@ export class GradingBatchService {
     assignmentId: string;
     rubricVersion: number;
     concurrency: number;
-    autoConfirmHighConfidence?: boolean;
+    autoConfirmHighConfidence?: boolean | undefined;
+    autoConfirmOverallThreshold?: number | undefined;
+    autoConfirmMinimumThreshold?: number | undefined;
     sessionIds: string[];
     sourceUploadId?: string;
   }): Promise<GradingBatch> {
@@ -237,9 +248,19 @@ export class GradingBatchService {
           throw new GradingBatchConflictError("A report already has an active grading run");
       }
       const courseId = (members[0] as { courseId?: string } | undefined)?.courseId ?? null;
+      const overallThreshold = normalizeAutoConfirmThreshold(
+        input.autoConfirmOverallThreshold,
+        AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+        "autoConfirmOverallThreshold",
+      );
+      const minimumThreshold = normalizeAutoConfirmThreshold(
+        input.autoConfirmMinimumThreshold,
+        AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+        "autoConfirmMinimumThreshold",
+      );
       this.database.prepare(
-        "INSERT INTO grading_batches (id, course_id, title, assignment_id, rubric_version, status, concurrency, auto_confirm_high_confidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)",
-      ).run(id, courseId, title, input.assignmentId, input.rubricVersion, input.concurrency, input.autoConfirmHighConfidence ? 1 : 0, now, now);
+        "INSERT INTO grading_batches (id, course_id, title, assignment_id, rubric_version, status, concurrency, auto_confirm_high_confidence, auto_confirm_overall_threshold, auto_confirm_minimum_threshold, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)",
+      ).run(id, courseId, title, input.assignmentId, input.rubricVersion, input.concurrency, input.autoConfirmHighConfidence ? 1 : 0, overallThreshold, minimumThreshold, now, now);
       const statement = this.database.prepare(
         `INSERT INTO grading_batch_jobs
          (id, batch_id, session_id, student_name, student_number, submission_title, status, attempt_count, max_attempts, created_at, updated_at)
@@ -520,12 +541,25 @@ export class GradingBatchService {
   }
 
   autoConfirmHighConfidenceForSession(sessionId: string): boolean | undefined {
+    return this.autoConfirmConfigForSession(sessionId)?.enabled;
+  }
+
+  autoConfirmConfigForSession(sessionId: string): { enabled: boolean; overallThreshold: number; minimumThreshold: number } | undefined {
     const owner = this.database.prepare(
-      `SELECT b.auto_confirm_high_confidence
+      `SELECT b.auto_confirm_high_confidence, b.auto_confirm_overall_threshold, b.auto_confirm_minimum_threshold
        FROM grading_batch_jobs j JOIN grading_batches b ON b.id = j.batch_id
        WHERE j.session_id = ?`,
-    ).get(sessionId) as { auto_confirm_high_confidence: number } | undefined;
-    return owner && owner.auto_confirm_high_confidence === 1;
+    ).get(sessionId) as {
+      auto_confirm_high_confidence: number;
+      auto_confirm_overall_threshold: number | null;
+      auto_confirm_minimum_threshold: number | null;
+    } | undefined;
+    if (!owner) return undefined;
+    return {
+      enabled: owner.auto_confirm_high_confidence === 1,
+      overallThreshold: owner.auto_confirm_overall_threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+      minimumThreshold: owner.auto_confirm_minimum_threshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+    };
   }
 
   owningBatchId(sessionId: string): string | undefined {
@@ -790,6 +824,8 @@ export class GradingBatchService {
       status: row.status,
       concurrency: row.concurrency,
       autoConfirmHighConfidence: row.auto_confirm_high_confidence === 1,
+      autoConfirmOverallThreshold: row.auto_confirm_overall_threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+      autoConfirmMinimumThreshold: row.auto_confirm_minimum_threshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
       totalJobs: Object.values(counts).reduce((sum, count) => sum + count, 0),
       counts,
       createdAt: row.created_at,
@@ -823,6 +859,8 @@ export class GradingBatchService {
         status TEXT NOT NULL,
         concurrency INTEGER NOT NULL CHECK (concurrency BETWEEN 1 AND 8),
         auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1)),
+        auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85,
+        auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -863,6 +901,16 @@ export class GradingBatchService {
     if (!batchColumns.has("auto_confirm_high_confidence")) {
       this.database.exec(
         "ALTER TABLE grading_batches ADD COLUMN auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1))",
+      );
+    }
+    if (!batchColumns.has("auto_confirm_overall_threshold")) {
+      this.database.exec(
+        "ALTER TABLE grading_batches ADD COLUMN auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85",
+      );
+    }
+    if (!batchColumns.has("auto_confirm_minimum_threshold")) {
+      this.database.exec(
+        "ALTER TABLE grading_batches ADD COLUMN auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7",
       );
     }
     if (this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grading_sessions'").get()) {

@@ -7,6 +7,7 @@ import {
   previewRepeatsTitle,
   resolveDefaultImportStrategy,
   resolveInitialKnowledgeView,
+  validateDraftRenameFilename,
 } from "../web/src/pages/knowledge-library-model.js";
 
 describe("knowledge library presentation model", () => {
@@ -95,4 +96,19 @@ it("suppresses a separate preview title only when the Markdown opens with the sa
   expect(previewRepeatsTitle("## 工作流程 ##\n\n第一段", "工作流程")).toBe(true);
   expect(previewRepeatsTitle("第一段\n\n# 预约指南", "预约指南")).toBe(false);
   expect(previewRepeatsTitle("# 原来的名字\n\n第一段", "新的名字")).toBe(false);
+});
+
+it("validates draft rename filenames for empty, path-like, and non-markdown names", () => {
+  expect(validateDraftRenameFilename("lecture-01.md")).toBeUndefined();
+  expect(validateDraftRenameFilename("  NOTES.MARKDOWN  ")).toBeUndefined();
+  expect(validateDraftRenameFilename("  ")).toBe("请输入新文件名。");
+  expect(validateDraftRenameFilename("sub/lecture-01.md")).toContain("移动");
+  expect(validateDraftRenameFilename("sub\\lecture-01.md")).toContain("移动");
+  expect(validateDraftRenameFilename("c:lecture-01.md")).toContain("移动");
+  expect(validateDraftRenameFilename(".")).toContain("移动");
+  expect(validateDraftRenameFilename("..")).toContain("移动");
+  expect(validateDraftRenameFilename("lecture-01")).toContain(".md");
+  expect(validateDraftRenameFilename("lecture-01.txt")).toContain(".md");
+  expect(validateDraftRenameFilename(".md")).toContain(".md");
+  expect(validateDraftRenameFilename(".markdown")).toContain(".md");
 });

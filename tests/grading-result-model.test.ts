@@ -85,6 +85,8 @@ describe("grading result progressive presentation model", () => {
     expect(summaryReady.nextStep).toContain("可直接确认");
 
     expect(nextStepHint("single", true, false)).toContain("导出");
+    expect(nextStepHint("single", true, false)).toContain("创建副本重批");
+    expect(nextStepHint("single", true, false, "auto")).toContain("创建副本重批");
     expect(nextStepHint("batch", true, false)).toContain("下一份");
   });
 

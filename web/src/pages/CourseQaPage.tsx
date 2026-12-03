@@ -158,6 +158,7 @@ export function CourseQaPage() {
       if (!openingCreatedSession) {
         currentRequest.current?.controller.abort();
         currentRequest.current = undefined;
+        skipNextReloadSessionRef.current = "";
         streamGate.current.invalidate();
         setStreamingMessageId(undefined);
         setRunNotice(undefined);
@@ -168,7 +169,7 @@ export function CourseQaPage() {
       sessionIdRef.current = nextSessionId;
       setCourseId(nextCourseId);
       setSessionId(nextSessionId);
-      setSessionTurnStatus(nextCourseId && nextSessionId ? "loading" : "idle");
+      setSessionTurnStatus(openingCreatedSession ? "idle" : nextCourseId && nextSessionId ? "loading" : "idle");
       setMessages([]);
       setSource(undefined);
       setCitationNotice(undefined);
@@ -203,9 +204,13 @@ export function CourseQaPage() {
     }
     if (skipNextReloadSessionRef.current === sessionId) {
       skipNextReloadSessionRef.current = "";
+      if (lease.isCurrent()) setSessionTurnStatus("idle");
       return;
     }
-    if (currentRequest.current?.sessionId === sessionId) return;
+    if (currentRequest.current?.sessionId === sessionId) {
+      if (lease.isCurrent()) setSessionTurnStatus("idle");
+      return;
+    }
     const ownsSession = () => lease.isCurrent() && courseId === courseIdRef.current && sessionId === sessionIdRef.current;
     let stopPolling: (() => void) | undefined;
     const leaveMissingSession = (error: unknown) => {
@@ -330,6 +335,7 @@ export function CourseQaPage() {
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
     currentRequest.current = request;
+    const lease = streamGate.current.begin();
     sessionGate.current.invalidate();
     setInput("");
     setRunNotice(undefined);
@@ -354,7 +360,6 @@ export function CourseQaPage() {
           return;
         }
       }
-      const lease = streamGate.current.begin();
       setMessages((items) => [...items, { id: userId, role: "user", content: question }, { id: assistantId, role: "assistant", content: "", steps: [] }]);
       const response = await apiFetch(`/api/courses/${request.courseId}/qa/sessions/${request.sessionId}/messages/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question, allowWebSearch }), signal: request.controller.signal });
       if (!ownsRequest(request)) return;
@@ -427,8 +432,8 @@ export function CourseQaPage() {
         currentRequest.current = undefined;
         setStreamingMessageId(undefined);
       }
-      if (request.courseId === courseIdRef.current && request.sessionId === sessionIdRef.current && request.sessionId) {
-        setSessionTurnStatus("loading");
+      if (lease.isCurrent() && request.courseId === courseIdRef.current && request.sessionId === sessionIdRef.current) {
+        setSessionTurnStatus("idle");
       }
     }
   };

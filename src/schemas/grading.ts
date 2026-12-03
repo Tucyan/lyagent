@@ -138,15 +138,47 @@ export const AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD = 0.85;
 export const AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD = 0.7;
 export const AUTO_CONFIRM_REVIEW_NOTE = "高置信度自动复核确认（整体置信度 ≥ 85%，无待教师回答或人工复核事项）";
 
+export function normalizeAutoConfirmThreshold(
+  value: number | undefined,
+  fallback: number,
+  label: string,
+): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new GradingResultValidationError(`${label} must be between 0 and 1`);
+  }
+  return Math.round(value * 10_000) / 10_000;
+}
+
+export function formatAutoConfirmReviewNote(
+  overallThreshold = AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
+  minimumThreshold = AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+): string {
+  const overall = normalizeAutoConfirmThreshold(overallThreshold, AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD, "overallThreshold");
+  const minimum = normalizeAutoConfirmThreshold(minimumThreshold, AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD, "minimumThreshold");
+  if (
+    overall === AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD
+    && minimum === AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD
+  ) {
+    return AUTO_CONFIRM_REVIEW_NOTE;
+  }
+  return `高置信度自动复核确认（整体置信度 ≥ ${Math.round(overall * 100)}%，单项 ≥ ${Math.round(minimum * 100)}%，无待教师回答或人工复核事项）`;
+}
+
 export function isHighConfidenceAutoConfirmEligible(
   result: GradingResult,
-  input: { gradingStatus?: string | undefined; threshold?: number | undefined } = {},
+  input: {
+    gradingStatus?: string | undefined;
+    threshold?: number | undefined;
+    minimumThreshold?: number | undefined;
+  } = {},
 ): boolean {
   if (input.gradingStatus === "waiting_for_teacher") return false;
   if (result.review.requiresReview || result.review.reasons.length > 0) return false;
   if (result.decisions.warnings.length > 0) return false;
   if (result.confidence.lowCount > 0) return false;
-  if (result.confidence.minimum < AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD) return false;
+  const minimumThreshold = input.minimumThreshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD;
+  if (result.confidence.minimum < minimumThreshold) return false;
   return result.confidence.overall >= (input.threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD);
 }
 

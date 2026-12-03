@@ -78,6 +78,8 @@ const createBatchSchema = z.object({
   rubricVersion: z.number().int().positive(),
   concurrency: z.number().int().min(1).max(8),
   autoConfirmHighConfidence: z.boolean().default(false),
+  autoConfirmOverallThreshold: z.number().min(0).max(1).optional(),
+  autoConfirmMinimumThreshold: z.number().min(0).max(1).optional(),
   sessionIds: z.array(z.string().uuid()).min(1).max(120),
 });
 const batchConfirmSchema = z.object({
@@ -95,6 +97,8 @@ const createBatchUploadSchema = z.object({
   rubricVersion: z.number().int().positive(),
   concurrency: z.number().int().min(1).max(8),
   autoConfirmHighConfidence: z.boolean().default(false),
+  autoConfirmOverallThreshold: z.number().min(0).max(1).optional(),
+  autoConfirmMinimumThreshold: z.number().min(0).max(1).optional(),
   items: z.array(z.object({ filename: z.string().trim().min(1).max(240) })).min(1).max(120),
 });
 const batchUploadIdentitySchema = z.object({
@@ -172,10 +176,14 @@ export function registerGradingApi(
     options.workspaceRoot,
     options.rubrics,
   );
+  let batchesRef: GradingBatchService | undefined;
   const results = new GradingResultService(
     options.workspaceRoot,
     sessions,
     options.rubrics,
+    {
+      resolveAutoConfirmConfig: (sessionId) => batchesRef?.autoConfirmConfigForSession(sessionId),
+    },
   );
 
   const fallback: PiAssignmentGrader = {
@@ -198,8 +206,23 @@ export function registerGradingApi(
       concurrency: 8,
       onDraftOutcome: async (sessionId, draftVersion) => {
         const session = await sessions.getSession(sessionId);
-        const enabled = batches.autoConfirmHighConfidenceForSession(sessionId) ?? session.autoConfirmHighConfidence;
-        if (enabled) await results.tryAutoConfirm(sessionId, draftVersion);
+        const batchConfig = batches.autoConfirmConfigForSession(sessionId);
+        const enabled = batchConfig ? batchConfig.enabled : session.autoConfirmHighConfidence;
+        if (enabled) {
+          await results.tryAutoConfirm(
+            sessionId,
+            draftVersion,
+            batchConfig
+              ? {
+                  overallThreshold: batchConfig.overallThreshold,
+                  minimumThreshold: batchConfig.minimumThreshold,
+                }
+              : {
+                  overallThreshold: session.autoConfirmOverallThreshold,
+                  minimumThreshold: session.autoConfirmMinimumThreshold,
+                },
+          );
+        }
       },
     },
   );
@@ -243,6 +266,7 @@ export function registerGradingApi(
       } : undefined;
     },
   });
+  batchesRef = batches;
   const csv = new GradingCsvExportService(sessions, results, options.rubrics, batches);
   const conversions = options.conversionClient
     ? new SubmissionConversionService(
@@ -304,8 +328,8 @@ export function registerGradingApi(
       limits: {
         files: 101,
         fileSize: 10 * 1024 * 1024,
-        fields: 12,
-        parts: 113,
+        fields: 16,
+        parts: 117,
       },
     });
 
@@ -590,6 +614,8 @@ export function registerGradingApi(
           submissionTitle: z.string().trim().max(200).default(""),
           autoStartAfterConversion: z.enum(["true", "false"]).default("false"),
           autoConfirmHighConfidence: z.enum(["true", "false"]).default("false"),
+          autoConfirmOverallThreshold: z.coerce.number().min(0).max(1).optional(),
+          autoConfirmMinimumThreshold: z.coerce.number().min(0).max(1).optional(),
         })
         .parse(fields);
       let assetManifest: string[] = [];
@@ -654,6 +680,12 @@ export function registerGradingApi(
           originalFilename: upload.filename,
           autoStartAfterConversion: values.autoStartAfterConversion === "true",
           autoConfirmHighConfidence: values.autoConfirmHighConfidence === "true",
+          ...(values.autoConfirmOverallThreshold !== undefined
+            ? { autoConfirmOverallThreshold: values.autoConfirmOverallThreshold }
+            : {}),
+          ...(values.autoConfirmMinimumThreshold !== undefined
+            ? { autoConfirmMinimumThreshold: values.autoConfirmMinimumThreshold }
+            : {}),
           converterAvailable: Boolean(conversions),
           revisionAssets: assetUploads.map((asset, index) => ({
             path: assetManifest[index]!,
@@ -680,11 +712,14 @@ export function registerGradingApi(
       });
       return Promise.all(
         list.map(async (session) => {
-          if (session.gradingStatus !== "confirmed") return session;
+          const owningBatchId = batches.owningBatchId(session.id) ?? null;
+          if (session.gradingStatus !== "confirmed") {
+            return { ...session, owningBatchId };
+          }
           const confirmed = await results.readConfirmedResult(session.id, { repair: false }).catch(() => undefined);
           return confirmed
-            ? { ...session, confirmationMode: confirmed.confirmationMode ?? ("manual" as const) }
-            : session;
+            ? { ...session, owningBatchId, confirmationMode: confirmed.confirmationMode ?? ("manual" as const) }
+            : { ...session, owningBatchId };
         }),
       );
     });

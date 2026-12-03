@@ -485,3 +485,73 @@ it("hides stop button immediately on final and applies session_title even if ser
   expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("服务端生成标题");
   await act(async () => sidebar.resolve(Response.json([])));
 });
+
+it("re-enables the composer immediately after a streamed follow-up turn completes so the user can ask again without refreshing", async () => {
+  let turn = 0;
+  const firstStream = sse("run-follow-1");
+  const secondStream = sse("run-follow-2");
+  const fetchMock = await mount({
+    getStream: () => (++turn === 1 ? firstStream.response : secondStream.response),
+  });
+
+  await typeQuestion("第一轮追问");
+  await button("发送");
+  expect(input().disabled).toBe(true);
+
+  await act(async () => firstStream.finish("final", { answer: "第一轮追问回答" }));
+  expect(conversation()).toContain("第一轮追问回答");
+  expect(input().disabled).toBe(false);
+  expect(input().placeholder).toBe("输入你的课程问题");
+
+  await typeQuestion("第二轮追问");
+  await button("发送");
+  await act(async () => secondStream.finish("final", { answer: "第二轮追问回答" }));
+  expect(conversation()).toContain("第二轮追问回答");
+  expect(input().disabled).toBe(false);
+  expect(fetchMock.mock.calls.filter(([url]) => url === streamUrl)).toHaveLength(2);
+});
+
+it("keeps the composer enabled after creating a brand-new conversation and receiving its first final answer", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+  window.history.replaceState(null, "", "/qa?course=course-one");
+  const firstStream = sse("run-new-1");
+  const secondStream = sse("run-new-2");
+  let streamTurn = 0;
+  const fetchMock = vi.fn(async (inputArg: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(inputArg);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/model") return Response.json({ configured: true });
+    if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
+    if (url === "/api/courses/course-one/qa/sessions" && (!init?.method || init.method === "GET")) {
+      return Response.json([]);
+    }
+    if (url === "/api/courses/course-one/qa/sessions" && init?.method === "POST") {
+      return Response.json({ id: "session-new-chat", releaseId: "active", messages: [] }, { status: 201 });
+    }
+    if (url === "/api/courses/course-one/qa/sessions/session-new-chat/messages/stream" && init?.method === "POST") {
+      return ++streamTurn === 1 ? firstStream.response : secondStream.response;
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(createElement(CourseQaPage)));
+
+  await typeQuestion("新对话首轮问题");
+  await button("发送");
+  await act(async () => firstStream.finish("final", { answer: "新对话首轮回答", title: "新对话标题" }));
+
+  expect(conversation()).toContain("新对话首轮回答");
+  expect(input().disabled).toBe(false);
+  expect(input().placeholder).toBe("输入你的课程问题");
+
+  await typeQuestion("紧接着追问");
+  await button("发送");
+  await act(async () => secondStream.finish("final", { answer: "紧接着的回答" }));
+  expect(conversation()).toContain("紧接着的回答");
+  expect(input().disabled).toBe(false);
+  expect(streamTurn).toBe(2);
+});

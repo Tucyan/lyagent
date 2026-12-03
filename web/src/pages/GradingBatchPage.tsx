@@ -30,6 +30,15 @@ import {
 } from "./grading-batch-page-model";
 import { pickPreferredExportRubric } from "./grading-export-page-model";
 import { buildAssetManifest } from "./grading-page-model";
+import {
+  HighConfidenceAutoConfirmControl,
+  readInitialAutoConfirmControlState,
+  type AutoConfirmControlState,
+} from "../components/grading/HighConfidenceAutoConfirmControl";
+import {
+  ConverterOfflineNotice,
+  useConverterStatus,
+} from "../components/grading/ConverterOfflineNotice";
 
 type FrozenRubric = {
   assignmentId: string;
@@ -49,7 +58,7 @@ type BatchJob = {
 };
 type Batch = {
   id: string; title: string; assignmentId: string; rubricVersion: number; status: string;
-  concurrency: number; autoConfirmHighConfidence?: boolean; totalJobs: number; counts: BatchJobCounts; jobs?: BatchJob[];
+  concurrency: number; autoConfirmHighConfidence?: boolean; autoConfirmOverallThreshold?: number; autoConfirmMinimumThreshold?: number; totalJobs: number; counts: BatchJobCounts; jobs?: BatchJob[];
 };
 type BatchUploadItem = {
   id: string; filename: string; status: string; studentName?: string; studentNumber?: string;
@@ -57,7 +66,7 @@ type BatchUploadItem = {
 };
 type BatchUpload = {
   id: string; title: string; assignmentId: string; rubricVersion: number; concurrency: number;
-  autoConfirmHighConfidence?: boolean; status: string; committedBatchId?: string; items: BatchUploadItem[];
+  autoConfirmHighConfidence?: boolean; autoConfirmOverallThreshold?: number; autoConfirmMinimumThreshold?: number; status: string; committedBatchId?: string; items: BatchUploadItem[];
 };
 
 const DRAFT_STORAGE_KEY = "batch-grading-upload-draft";
@@ -98,8 +107,8 @@ export function GradingBatchPage() {
   const [renameError, setRenameError] = useState("");
   const [renamingBatch, setRenamingBatch] = useState(false);
   const [concurrency, setConcurrency] = useState(4);
-  const [autoConfirmHighConfidence, setAutoConfirmHighConfidence] = useState(
-    () => localStorage.getItem("batch-auto-confirm") === "true",
+  const [autoConfirmState, setAutoConfirmState] = useState<AutoConfirmControlState>(
+    () => readInitialAutoConfirmControlState("batch-auto-confirm"),
   );
   const [notice, setNotice] = useState("正在加载批次…");
   const [busy, setBusy] = useState(false);
@@ -398,10 +407,19 @@ export function GradingBatchPage() {
       const draft = await api<BatchUpload>("/api/grading/batch-uploads", {
         method: "POST",
         body: JSON.stringify({
-          title, assignmentId: selectedRubric.assignmentId, rubricVersion: selectedRubric.version,
-          concurrency, autoConfirmHighConfidence, items: files.map(({ name }) => ({ filename: name })),
+          title,
+          assignmentId: selectedRubric.assignmentId,
+          rubricVersion: selectedRubric.version,
+          concurrency,
+          autoConfirmHighConfidence: autoConfirmState.enabled,
+          autoConfirmOverallThreshold: autoConfirmState.overallThreshold,
+          autoConfirmMinimumThreshold: autoConfirmState.minimumThreshold,
+          items: files.map(({ name }) => ({ filename: name })),
         }),
       });
+      if (autoConfirmState.customSavedEnabled && autoConfirmState.applyMode === "once") {
+        setAutoConfirmState(readInitialAutoConfirmControlState("batch-auto-confirm"));
+      }
       uploadDraftIdRef.current.set(draft.id);
       setUploadDraft(draft);
       localStorage.setItem(batchDraftStorageKey(activeCourseId), draft.id);
@@ -666,6 +684,7 @@ export function GradingBatchPage() {
   const draftReadyCount = uploadDraft ? uploadDraft.items.filter(({ status }) => status === "ready").length : 0;
   const draftPendingCount = uploadDraft ? uploadDraft.items.length - draftReadyCount : 0;
   const showGuidedCreate = !uploadDraft && (creatingBatch || !detail);
+  const converterStatus = useConverterStatus(showGuidedCreate);
   const step1Done = Boolean(selectedRubric);
   const step2Done = files.length >= 1 && files.length <= 120;
 
@@ -769,32 +788,27 @@ export function GradingBatchPage() {
             <p className="batch-naming-hint">
               推荐文件命名格式：<code>学号_姓名_作业名.docx</code>（例如 <code>20230105_陈七_需求分析报告.docx</code>）。若文件名缺少学号或姓名，系统将自动读取正文补充识别。
             </p>
+            <ConverterOfflineNotice
+              status={converterStatus}
+              selectedFilenames={files.map((file) => file.name)}
+              mode="batch"
+            />
           </section>
 
           <section className="batch-step-block compact">
             <label className="batch-title-field">批次名称<input value={title} maxLength={120} onChange={(event) => { setTitle(event.target.value); setTitleManuallyEdited(true); }} placeholder="例如：2026 春季班第一次作业" /></label>
             <details className="batch-advanced-options">
-              <summary>更多设置（并发数：{concurrency}{autoConfirmHighConfidence ? " · 高置信度自动确认" : ""}{assetFiles.length ? ` · 已选 ${assetFiles.length} 个图片附件` : ""}）</summary>
+              <summary>更多设置（并发数：{concurrency}{autoConfirmState.enabled ? ` · 高置信度自动确认（≥ ${Math.round(autoConfirmState.overallThreshold * 100)}%）` : ""}{assetFiles.length ? ` · 已选 ${assetFiles.length} 个图片附件` : ""}）</summary>
               <div className="batch-advanced-grid">
                 <label>同时批改并发数<select aria-label="并发数" value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))}>{[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value}>{value}</option>)}</select></label>
                 <label className="batch-file-input">Markdown 共享 assets 目录（可选）<input aria-label="选择共享 assets 目录" type="file" multiple {...({ webkitdirectory: "" } as object)} onChange={(event) => setAssetFiles(Array.from(event.target.files ?? []))} /><span>{assetFiles.length ? `已选择 ${assetFiles.length} 个附件` : "仅 Markdown 引用本地图片时需要选择"}</span></label>
-                <label className="inline-check inline-check-with-hint batch-auto-confirm-check">
-                  <input
-                    type="checkbox"
-                    checked={autoConfirmHighConfidence}
-                    onChange={(event) => {
-                      const checked = event.target.checked;
-                      setAutoConfirmHighConfidence(checked);
-                      localStorage.setItem("batch-auto-confirm", String(checked));
-                    }}
-                  />
-                  <span>
-                    <strong>高置信度结果自动复核确认</strong>
-                    <small>
-                      作用于本批次全部作业：整体置信度 ≥ 85%、单项 ≥ 70%、无低置信度项、无复核提示或警告且未等待教师回答时自动确认。
-                    </small>
-                  </span>
-                </label>
+                <HighConfidenceAutoConfirmControl
+                  scopeHintPrefix="作用于本批次全部作业："
+                  enabledStorageKey="batch-auto-confirm"
+                  value={autoConfirmState}
+                  onChange={setAutoConfirmState}
+                  className="batch-auto-confirm-check"
+                />
               </div>
             </details>
           </section>
@@ -805,7 +819,7 @@ export function GradingBatchPage() {
           </footer>
         </form>}
         {uploadDraft && <section className="batch-detail">
-          <header><div><p className="eyebrow">可恢复上传草稿{uploadDraft.autoConfirmHighConfidence ? " · 已启用高置信度自动确认（≥ 85%）" : ""}</p><h2>{uploadDraft.title}</h2><p>每份文件独立处理；补填身份或替换失败项不会丢失其他已就绪的报告。</p></div><strong>{draftReadyCount}/{uploadDraft.items.length}</strong></header>
+          <header><div><p className="eyebrow">可恢复上传草稿{uploadDraft.autoConfirmHighConfidence ? ` · 已启用高置信度自动确认（≥ ${Math.round((uploadDraft.autoConfirmOverallThreshold ?? 0.85) * 100)}%）` : ""}</p><h2>{uploadDraft.title}</h2><p>每份文件独立处理；补填身份或替换失败项不会丢失其他已就绪的报告。</p></div><strong>{draftReadyCount}/{uploadDraft.items.length}</strong></header>
           {uploadErrors.length > 0 && <div className="batch-error-summary" role="alert">
             <div><strong>部分文件上传需要处理（{uploadErrors.length}）</strong><button type="button" onClick={() => setUploadErrors([])}>收起</button></div>
             <ul>{uploadErrors.slice(0, 5).map((item, idx) => <li key={idx}>{item}</li>)}</ul>
@@ -822,7 +836,7 @@ export function GradingBatchPage() {
           })}</tbody></table></div>
         </section>}
         {!uploadDraft && !showGuidedCreate && detail && <section className="batch-detail">
-          <header><div><p className="eyebrow">{batchStatusLabel(detail.status)}</p><h2>{detail.title}</h2><p>并发 {detail.concurrency}{detail.autoConfirmHighConfidence ? " · 已开启高置信度自动确认（≥ 85%）" : ""} · {progress?.settled}/{detail.totalJobs} 已结束本轮处理</p></div><strong>{progress?.percent}%</strong></header>
+          <header><div><p className="eyebrow">{batchStatusLabel(detail.status)}</p><h2>{detail.title}</h2><p>并发 {detail.concurrency}{detail.autoConfirmHighConfidence ? ` · 已开启高置信度自动确认（≥ ${Math.round((detail.autoConfirmOverallThreshold ?? 0.85) * 100)}%）` : ""} · {progress?.settled}/{detail.totalJobs} 已结束本轮处理</p></div><strong>{progress?.percent}%</strong></header>
           <div className="batch-progress"><i style={{ width: `${progress?.percent ?? 0}%` }} /></div>
           <div className="batch-controls">
             {actions?.canStart && <button className="primary-button" disabled={busy} onClick={() => void command("start")}>启动批改</button>}

@@ -62,4 +62,13 @@ describe("grading page state synchronization", () => {
     expect(styles).toMatch(/\.grading-preview-toolbar button\s*\{[^}]*margin:\s*0/s);
     expect(polish).toMatch(/\.grading-fullscreen-title\s*\{[^}]*align-items:\s*center/s);
   });
+
+  it("uses clear copy-based revision button labels in single-grading UI", async () => {
+    const source = await readFile(path.resolve("web", "src", "pages", "GradingPage.tsx"), "utf8");
+
+    expect(source).toContain("创建副本重批");
+    expect(source).toContain("创建副本以编辑");
+    expect(source).not.toContain("创建结果修订");
+    expect(source).not.toContain("创建提交修订");
+  });
 });

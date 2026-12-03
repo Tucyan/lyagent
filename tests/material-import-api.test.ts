@@ -433,6 +433,17 @@ describe("material import API", () => {
       expect(mdConverted.json()).toEqual({
         files: [{ relativePath: "notes.markdown", content: "# 扩展名测试\n内容" }],
       });
+
+      const invalidRename = await app.inject({
+        method: "PATCH",
+        url: `/api/courses/${course.id}/imports/${caseImport.id}/tree`,
+        payload: {
+          expectedVersion: caseImport.draftVersion,
+          operations: [{ type: "rename", path: existingPath, name: "no-extension" }],
+        },
+      });
+      expect(invalidRename.statusCode).toBe(422);
+      expect(invalidRename.json()).toMatchObject({ code: "KNOWLEDGE_DOCUMENT_PATH_INVALID" });
     } finally {
       await app.close();
     }

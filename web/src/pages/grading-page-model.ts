@@ -374,7 +374,8 @@ export function gradingSessionCompactStatus(session: {
 }): { label: string; tone: GradingCompactStatusTone } {
   if (session.conversionStatus === "conversion_failed") return { label: "转换失败", tone: "error" };
   if (session.conversionStatus === "waiting_for_converter") return { label: "等待转换", tone: "warn" };
-  if (session.conversionStatus === "queued" || session.conversionStatus === "converting") return { label: "转换中", tone: "info" };
+  if (session.conversionStatus === "queued") return { label: "排队转换", tone: "info" };
+  if (session.conversionStatus === "running" || session.conversionStatus === "converting") return { label: "转换中", tone: "info" };
   if (session.gradingStatus === "failed") return { label: "批改失败", tone: "error" };
   if (session.gradingStatus === "confirmed") {
     return session.confirmationMode === "auto"
@@ -440,10 +441,18 @@ export function filterGradingSessions<
     title: string;
     conversionStatus: string;
     gradingStatus: string;
+    owningBatchId?: string | null;
   },
->(sessions: T[], status: GradingSessionFilterStatus, query: string): T[] {
+>(
+  sessions: T[],
+  status: GradingSessionFilterStatus,
+  query: string,
+  options?: { hideBatchSessions?: boolean },
+): T[] {
   const normalized = query.trim().toLowerCase();
+  const hideBatchSessions = Boolean(options?.hideBatchSessions);
   return sessions.filter((session) => {
+    if (hideBatchSessions && Boolean(session.owningBatchId)) return false;
     const isAttention =
       session.conversionStatus === "conversion_failed" ||
       session.gradingStatus === "failed";

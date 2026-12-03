@@ -220,14 +220,15 @@ describe("UX value-directness & friction fixes", () => {
     expect(exportPage).toContain("最高分");
 
     const sampleSessions = [
-      { id: "s1", studentName: "张三", studentNumber: "202401", title: "栈作业", conversionStatus: "ready", gradingStatus: "draft_ready" },
-      { id: "s2", studentName: "李四", studentNumber: "202402", title: "队列作业", conversionStatus: "ready", gradingStatus: "confirmed" },
+      { id: "s1", studentName: "张三", studentNumber: "202401", title: "栈作业", conversionStatus: "ready", gradingStatus: "draft_ready", owningBatchId: null },
+      { id: "s2", studentName: "李四", studentNumber: "202402", title: "队列作业", conversionStatus: "ready", gradingStatus: "confirmed", owningBatchId: "batch-1" },
       { id: "s3", studentName: "王五", studentNumber: "202403", title: "树作业", conversionStatus: "conversion_failed", gradingStatus: "not_started" },
     ];
     expect(filterGradingSessions(sampleSessions, "all", "202401").map((s) => s.id)).toEqual(["s1"]);
     expect(filterGradingSessions(sampleSessions, "confirmed", "").map((s) => s.id)).toEqual(["s2"]);
     expect(filterGradingSessions(sampleSessions, "attention", "").map((s) => s.id)).toEqual(["s3"]);
     expect(filterGradingSessions(sampleSessions, "pending", "").map((s) => s.id)).toEqual(["s1"]);
+    expect(filterGradingSessions(sampleSessions, "all", "", { hideBatchSessions: true }).map((s) => s.id)).toEqual(["s1", "s3"]);
   });
 
   it("renders the independent CSV export workspace as a two-column layout with visible scrollable preview table", () => {

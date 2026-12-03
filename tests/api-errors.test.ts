@@ -46,7 +46,7 @@ describe("API error presentation", () => {
     expect(error.message).toContain("请");
   });
 
-  it.each(["INTERNAL_ERROR", "GRADING_CONFLICT", "KNOWLEDGE_ERROR", "NEW_UNKNOWN_ERROR"])("does not expose provider or filesystem details for %s", async (code) => {
+  it.each(["INTERNAL_ERROR", "GRADING_CONFLICT", "KNOWLEDGE_ERROR", "KNOWLEDGE_DOCUMENT_PATH_INVALID", "KNOWLEDGE_DUPLICATE_PATH", "KNOWLEDGE_LAST_DOCUMENT", "NEW_UNKNOWN_ERROR"])("does not expose provider or filesystem details for %s", async (code) => {
     const error = await apiErrorFromResponse(new Response(JSON.stringify({ code, message: "socket ECONNRESET C:\\private\\key.txt SECRET" }), { status: 500 }));
     expect(error.message).not.toMatch(/ECONNRESET|private|SECRET|INTERNAL_ERROR|GRADING_CONFLICT/);
     expect(error.message).toContain("请");

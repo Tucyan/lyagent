@@ -469,4 +469,164 @@ describe("High-confidence auto-confirm", () => {
       sessions.close();
     }
   });
+
+  it("enforces custom overall and minimum confidence thresholds on sessions and batches", async () => {
+    const baseResult: GradingResult = {
+      schemaVersion: "1.0",
+      mode: "deductive",
+      submissionHash: "a".repeat(64),
+      score: { earned: 100, possible: 100 },
+      confidence: { overall: 0.9, minimum: 0.78, lowCount: 0 },
+      review: { requiresReview: false, reasons: [] },
+      decisions: makeDraft(0.9),
+    };
+
+    expect(isHighConfidenceAutoConfirmEligible(baseResult, { threshold: 0.9, minimumThreshold: 0.78 })).toBe(true);
+    expect(isHighConfidenceAutoConfirmEligible(baseResult, { threshold: 0.92, minimumThreshold: 0.7 })).toBe(false);
+    expect(isHighConfidenceAutoConfirmEligible(baseResult, { threshold: 0.85, minimumThreshold: 0.8 })).toBe(false);
+
+    const root = await mkdtemp(path.join(os.tmpdir(), "grading-auto-confirm-custom-"));
+    roots.push(root);
+    const rubrics = new RubricService(root);
+    const assignment = await rubrics.createAssignment({
+      courseId: "11111111-1111-4111-8111-111111111111",
+      title: "自定义阈值报告",
+      totalScore: 100,
+      requirements: "评分",
+      sources: [],
+    });
+    await rubrics.selectMode(assignment.id, "deductive");
+    await rubrics.createDraft(assignment.id, {
+      schemaVersion: "1.0",
+      mode: "deductive",
+      totalScore: 100,
+      overlapGroups: [],
+      rules: [
+        { id: "missing", name: "缺失内容", condition: "内容缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true },
+      ],
+    });
+    const frozen = await rubrics.freeze(assignment.id, 1, []);
+    const source = path.join(root, "report.md");
+    await writeFile(source, "# 报告\n\n内容完整\n", "utf8");
+
+    const app = Fastify();
+    const control = registerGradingApi(app, {
+      workspaceRoot: root,
+      rubrics,
+      gradingAgentFactory(sessionId, runId, { results }) {
+        return {
+          async run() {
+            const draft = await results.submitDraft(sessionId, 0, makeDraft(0.88), { type: "agent", id: runId });
+            return { kind: "draft", draft };
+          },
+        };
+      },
+    });
+    app.addHook("onClose", () => control.close());
+
+    try {
+      const multipartBoundary = "----customThresholdBoundary";
+      const buildMultipart = (fields: Record<string, string>, fileName: string, content: string) => {
+        const chunks: string[] = [];
+        for (const [key, value] of Object.entries(fields)) {
+          chunks.push(`--${multipartBoundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`);
+        }
+        chunks.push(
+          `--${multipartBoundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: text/markdown\r\n\r\n${content}\r\n--${multipartBoundary}--\r\n`,
+        );
+        return Buffer.from(chunks.join(""), "utf8");
+      };
+
+      // Session 1: threshold 90% -> 0.88 draft should NOT auto-confirm
+      const resStrict = await app.inject({
+        method: "POST",
+        url: "/api/grading/sessions",
+        headers: { "content-type": `multipart/form-data; boundary=${multipartBoundary}` },
+        payload: buildMultipart({
+          assignmentId: assignment.id,
+          rubricVersion: String(frozen.version),
+          studentName: "严苛学生",
+          studentNumber: "20262001",
+          submissionTitle: "作业一",
+          autoStartAfterConversion: "false",
+          autoConfirmHighConfidence: "true",
+          autoConfirmOverallThreshold: "0.9",
+          autoConfirmMinimumThreshold: "0.8",
+        }, "20262001_严苛学生_作业一.md", "# 报告\n\n内容完整\n"),
+      });
+      expect(resStrict.statusCode, resStrict.body).toBe(201);
+      const strictSession = resStrict.json();
+      expect(strictSession.autoConfirmOverallThreshold).toBe(0.9);
+      expect(strictSession.autoConfirmMinimumThreshold).toBe(0.8);
+
+      const strictRun = await app.inject({ method: "POST", url: `/api/grading/sessions/${strictSession.id}/runs`, payload: {} });
+      expect(strictRun.statusCode).toBe(202);
+      await expect.poll(async () => (await app.inject({ url: `/api/grading/sessions/${strictSession.id}` })).json().gradingStatus).toBe("draft_ready");
+
+      // Session 2: threshold 80% / 75% -> 0.88 draft SHOULD auto-confirm with custom note
+      const resRelaxed = await app.inject({
+        method: "POST",
+        url: "/api/grading/sessions",
+        headers: { "content-type": `multipart/form-data; boundary=${multipartBoundary}` },
+        payload: buildMultipart({
+          assignmentId: assignment.id,
+          rubricVersion: String(frozen.version),
+          studentName: "宽松学生",
+          studentNumber: "20262002",
+          submissionTitle: "作业二",
+          autoStartAfterConversion: "false",
+          autoConfirmHighConfidence: "true",
+          autoConfirmOverallThreshold: "0.8",
+          autoConfirmMinimumThreshold: "0.75",
+        }, "20262002_宽松学生_作业二.md", "# 报告\n\n内容完整\n"),
+      });
+      expect(resRelaxed.statusCode, resRelaxed.body).toBe(201);
+      const relaxedRun = await app.inject({ method: "POST", url: `/api/grading/sessions/${resRelaxed.json().id}/runs`, payload: {} });
+      expect(relaxedRun.statusCode).toBe(202);
+      await expect.poll(async () => (await app.inject({ url: `/api/grading/sessions/${resRelaxed.json().id}` })).json().gradingStatus).toBe("confirmed");
+      const relaxedDetail = (await app.inject({ url: `/api/grading/sessions/${resRelaxed.json().id}` })).json();
+      expect(relaxedDetail.confirmed.confirmationMode).toBe("auto");
+      expect(relaxedDetail.confirmed.reviewNote).toContain("80%");
+
+      // Batch with custom overall threshold 0.9 -> 0.88 draft stays needs_review
+      const resBatchSession = await app.inject({
+        method: "POST",
+        url: "/api/grading/sessions",
+        headers: { "content-type": `multipart/form-data; boundary=${multipartBoundary}` },
+        payload: buildMultipart({
+          assignmentId: assignment.id,
+          rubricVersion: String(frozen.version),
+          studentName: "批次学生",
+          studentNumber: "20262003",
+          submissionTitle: "作业三",
+          autoStartAfterConversion: "false",
+          autoConfirmHighConfidence: "false",
+        }, "20262003_批次学生_作业三.md", "# 报告\n\n内容完整\n"),
+      });
+      expect(resBatchSession.statusCode).toBe(201);
+
+      const createdBatch = await app.inject({
+        method: "POST",
+        url: "/api/grading/batches",
+        payload: {
+          title: "自定义阈值批次",
+          assignmentId: assignment.id,
+          rubricVersion: frozen.version,
+          concurrency: 1,
+          autoConfirmHighConfidence: true,
+          autoConfirmOverallThreshold: 0.9,
+          autoConfirmMinimumThreshold: 0.8,
+          sessionIds: [resBatchSession.json().id],
+        },
+      });
+      expect(createdBatch.statusCode, createdBatch.body).toBe(201);
+      expect(createdBatch.json().autoConfirmOverallThreshold).toBe(0.9);
+      expect(createdBatch.json().autoConfirmMinimumThreshold).toBe(0.8);
+
+      await app.inject({ method: "POST", url: `/api/grading/batches/${createdBatch.json().id}/start` });
+      await expect.poll(async () => (await app.inject({ url: `/api/grading/batches/${createdBatch.json().id}` })).json().jobs[0]?.status).toBe("needs_review");
+    } finally {
+      await app.close();
+    }
+  });
 });

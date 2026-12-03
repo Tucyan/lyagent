@@ -632,6 +632,9 @@ describe("grading API", () => {
     const preserved = await app.inject({ method: "GET", url: `/api/grading/sessions/${sessionIds[0]}` });
     expect(preserved.statusCode, preserved.body).toBe(200);
     expect(preserved.json().owningBatchId).toBe(batch.id);
+    const listedWithBatch = await app.inject({ method: "GET", url: `/api/grading/sessions?assignmentId=${assignmentId}&rubricVersion=1` });
+    expect(listedWithBatch.statusCode).toBe(200);
+    expect(listedWithBatch.json().find((item: { id: string }) => item.id === sessionIds[0])?.owningBatchId).toBe(batch.id);
     expect(preserved.json().submission.markdown).toContain("合成正文");
     const reservationDb = new Database(path.join(root, "grading.sqlite"));
     reservationDb.prepare("UPDATE grading_batch_jobs SET status = 'cancelled' WHERE session_id = ?").run(sessionIds[0]);

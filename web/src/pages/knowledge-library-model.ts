@@ -83,6 +83,18 @@ export function groupTreeEntries<T extends KnowledgeTreeItem>(entries: readonly 
   return groups;
 }
 
+export function validateDraftRenameFilename(rawName: string): string | undefined {
+  const trimmed = rawName.trim();
+  if (!trimmed) return "请输入新文件名。";
+  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes(":") || trimmed === "." || trimmed === "..") {
+    return "文件名不能包含路径分隔符或特殊路径字符；如需调整目录请使用「移动」。";
+  }
+  if (!/\.(?:md|markdown)$/i.test(trimmed) || trimmed.toLowerCase() === ".md" || trimmed.toLowerCase() === ".markdown") {
+    return "文件名必须以 .md 结尾（例如：lecture-01.md）。";
+  }
+  return undefined;
+}
+
 export function normalizeKnowledgePath(rawPath: string): string {
   return rawPath.replaceAll("\\", "/").replace(/^\/+/, "");
 }
