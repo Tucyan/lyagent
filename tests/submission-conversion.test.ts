@@ -558,4 +558,45 @@ describe("SubmissionConversionService", () => {
     expect(process).toHaveBeenCalledWith(session.id);
     sessions.close();
   });
+
+  it("completes a legacy queued image submission directly without invoking the external converter", async () => {
+    const { root, sessions, session } = await setup();
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7]);
+    const submissionDir = path.join(root, "assignments", session.assignmentId, "submissions", session.batchId, session.studentKey);
+    await writeFile(path.join(submissionDir, "original", "submission.png"), pngBytes);
+    await writeFile(
+      path.join(submissionDir, "metadata.json"),
+      JSON.stringify({
+        sessionId: session.id,
+        assignmentId: session.assignmentId,
+        batchId: session.batchId,
+        studentKey: session.studentKey,
+        originalFilename: "legacy-diagram.png",
+        storedOriginal: "original/submission.png",
+        originalHash: "0".repeat(64),
+        size: pngBytes.byteLength,
+        assets: [],
+        createdAt: "2026-08-04T10:00:00.000Z",
+      }, null, 2),
+      "utf8",
+    );
+    const submit = vi.fn();
+    const conversion = new SubmissionConversionService(sessions, {
+      health: vi.fn(),
+      submit,
+      status: vi.fn(),
+      result: vi.fn(),
+    });
+
+    await conversion.process(session.id);
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(await sessions.getSession(session.id)).toMatchObject({
+      conversionStatus: "ready",
+      submissionVersion: 1,
+    });
+    expect(await sessions.readSubmission(session.id)).toContain("assets/original.png");
+    expect(await sessions.readSubmissionAsset(session.id, "assets/original.png")).toEqual(pngBytes);
+    sessions.close();
+  });
 });

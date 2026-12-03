@@ -171,7 +171,7 @@ export function KnowledgeDraftWorkspace({
                   }}
                 >
                   <strong>AI 重新整理目录</strong>
-                  <small>按原始上传文件重新规划章节，可能覆盖手动调整</small>
+                  <small>基于当前已保存正文重新规划目录，会重置手动目录调整</small>
                 </button>
                 <div className="kl-dropdown-divider" role="separator" />
                 <button

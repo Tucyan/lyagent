@@ -825,4 +825,34 @@ describe("GradingSessionService", () => {
     });
     service.close();
   });
+
+  it("imports direct image submissions without a document converter and preserves the original asset", async () => {
+    const { root, assignment, frozen, service } = await setup();
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6]);
+    const source = path.join(root, "diagram.png");
+    await writeFile(source, pngBytes);
+
+    const session = await service.createSession({
+      assignmentId: assignment.id,
+      rubricVersion: frozen.version,
+      studentName: "张晓明",
+      studentNumber: "20260001",
+      originalPath: source,
+      originalFilename: "20260001_张晓明_电路图.png",
+      autoStartAfterConversion: true,
+      converterAvailable: false,
+    });
+
+    expect(session).toMatchObject({
+      conversionStatus: "ready",
+      gradingStatus: "queued",
+      submissionVersion: 1,
+    });
+    const markdown = await service.readSubmission(session.id);
+    expect(markdown).toContain("assets/original.png");
+    const locked = await service.getLockedSubmission(session.id);
+    expect(locked.assetPaths).toEqual(["assets/original.png"]);
+    expect(await service.readSubmissionAsset(session.id, "assets/original.png")).toEqual(pngBytes);
+    service.close();
+  });
 });

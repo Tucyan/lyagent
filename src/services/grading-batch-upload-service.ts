@@ -541,7 +541,7 @@ export class GradingBatchUploadService {
             throw error;
           }
           const extension = path.extname(row.filename).toLowerCase();
-          if (![".md", ".markdown", ".txt"].includes(extension)) {
+          if (![".md", ".markdown", ".txt", ".png", ".jpg", ".jpeg"].includes(extension)) {
             this.updateStatus(row, "converting");
           }
           const reportPath = path.join(this.root, ...row.report_path.split("/"));

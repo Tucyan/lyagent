@@ -242,6 +242,7 @@ const supportedExtensions = new Set([
   ".md",
   ".txt",
 ]);
+const directImageExtensions = new Set([".png", ".jpg", ".jpeg"]);
 const submissionAssetExtensions = new Set([
   ".png",
   ".jpg",
@@ -249,6 +250,22 @@ const submissionAssetExtensions = new Set([
   ".gif",
   ".webp",
 ]);
+
+export function isDirectImageExtension(extension: string): boolean {
+  return directImageExtensions.has(extension.toLowerCase());
+}
+
+export function buildDirectImageSubmission(
+  extension: string,
+  bytes: Uint8Array,
+): { markdown: string; assets: Array<{ path: string; bytes: Uint8Array }> } {
+  const normalizedExt = extension.toLowerCase();
+  const assetPath = `assets/original${normalizedExt}`;
+  return {
+    markdown: `![学生原始提交图片](${assetPath})\n`,
+    assets: [{ path: assetPath, bytes }],
+  };
+}
 const maxSubmissionAssets = 100;
 const maxSubmissionAssetBytes = 10 * 1024 * 1024;
 const maxSubmissionAssetTotalBytes = 50 * 1024 * 1024;
@@ -347,15 +364,24 @@ export class GradingSessionService {
     const originalBytes = await readFile(input.originalPath);
     validateFileSignature(extension, originalBytes);
     const isPlainTextSubmission = extension === ".md" || extension === ".txt";
-    if (!isPlainTextSubmission && input.converterAvailable === false)
+    const isDirectImageSubmission = isDirectImageExtension(extension);
+    const isDirectSubmission = isPlainTextSubmission || isDirectImageSubmission;
+    if (!isDirectSubmission && input.converterAvailable === false)
       throw new SubmissionConverterNotConfiguredError();
-    const markdown = isPlainTextSubmission ? originalBytes.toString("utf8") : undefined;
-    const revisionAssets = extension === ".md" ? input.revisionAssets ?? [] : [];
+    const directImage = isDirectImageSubmission
+      ? buildDirectImageSubmission(extension, originalBytes)
+      : undefined;
+    const markdown = isPlainTextSubmission
+      ? originalBytes.toString("utf8")
+      : directImage?.markdown;
+    const directAssets = extension === ".md"
+      ? input.revisionAssets ?? []
+      : directImage?.assets ?? [];
     if (markdown !== undefined) {
-      validateSubmissionAssets(revisionAssets);
+      validateSubmissionAssets(directAssets);
       validateMarkdown(
         markdown,
-        revisionAssets.map(({ path: assetPath }) => assetPath),
+        directAssets.map(({ path: assetPath }) => assetPath),
       );
     }
     const originalHash = sha256(originalBytes);
@@ -374,15 +400,15 @@ export class GradingSessionService {
     let submissionVersion: number | undefined;
     let submissionHash: string | undefined;
     let storedAssets: string[] = [];
-    if (isPlainTextSubmission) {
-      storedAssets = revisionAssets.map(({ path: assetPath }) => assetPath);
+    if (isDirectSubmission) {
+      storedAssets = directAssets.map(({ path: assetPath }) => assetPath);
       submissionVersion = 1;
       await this.filesystem.writeText(
         `${base}/converted/submission-v1.md`,
         markdown!,
       );
       const assetHashes: string[] = [];
-      for (const asset of revisionAssets) {
+      for (const asset of directAssets) {
         await this.filesystem.writeBytes(
           `${base}/converted/${asset.path}`,
           asset.bytes,

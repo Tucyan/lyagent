@@ -789,16 +789,25 @@ export function KnowledgeLibraryPage() {
     const requestCourseId = courseId;
     const importId = currentImport.id;
     const targetPath = draftPath;
+    const expectedVersion = draftRef.current?.version;
     try {
       setBusy(true);
-      showProgress("正在重新整理资料目录…");
-      const next = await api<Draft>(`/api/courses/${requestCourseId}/imports/${importId}/rerun`, { method: "POST" });
+      showProgress("正在基于已保存正文重新整理资料目录…");
+      const next = await api<Draft>(`/api/courses/${requestCourseId}/imports/${importId}/rerun`, {
+        method: "POST",
+        ...(expectedVersion !== undefined ? { body: JSON.stringify({ expectedVersion }) } : {}),
+      });
       if (requestCourseId !== courseIdRef.current || importId !== currentImportIdRef.current || targetPath !== draftPathRef.current) return;
+      draftRef.current = next;
       setDraft(next);
       setCurrentImport({ ...currentImport, draftVersion: next.version, manifestHash: next.manifestHash });
       await readDraftFile(requestCourseId, importId, next.tree[0]?.path ?? "");
+      const nextDrafts = await api<ImportSummary[]>(`/api/courses/${requestCourseId}/drafts`);
+      if (requestCourseId === courseIdRef.current && importId === currentImportIdRef.current) {
+        setDrafts(nextDrafts);
+      }
       clearBanner();
-      toast.success("已按原始上传文件重新整理目录");
+      toast.success("已基于当前已保存正文重新整理目录");
     } catch (error) {
       if (requestCourseId === courseIdRef.current) showError((error as Error).message);
     } finally {
@@ -808,11 +817,11 @@ export function KnowledgeLibraryPage() {
 
   const rerun = () => {
     setConfirmState({
-      title: "按原始文件重新整理目录？",
+      title: "基于已保存正文重新整理目录？",
       description: dirty
-        ? "此操作会覆盖当前未保存的正文修改以及手动调整的目录结构，但不会影响已发布的正式版本。"
-        : "此操作将依据原始上传文件重新规划目录与章节，可能覆盖手动目录调整，不会影响已发布的正式版本。",
-      confirmLabel: "继续重新整理",
+        ? "当前文档有未保存的编辑内容，继续操作会丢弃未保存修改（建议先点击「保存修改」）。已保存的正文内容会被保留，但手动调整过的目录路径与文件拆分会被重新规划；不会影响已发布的正式版本。"
+        : "将基于当前草稿中已保存的正文重新规划目录与文件拆分。已保存的正文会保留，但手动调整过的目录路径和文件名会被重置；不会影响已发布的正式版本。",
+      confirmLabel: dirty ? "放弃未保存修改并整理" : "继续重新整理",
       tone: "danger",
       onConfirm: () => performRerun(),
     });

@@ -671,7 +671,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
   app.post("/api/courses/:courseId/imports/:importId/rerun", async (request) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);
-    return materials.planImport(courseId, importId, planner);
+    const payload = z.object({ expectedVersion: z.number().int().positive().optional() }).optional().parse(request.body ?? undefined);
+    return materials.planImport(courseId, importId, planner, payload?.expectedVersion);
   });
   app.post("/api/courses/:courseId/imports/:importId/publish", async (request, reply) => {
     const { courseId, importId } = z.object({ courseId: z.string().uuid(), importId: z.string().uuid() }).parse(request.params);

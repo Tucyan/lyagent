@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   ConversionTaskFailedError,
   ConversionTaskMissingError,
@@ -6,7 +7,11 @@ import {
   type DocumentConversionClient,
 } from "./document-conversion-client.js";
 import { importConversionResult } from "./conversion-result.js";
-import type { GradingSessionService } from "./grading-session-service.js";
+import {
+  buildDirectImageSubmission,
+  isDirectImageExtension,
+  type GradingSessionService,
+} from "./grading-session-service.js";
 
 export interface SubmissionConversionOptions {
   pollIntervalMs?: number;
@@ -86,6 +91,24 @@ export class SubmissionConversionService {
         message: "原始作业文件不可用，请重新上传文件创建新会话。",
         retryable: false,
       });
+      return;
+    }
+    const originalExtension = path.extname(original.filename).toLowerCase();
+    if (isDirectImageExtension(originalExtension)) {
+      try {
+        await this.sessions.completeConversion(
+          sessionId,
+          buildDirectImageSubmission(originalExtension, original.bytes),
+        );
+      } catch {
+        await this.sessions.recordConversionFailure(sessionId, {
+          status: "result_rejected",
+          code: "RESULT_REJECTED",
+          message:
+            "图片作业校验失败，请检查文件是否损坏后重新上传。",
+          retryable: false,
+        });
+      }
       return;
     }
     let job = await this.sessions.getConversionJob(sessionId);

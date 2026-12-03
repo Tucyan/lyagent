@@ -36,11 +36,11 @@
 4. 答疑只通过`active.json`解析当前不可变release，禁止扫描staging。
 5. 每个批改job只写自己的JSON和Markdown；批次CSV由单写者聚合。
 6. 外部Provider通过接口注入，核心领域逻辑不依赖具体模型或企业微信SDK。
-7. 教师端 Agent、作业命名和身份识别使用 `models.primary`，学生端答疑读取独立的环境配置。`qwen-openai`固定使用Chat Completions；`openai`在Base URL为API根地址时使用Responses，在Base URL显式以`/chat/completions`结尾时使用Chat Completions，设置验证与运行时共用同一判定。每次教师端批改运行从主模型开始；只有`read_submission_image`成功返回图片内容后，程序才从下一轮起切换至可选`models.vision`并保持到该次运行结束。模型元数据、Provider地址、切换时机和凭据查找由程序控制，Agent不能选择Provider或读取密钥。
+7. 教师端 Agent、作业命名和身份识别使用 `models.primary`，学生端答疑读取独立的环境配置。`qwen-openai`固定使用Chat Completions；`openai`在Base URL为API根地址时使用Responses，在Base URL显式以`/chat/completions`结尾时使用Chat Completions，设置验证与运行时共用同一判定。每次教师端批改与作业命名运行均从主模型开始；只有`read_submission_image`成功返回图片内容后，程序才从下一轮起切换至可选`models.vision`并保持到该次运行结束。模型元数据、Provider地址、切换时机和凭据查找由程序控制，Agent不能选择Provider或读取密钥。
 8. 模型配置写入在跨进程锁内执行两阶段本地事务：`prepared`日志提供崩溃回滚，配置提交后写`committed`再清理。规范Workspace身份同时界定事务日志、Windows全局Mutex和Workspace隔离的DPAPI凭据命名空间；日志不保存明文密钥，并发进程或不同Workspace不能交错/混用Provider密钥和模型元数据。
 9. Windows发布入口由Node监督进程拥有应用与Docling Serve子进程。监督进程按规范Workspace身份获取全局Mutex、以实际环回bind保留端口、等待Docling `/ready`，再启动Web应用；退出只回收已记录的子进程树。模型设置以退出码42只重启应用，健康的Docling保持运行。
 
-发布客户端对PDF请求显式选择Docling的`pypdfium2`后端。Windows下`docling_parse`原生后端在发布目录包含中文路径时可能无法解析其内置glyph资源；`pypdfium2`避免该路径兼容性问题，同时保留DOCX、PPTX和图片的统一Docling转换协议。
+发布客户端对PDF请求显式选择Docling的`pypdfium2`后端。Windows下`docling_parse`原生后端在发布目录包含中文路径时可能无法解析其内置glyph资源；`pypdfium2`避免该路径兼容性问题，同时保留DOCX与PPTX的统一Docling转换协议（PNG、JPG、JPEG图片作业直接写入受控视觉资产，不经Docling OCR）。
 
 ## 关键流程
 
@@ -119,8 +119,8 @@ Dashboard 返回课程元数据、active release 元数据、文档/答疑会话
 ## M4单份批改边界
 
 - `GradingSessionService`绑定唯一课程、冻结评分表版本、不可变原文件、转换后Markdown版本与程序生成的内部ID；会话显示名与学生报告的作业名称是两个独立字段。
-- `SubmissionConversionService`只依赖供应商无关的`DocumentConversionClient`，当前由仅允许环回地址的 Docling Serve 异步 API 转换 DOCX、PDF、PPTX 和受支持的图片；Markdown 和 TXT 直接处理。基础设施故障在自动退避期间进入`waiting_for_converter`，工作器停止后进入`conversion_failed`并保留手动重试能力；明确解析失败和本地结果拒绝不允许直接重试。详细状态规则见[领域与存储](domain-and-storage.md)。重试始终复用不可变原件。
-- `PiAssignmentGrader`在正式批改轮次只获得固定13项批改工具。未手填作业名称时，程序在提交转换完成后强制启动专用命名轮次，该轮次只开放作业文件浏览、正文搜索、正文读取和`set_submission_title`；模型必须同时核对正文与原始文件名，冲突时以正文标题为准。冻结评分标准由服务端注入系统提示词；总分、证据、置信度和Review状态由程序在提交草稿时重算。
+- `SubmissionConversionService`只依赖供应商无关的`DocumentConversionClient`，当前由仅允许环回地址的 Docling Serve 异步 API 转换 DOCX、PDF、PPTX；Markdown、TXT 与受支持的图片（PNG、JPG、JPEG）直接处理（图片原件写入受控 `converted/assets/original.{ext}` 并生成引用该原图的 Markdown，无需等待 Docling；历史遗留排队中的图片会话也会在转换器中直接完成打包）。基础设施故障在自动退避期间进入`waiting_for_converter`，工作器停止后进入`conversion_failed`并保留手动重试能力；明确解析失败和本地结果拒绝不允许直接重试。详细状态规则见[领域与存储](domain-and-storage.md)。重试始终复用不可变原件。
+- `PiAssignmentGrader`在正式批改轮次只获得固定13项批改工具。未手填作业名称时，程序在提交转换完成后强制启动专用命名轮次，该轮次只开放作业文件浏览、正文搜索、正文读取、`read_submission_image`和`set_submission_title`；模型必须同时核对正文与原始文件名，冲突时以正文标题为准，纯图片作业可调用`read_submission_image`查看图中标题（未配置视觉模型时安全回退至文件名）。冻结评分标准由服务端注入系统提示词；总分、证据、置信度和Review状态由程序在提交草稿时重算。
 - `GradingRunService`默认以并发1执行后台轮次，把安全处理摘要、模型回复、`model_switch`和脱敏工具活动写入可按序号回放的事件表；终态等待以100ms间隔查询SQLite，最后一次等待不超过剩余截止时间。视觉Provider失败不会回退主模型，页面断开不会取消运行。
 - `GradingResultService`负责乐观版本、教师审计、Review确认和不可变JSON/Markdown发布。Agent不能直接发布正式结果。单份和批次 Review 共用报告 Markdown 渲染，通过受控会话接口加载图片，批注使用原始附件路径匹配证据。
 - `GradingCsvExportService`支持按学生、精确冻结评分表或批改批次生成可重建CSV与预览行；除批次汇总显式开启`includeUnconfirmed`外，仅读取校验通过的已确认JSON结果；Agent不计算或写入成绩表。`/grading/exports`是独立成绩导出工作视图，预览区提供内嵌列设置（含独立`评分标准`列、`得分率`列与精简得分点表头），按学生跨多份评分标准（`>=2` 份）预览时自动切换为精简汇总预设并支持一键展开全部明细列。预览表格默认全选并支持逐行勾选导出，采用可搜索选择器筛选批次/评分标准，仅从单份批改或批量批改入口跳转进入时才提供对应的快捷返回入口；侧栏折叠按钮保持高于导出粘性表头的层级。

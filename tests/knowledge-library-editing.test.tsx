@@ -413,3 +413,45 @@ it("keeps rename modal open with an inline error when the server rejects a tree 
   expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("同名");
   expect(container.querySelector(".kl-banner.error")).toBeNull();
 });
+
+it("warns clearly on rerun and sends expectedVersion when reorganizing from saved staging content", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/knowledge?course=course-one");
+  let rerunBody: unknown;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/student-sync") return Response.json({ configured: false });
+    if (url === "/api/system/runtime") return Response.json({ converter: { status: "ready" } });
+    if (url === `${courseUrl}/releases`) return Response.json([]);
+    if (url === `${courseUrl}/active`) return Response.json(null);
+    if (url === `${courseUrl}/drafts`) return Response.json([{ id: "draft-one", draftVersion: 1, manifestHash: "one", status: "ready" }]);
+    if (url === `${draftUrl}/tree`) return Response.json({ version: 1, manifestHash: "one", tree });
+    if (url === `${draftUrl}/content?path=first.md`) return Response.json({ content: "# 已保存正文" });
+    if (url === `${draftUrl}/rerun` && init?.method === "POST") {
+      rerunBody = init.body ? JSON.parse(String(init.body)) : undefined;
+      return Response.json({ version: 2, manifestHash: "two", tree: [{ path: "01/first.md", title: "第一份" }] });
+    }
+    if (url === `${draftUrl}/content?path=01%2Ffirst.md`) return Response.json({ content: "# 已保存正文" });
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+
+  const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+  await enter(editor, "# 尚未保存的新内容");
+  await click("草稿选项", container);
+  expect(container.textContent).toContain("基于当前已保存正文重新规划目录");
+  await click("AI 重新整理目录", container);
+
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("未保存");
+  expect(dialog.textContent).toContain("已保存的正文");
+  await click("放弃未保存修改并整理", dialog);
+
+  expect(rerunBody).toEqual({ expectedVersion: 1 });
+  expect(container.textContent).toContain("01/first.md");
+});

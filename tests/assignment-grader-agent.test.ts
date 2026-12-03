@@ -229,4 +229,43 @@ describe("assignment grader Agent", () => {
     expect(await sessions.getSession(session.id)).toMatchObject({ submissionTitle: "报告", submissionTitleStatus: "resolved" });
     sessions.close();
   });
+
+  it("allows naming to inspect a direct image submission with the vision model", async () => {
+    const { sessions, results, rubrics, session, knowledge } = await fixture();
+    expect(buildSubmissionNamingPrompt()).toContain("read_submission_image");
+    const faux = fauxProvider({
+      tokensPerSecond: 10_000,
+      models: [
+        { id: "primary", input: ["text"] },
+        { id: "vision", input: ["text", "image"] },
+      ],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const usedModels: string[] = [];
+    faux.setResponses([
+      (_context, _options, _state, model) => {
+        usedModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("read_submission_image", { path: "assets/chart.png" })], { stopReason: "toolUse" });
+      },
+      (_context, _options, _state, model) => {
+        usedModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("set_submission_title", { title: "系统架构图作业" })], { stopReason: "toolUse" });
+      },
+    ]);
+    const grader = createPiAssignmentGrader({
+      models,
+      primaryModel: faux.getModel("primary")!,
+      visionModel: faux.getModel("vision")!,
+      sessions,
+      results,
+      rubrics,
+      sessionId: session.id,
+      runId: "name-vision",
+      knowledge: knowledge as any,
+    });
+    await expect(grader.run({ kind: "name", message: "识别作业名称" })).resolves.toEqual({ kind: "title", title: "系统架构图作业" });
+    expect(usedModels).toEqual(["primary", "vision"]);
+    sessions.close();
+  });
 });

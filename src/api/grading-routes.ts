@@ -295,6 +295,7 @@ export function registerGradingApi(
           const text = await readFile(reportPath, "utf8");
           return text.slice(0, 4000);
         }
+        if ([".png", ".jpg", ".jpeg"].includes(extension)) return undefined;
         if (!options.conversionClient) return undefined;
         const bytes = new Uint8Array(await readFile(reportPath));
         const markdown = await convertBinaryDocumentToMarkdown(options.conversionClient, {

@@ -91,8 +91,8 @@ workspace/batch-grading/{batchId}/
 - 课程可同时存在多个`ready`状态草稿；管理页按课程列出草稿并在刷新后恢复最近更新的一份。
 - 从release发起修改时，Service读取该release的受控目录并创建新的Import/staging；新Import通过`baseReleaseId`记录来源，原release与active指针保持不变。
 - 草稿正文保存必须携带`expectedVersion`；成功保存后递增草稿版本，并以路径、来源章节和正文SHA-256共同重建manifest哈希。
-- 教师端进程内按 Workspace 和导入 ID 串行化草稿生成、正文保存、目录编辑、文件追加、删除和发布的状态校验与写入。重新整理在生成计划后重新校验版本和状态，期间若有更新则返回冲突。不同导入的草稿修改可以并行。
-- 草稿重命名或移动必须保留当前staging正文，不能从原始导入章节覆盖教师已经保存的修改。
+- 教师端进程内按 Workspace 和导入 ID 串行化草稿生成、正文保存、目录编辑、文件追加、删除和发布的状态校验与写入。`ready`态草稿重新整理目录（`rerun`）会校验可选 `expectedVersion`，基于当前 `staging/` 已保存的正文与文件集合重新切片（保留首个 `#` 标题前的导语且不误切围栏代码块内的 `#` 注释），在生成计划后重新校验版本和状态，期间若有更新则返回冲突，提交时同步更新章节索引；不会覆盖已保存正文或复活已删除文件。不同导入的草稿修改可以并行。
+- 草稿重命名、移动或重新整理目录必须保留当前staging正文，不能从原始导入章节覆盖教师已经保存的修改。
 - 教师端发布先以当前草稿正文构建候选目录，校验文件、链接、目录树和 manifest，再将候选 release ID 与草稿版本、manifest 哈希一起写入导入记录。候选目录完整验证后才原子移入 `releases/`。替换 `active.json` 前失败会保留旧 active 和可编辑草稿。同一版本和 manifest 哈希重试时复用已记录的 release ID。
 - 教师端同一课程的发布与回滚在进程内串行替换 `active.json`。指针替换成功后保存发布状态与 release ID，随后清理草稿。状态写入中断时，下次教师端发布、回滚或该草稿的修改会根据仍指向该 release 的活动指针补齐发布状态。重复提交已发布版本返回同一 release，保留此时的活动指针。
 - release不可变；修改课程资料产生新release。
@@ -150,7 +150,7 @@ assignments/{assignmentId}/
 
 `grading.sqlite`中的`grading_sessions`、`grading_jobs`、`agent_runs`和`agent_run_events`只保存控制状态与可恢复事件。学生正文、草稿正文、正式结果和审计正文保存在受控Workspace文件中。正式JSON是事实来源，Markdown可重建。
 
-提交转换状态由程序维护：`queued → running → ready`是成功路径；暂时性基础设施错误在自动重试期间进入`waiting_for_converter`，工作器停止（包括自动重试耗尽或处理超时）后进入`conversion_failed`，保留原安全错误码和`retryable: true`，清除下一次自动重试时间。该失败终态不再自动恢复，可由教师删除或手动重试；手动重试重置尝试次数并复用不可变原件。启动恢复将旧的耗尽waiting会话转为同一终态。明确文件解析失败、不可变原件缺失也进入`conversion_failed`，但`retryable: false`；转换结果未通过本地安全或格式校验进入`result_rejected`，必须重新上传。提交、状态轮询和结果下载发生暂时性网络错误时，均按5秒、30秒、2分钟的默认退避序列在配置的次数上限内自动重试。任务在状态完成后、下载结果前丢失时从不可变原件受限重提，不得误记为安全拒绝。评分和作业命名只允许读取`ready`提交。
+提交转换状态由程序维护：`queued → running → ready`是成功路径；Markdown、TXT 与受支持的图片（`.png`/`.jpg`/`.jpeg`）在创建会话时直接进入`ready`，其中图片作业同时保存不可变原件与受控视觉资产`converted/assets/original.{ext}`，并生成引用该原图的`converted/submission-v1.md`。暂时性基础设施错误在自动重试期间进入`waiting_for_converter`，工作器停止（包括自动重试耗尽或处理超时）后进入`conversion_failed`，保留原安全错误码和`retryable: true`，清除下一次自动重试时间。该失败终态不再自动恢复，可由教师删除或手动重试；手动重试重置尝试次数并复用不可变原件。启动恢复将旧的耗尽waiting会话转为同一终态。明确文件解析失败、不可变原件缺失也进入`conversion_failed`，但`retryable: false`；转换结果未通过本地安全或格式校验进入`result_rejected`，必须重新上传。提交、状态轮询和结果下载发生暂时性网络错误时，均按5秒、30秒、2分钟的默认退避序列在配置的次数上限内自动重试。任务在状态完成后、下载结果前丢失时从不可变原件受限重提，不得误记为安全拒绝。评分和作业命名只允许读取`ready`提交。
 
 `grading_sessions`同时保存转换尝试次数以及可选的安全错误代码、教师可读固定消息、可重试标记、最后失败时间和下次重试时间。不得保存转换供应商的原始异常、学生正文或外部响应；重试和成功完成会清除旧错误字段。迁移前的通用`failed`记录根据是否已有外部任务ID迁移为等待服务或终态失败，并使用明确的历史兼容错误码。
 

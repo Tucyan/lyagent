@@ -92,10 +92,10 @@ describe("assignment grader tools", () => {
     sessions.close();
   });
 
-  it("exposes a terminal submission naming tool only during mandatory naming", async () => {
+  it("exposes a terminal submission naming tool and image reader during mandatory naming", async () => {
     const { sessions, results, session, knowledge } = await fixture();
     const tools = createAssignmentGraderTools({ sessions, results, sessionId: session.id, runId: "name-1", knowledge: knowledge as any, purpose: "naming" });
-    expect(tools.tools.map(({ name }) => name)).toEqual(["list_submission_files", "search_submission", "read_submission_lines", "set_submission_title"]);
+    expect(tools.tools.map(({ name }) => name)).toEqual(["list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "set_submission_title"]);
     const named = await tools.tools.find(({ name }) => name === "set_submission_title")!.execute("set-title", { title: "课程概念的工程实现" });
     expect(named.terminate).toBe(true);
     expect(tools.capturedTitle()).toBe("课程概念的工程实现");

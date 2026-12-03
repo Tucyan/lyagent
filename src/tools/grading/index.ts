@@ -187,7 +187,7 @@ export function createAssignmentGraderTools(options: {
   };
 
   const tools = options.purpose === "naming"
-    ? [listSubmissionFiles, searchSubmission, readSubmissionLines, setSubmissionTitle]
+    ? [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, setSubmissionTitle]
     : [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, readGradingDraft, submitGradingDraft, ...knowledgeTools, askGradingQuestion];
 
   return {

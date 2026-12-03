@@ -448,4 +448,103 @@ describe("material import API", () => {
       await app.close();
     }
   });
+
+  it("re-slices saved staging content on rerun without losing preamble, code comments, or deleted docs, and enforces expectedVersion", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-rerun-staging-"));
+    roots.push(root);
+    let capturedSections: Array<{ id: string; sourcePath: string; title: string; content: string }> = [];
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => {
+        capturedSections = sections.map((section) => ({ ...section }));
+        const bySource = new Map<string, string[]>();
+        for (const section of sections) {
+          const list = bySource.get(section.sourcePath) ?? [];
+          list.push(section.id);
+          bySource.set(section.sourcePath, list);
+        }
+        return {
+          documents: [...bySource.entries()].map(([sourcePath, sectionIds]) => ({
+            path: sourcePath,
+            title: sourcePath,
+            sectionIds,
+          })),
+        };
+      },
+    });
+    try {
+      const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "重切片测试" } })).json() as { id: string };
+      const imported = (await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports`,
+        payload: {
+          files: [
+            { relativePath: "keep.md", content: "# 原始标题\n原始内容\n" },
+            { relativePath: "drop.md", content: "# 待删除\n应被删除\n" },
+          ],
+        },
+      })).json() as { id: string; draftVersion: number };
+
+      const editedBody = [
+        "这是首个标题前的导语内容。",
+        "",
+        "# 教师保存后的标题",
+        "```python",
+        "# 代码注释不应切分为标题",
+        "print('ok')",
+        "```",
+        "",
+        "## 第二节",
+        "教师新增正文",
+      ].join("\n");
+
+      const saved = await app.inject({
+        method: "PATCH",
+        url: `/api/courses/${course.id}/imports/${imported.id}/content`,
+        payload: { expectedVersion: imported.draftVersion, path: "keep.md", content: editedBody },
+      });
+      expect(saved.statusCode).toBe(200);
+      const afterSave = saved.json() as { version: number };
+
+      const deleted = await app.inject({
+        method: "PATCH",
+        url: `/api/courses/${course.id}/imports/${imported.id}/tree`,
+        payload: { expectedVersion: afterSave.version, operations: [{ type: "delete", path: "drop.md" }] },
+      });
+      expect(deleted.statusCode).toBe(200);
+      const afterDelete = deleted.json() as { version: number };
+
+      const staleRerun = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports/${imported.id}/rerun`,
+        payload: { expectedVersion: afterSave.version },
+      });
+      expect(staleRerun.statusCode).toBe(409);
+
+      const rerun = await app.inject({
+        method: "POST",
+        url: `/api/courses/${course.id}/imports/${imported.id}/rerun`,
+        payload: { expectedVersion: afterDelete.version },
+      });
+      expect(rerun.statusCode, rerun.body).toBe(200);
+      const rerunDraft = rerun.json() as { version: number; tree: Array<{ path: string }> };
+      expect(rerunDraft.tree.map((entry) => entry.path)).toEqual(["keep.md"]);
+      expect(capturedSections.some((section) => section.sourcePath === "drop.md")).toBe(false);
+      expect(capturedSections.some((section) => section.title === "代码注释不应切分为标题")).toBe(false);
+      expect(capturedSections.some((section) => section.content.includes("这是首个标题前的导语内容。"))).toBe(true);
+
+      const reread = await app.inject({
+        method: "GET",
+        url: `/api/courses/${course.id}/imports/${imported.id}/content?path=keep.md`,
+      });
+      expect(reread.statusCode).toBe(200);
+      const content = (reread.json() as { content: string }).content;
+      expect(content).toContain("这是首个标题前的导语内容。");
+      expect(content).toContain("# 教师保存后的标题");
+      expect(content).toContain("# 代码注释不应切分为标题");
+      expect(content).toContain("教师新增正文");
+    } finally {
+      await app.close();
+    }
+  });
 });

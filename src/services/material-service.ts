@@ -278,11 +278,20 @@ export class MaterialService {
     courseId: string,
     importId: string,
     planner: (sections: SourceSection[]) => Promise<KnowledgePlan>,
+    expectedVersion?: number,
   ): Promise<DraftSummary> {
     const snapshot = await this.mutateImport(importId, async () => {
       const imported = await this.readImportForMutation(courseId, importId);
       if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
-      return imported;
+      if (expectedVersion !== undefined && imported.draftVersion !== expectedVersion) {
+        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing");
+      }
+      if (imported.status === "ready") {
+        const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
+        const sections = await this.collectStagingSections(courseId, importId, draft.tree);
+        return { draftVersion: imported.draftVersion, status: imported.status, sections };
+      }
+      return { draftVersion: imported.draftVersion, status: imported.status, sections: imported.sections };
     });
     const plan = await planner(snapshot.sections);
     return this.mutateImport(importId, async () => {
@@ -290,8 +299,31 @@ export class MaterialService {
       if (imported.draftVersion !== snapshot.draftVersion || imported.status !== snapshot.status) {
         throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing");
       }
-      return this.renderPlanUnlocked(courseId, importId, plan);
+      return this.renderPlanUnlocked(courseId, importId, plan, undefined, snapshot.sections);
     });
+  }
+
+  private async collectStagingSections(
+    courseId: string,
+    importId: string,
+    tree: readonly KnowledgeTreeEntry[],
+  ): Promise<SourceSection[]> {
+    const usedIds = new Set<string>();
+    const sections: SourceSection[] = [];
+    for (const entry of tree) {
+      const content = await this.filesystem.readText(this.stagingFile(courseId, importId, entry.path));
+      for (const [index, section] of splitSections(entry.path, content).entries()) {
+        let candidateId = section.id;
+        let suffix = 1;
+        while (usedIds.has(candidateId)) {
+          candidateId = `${entry.path}#s${index}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(candidateId);
+        sections.push({ ...section, id: candidateId });
+      }
+    }
+    return sections;
   }
 
   private async renderPlanUnlocked(
@@ -303,7 +335,8 @@ export class MaterialService {
   ): Promise<DraftSummary> {
     const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
-    const tree = validatePlan(validationSections ?? imported.sections, plan);
+    const sourceSections = validationSections ?? imported.sections;
+    const tree = validatePlan(sourceSections, plan);
     const nextVersion = imported.draftVersion + 1;
     const staging = this.stagingRelativeDirectory(courseId, importId);
     const temporary = `${staging}.tmp-${randomUUID()}`;
@@ -311,7 +344,7 @@ export class MaterialService {
     await this.filesystem.ensureDirectory(temporary);
     for (const [index, document] of plan.documents.entries()) {
       const content = documentContents?.[index]
-        ?? document.sectionIds.map((id) => imported.sections.find((section) => section.id === id)?.content ?? "").join("\n");
+        ?? document.sectionIds.map((id) => sourceSections.find((section) => section.id === id)?.content ?? "").join("\n");
       await this.filesystem.writeText(`${temporary}/${document.path}`, content);
     }
     const contentEntries = await this.calculateManifestEntries(temporary, tree);
@@ -323,7 +356,14 @@ export class MaterialService {
     if (await this.filesystem.directoryExists(staging)) await this.filesystem.removeDirectory(staging);
     await this.filesystem.moveDirectory(temporary, staging);
 
-    const updated: StoredImport = { ...imported, status: "ready", draftVersion: nextVersion, manifestHash, updatedAt: new Date().toISOString() };
+    const updated: StoredImport = {
+      ...imported,
+      sections: [...sourceSections],
+      status: "ready",
+      draftVersion: nextVersion,
+      manifestHash,
+      updatedAt: new Date().toISOString(),
+    };
     await this.writeImport(updated);
     return draft;
   }
@@ -999,18 +1039,71 @@ export class MaterialService {
 }
 
 function splitSections(sourcePath: string, content: string): SourceSection[] {
-  const matches = [...content.matchAll(/^#{1,6}\s+(.+)$/gm)];
-  if (matches.length === 0) return [{ id: `${sourcePath}#0`, sourcePath, title: path.basename(sourcePath), content }];
-  return matches.map((match, index) => {
-    const start = match.index ?? 0;
-    const end = matches[index + 1]?.index ?? content.length;
-    return {
+  const headings: Array<{ start: number; title: string }> = [];
+  let offset = 0;
+  let activeFence: { marker: "`" | "~"; length: number } | undefined;
+  const linePattern = /[^\r\n]*(?:\r?\n|$)/g;
+  for (const match of content.matchAll(linePattern)) {
+    const rawLine = match[0];
+    if (rawLine.length === 0) break;
+    const line = rawLine.replace(/\r?\n$/, "");
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const markerChar = fenceMatch[1]![0] as "`" | "~";
+      const markerLength = fenceMatch[1]!.length;
+      if (!activeFence) {
+        activeFence = { marker: markerChar, length: markerLength };
+      } else if (
+        activeFence.marker === markerChar
+        && markerLength >= activeFence.length
+        && new RegExp(`^ {0,3}${markerChar}{${activeFence.length},}[ \\t]*$`).test(line)
+      ) {
+        activeFence = undefined;
+      }
+    } else if (!activeFence) {
+      const headingMatch = /^#{1,6}\s+(.+)$/.exec(line);
+      if (headingMatch) {
+        headings.push({
+          start: offset,
+          title: headingMatch[1]?.trim() ?? path.posix.basename(sourcePath),
+        });
+      }
+    }
+    offset += rawLine.length;
+  }
+
+  if (headings.length === 0) {
+    return [{ id: `${sourcePath}#0`, sourcePath, title: path.posix.basename(sourcePath), content }];
+  }
+
+  const sections: SourceSection[] = [];
+  const firstHeadingStart = headings[0]!.start;
+  let hasPreambleSection = false;
+  if (firstHeadingStart > 0) {
+    const preamble = content.slice(0, firstHeadingStart);
+    if (preamble.trim().length > 0) {
+      const base = path.posix.basename(sourcePath, path.posix.extname(sourcePath)).trim() || path.posix.basename(sourcePath);
+      sections.push({
+        id: `${sourcePath}#preamble`,
+        sourcePath,
+        title: `${base}（导语）`,
+        content: preamble,
+      });
+      hasPreambleSection = true;
+    }
+  }
+
+  for (const [index, heading] of headings.entries()) {
+    const start = index === 0 && !hasPreambleSection ? 0 : heading.start;
+    const end = headings[index + 1]?.start ?? content.length;
+    sections.push({
       id: `${sourcePath}#${index}`,
       sourcePath,
-      title: match[1]?.trim() ?? path.basename(sourcePath),
+      title: heading.title,
       content: content.slice(start, end),
-    };
-  });
+    });
+  }
+  return sections;
 }
 
 function extractMarkdownTitle(content: string, fallbackPath: string): string {
