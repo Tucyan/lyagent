@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyUploadDraftResponse, batchActions, batchExportHref, batchJobStatusTone, batchProgress, batchReviewHref, batchStatusLabel, batchUploadItemStatusLabel, canCommitBatchUpload, canConfirmBatchJob, canConfirmFromBatchList, canRetryBatchJob, completeCommittedUploadDraftRestore, countBatchDetailJobsByFilter, formatBatchConfidence, formatBatchScore, shouldPollBatch, shouldPollBatchUpload, sortBatchReviewJobs, UploadDraftRequestTracker, waitForBatchSessionsReady } from "../web/src/pages/grading-batch-page-model.js";
+import { applyUploadDraftResponse, batchActions, batchExportHref, batchJobStatusTone, batchProgress, batchReviewHref, batchStatusLabel, batchUploadItemStatusLabel, canCommitBatchUpload, canConfirmBatchJob, canConfirmFromBatchList, canRetryBatchJob, completeCommittedUploadDraftRestore, countBatchDetailJobsByFilter, findDuplicateBatchUploadStudents, formatBatchConfidence, formatBatchScore, shouldPollBatch, shouldPollBatchUpload, sortBatchReviewJobs, UploadDraftRequestTracker, waitForBatchSessionsReady } from "../web/src/pages/grading-batch-page-model.js";
 import { LatestRequestGate } from "../web/src/lib/async-state.js";
 
 describe("batch grading page model", () => {
@@ -115,6 +115,20 @@ describe("batch grading page model", () => {
     expect(shouldPollBatchUpload({ status: "draft", items: [{ status: "ready" }, { status: "identity_required" }] })).toBe(false);
     expect(canCommitBatchUpload({ status: "draft", items: [{ status: "ready" }, { status: "ready" }] })).toBe(true);
     expect(canCommitBatchUpload({ status: "draft", items: [{ status: "ready" }, { status: "failed" }] })).toBe(false);
+    expect(canCommitBatchUpload({
+      status: "draft",
+      items: [
+        { status: "ready", studentNumber: "20260001", filename: "20260001_张晓明_a.pdf" },
+        { status: "ready", studentNumber: "20260001", filename: "20260001_张明_b.docx" },
+      ],
+    })).toBe(false);
+    expect(findDuplicateBatchUploadStudents([
+      { studentNumber: "20260001", filename: "20260001_张晓明_a.pdf" },
+      { studentNumber: " 20260001 ", filename: "20260001_张明_b.docx" },
+      { studentNumber: "20260002", filename: "20260002_李华_c.docx" },
+    ])).toEqual([
+      { studentNumber: "20260001", filenames: ["20260001_张晓明_a.pdf", "20260001_张明_b.docx"] },
+    ]);
     expect(batchUploadItemStatusLabel("identity_required")).toBe("待补填身份");
   });
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,8 @@ const fileOpenControl = vi.hoisted(() => ({
   closeCount: 0,
 }));
 const hiddenLinkPaths = vi.hoisted(() => new Set<string>());
+const renameFailures = vi.hoisted(() => new Map<string, Array<{ code: string; count: number } | string>>());
+const renameAttempts = vi.hoisted(() => new Map<string, number>());
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -34,6 +36,17 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const queued = realpathQueues.get(resolved);
       const override = queued?.length ? queued.shift() : realpathOverrides.get(resolved);
       return override ?? actual.realpath(target, ...(args as []));
+    },
+    rename: async (source: Parameters<typeof actual.rename>[0], target: Parameters<typeof actual.rename>[1]) => {
+      const resolvedTarget = pathModule.resolve(target.toString());
+      renameAttempts.set(resolvedTarget, (renameAttempts.get(resolvedTarget) ?? 0) + 1);
+      const queued = renameFailures.get(resolvedTarget);
+      if (queued?.length) {
+        const next = queued.shift()!;
+        const code = typeof next === "string" ? next : next.code;
+        throw Object.assign(new Error(`${code}: simulated rename contention`), { code });
+      }
+      return actual.rename(source, target);
     },
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
@@ -71,6 +84,8 @@ afterEach(async () => {
   realpathOverrides.clear();
   realpathQueues.clear();
   hiddenLinkPaths.clear();
+  renameFailures.clear();
+  renameAttempts.clear();
   fileOpenControl.replaceTarget = undefined;
   fileOpenControl.closeTarget = undefined;
   fileOpenControl.closeCount = 0;
@@ -265,5 +280,28 @@ describe("SafeFilesystem real path and handle checks", () => {
     } finally {
       snapshotSpy.mockRestore();
     }
+  });
+
+  it("retries transient Windows rename contention on atomicWrite and cleans temp files", async () => {
+    const root = await temporaryDirectory();
+    const target = path.resolve(root, "metadata.json");
+    renameFailures.set(target, ["EPERM", "EBUSY"]);
+    const filesystem = new SafeFilesystem(root);
+
+    await expect(filesystem.writeText("metadata.json", '{"ok":true}')).resolves.toBeUndefined();
+    expect(renameAttempts.get(target)).toBe(3);
+    await expect(filesystem.readText("metadata.json")).resolves.toBe('{"ok":true}');
+    await expect(readdir(root)).resolves.toEqual(["metadata.json"]);
+  });
+
+  it("does not retry non-transient rename failures on atomicWrite", async () => {
+    const root = await temporaryDirectory();
+    const target = path.resolve(root, "metadata.json");
+    renameFailures.set(target, ["EXDEV", "EPERM"]);
+    const filesystem = new SafeFilesystem(root);
+
+    await expect(filesystem.writeText("metadata.json", '{"ok":false}')).rejects.toMatchObject({ code: "EXDEV" });
+    expect(renameAttempts.get(target)).toBe(1);
+    await expect(readdir(root)).resolves.toEqual([]);
   });
 });

@@ -284,7 +284,7 @@ export class MaterialService {
       const imported = await this.readImportForMutation(courseId, importId);
       if (imported.status === "published") throw new KnowledgeReleaseError("Published imports cannot be edited");
       if (expectedVersion !== undefined && imported.draftVersion !== expectedVersion) {
-        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing");
+        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing", "CONFLICT");
       }
       if (imported.status === "ready") {
         const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
@@ -297,7 +297,7 @@ export class MaterialService {
     return this.mutateImport(importId, async () => {
       const imported = await this.readImportForMutation(courseId, importId);
       if (imported.draftVersion !== snapshot.draftVersion || imported.status !== snapshot.status) {
-        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing");
+        throw new KnowledgeReleaseError("Draft has changed; refresh before reorganizing", "CONFLICT");
       }
       return this.renderPlanUnlocked(courseId, importId, plan, undefined, snapshot.sections);
     });
@@ -383,7 +383,7 @@ export class MaterialService {
     const imported = await this.readImportForMutation(courseId, importId);
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
-    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing", "CONFLICT");
     const nextContents = await Promise.all(draft.plan.documents.map((document) => this.readDraftContent(courseId, importId, document.path)));
     const documents = draft.plan.documents.map((document) => ({ ...document, sectionIds: [...document.sectionIds] }));
     for (const operation of operations) {
@@ -427,7 +427,7 @@ export class MaterialService {
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     if (files.length === 0) throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
-    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing", "CONFLICT");
     if (draft.plan.documents.length + files.length > 200) {
       throw new KnowledgeReleaseError("An import must contain between 1 and 200 files");
     }
@@ -530,7 +530,7 @@ export class MaterialService {
     if (imported.status !== "ready") throw new KnowledgeReleaseError("Import does not have a ready draft");
     if (Buffer.byteLength(content) > 10 * 1024 * 1024) throw new KnowledgeReleaseError(`File is too large: ${relativePath}`);
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, importId, "index/draft.json"));
-    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing");
+    if (draft.version !== expectedVersion) throw new KnowledgeReleaseError("Draft has changed; refresh before editing", "CONFLICT");
     if (!draft.tree.some((entry) => entry.path === relativePath)) {
       throw new KnowledgeReleaseError(`Draft document does not exist: ${relativePath}`);
     }
@@ -562,7 +562,7 @@ export class MaterialService {
     this.assertImportCourse(imported, courseId);
     if (imported.status !== "ready" && imported.status !== "published") throw new KnowledgeReleaseError("Only ready imports can be published");
     if (imported.draftVersion !== expectedVersion || imported.manifestHash !== expectedManifestHash) {
-      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
+      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing", "CONFLICT");
     }
     if (imported.status === "published") {
       const stored = imported.publishedReleaseId
@@ -573,7 +573,7 @@ export class MaterialService {
     }
     const draft = await this.readJson<StoredDraft>(this.stagingFile(courseId, imported.id, "index/draft.json"));
     if (draft.version !== expectedVersion || draft.manifestHash !== expectedManifestHash) {
-      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing");
+      throw new KnowledgeReleaseError("Draft has changed; refresh before publishing", "CONFLICT");
     }
     const pending = imported.pendingPublication;
     const prepared = pending?.version === expectedVersion && pending.manifestHash === expectedManifestHash ? pending.release : undefined;

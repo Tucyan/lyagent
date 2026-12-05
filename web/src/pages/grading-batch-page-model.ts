@@ -151,8 +151,35 @@ export function shouldPollBatchUpload(upload: { status: string; items: Array<{ s
   return upload.status === "draft" && upload.items.some(({ status }) => ["pending", "converting", "naming"].includes(status));
 }
 
-export function canCommitBatchUpload(upload: { status: string; items: Array<{ status: string }> }): boolean {
-  return upload.status === "draft" && upload.items.length > 0 && upload.items.every(({ status }) => status === "ready");
+export interface DuplicateBatchUploadStudent {
+  studentNumber: string;
+  filenames: string[];
+}
+
+export function findDuplicateBatchUploadStudents(
+  items: ReadonlyArray<{ studentNumber?: string; filename?: string }>,
+): DuplicateBatchUploadStudent[] {
+  const byNumber = new Map<string, string[]>();
+  for (const item of items) {
+    const normalized = item.studentNumber?.trim();
+    if (!normalized) continue;
+    const filenames = byNumber.get(normalized) ?? [];
+    filenames.push(item.filename ?? "未命名文件");
+    byNumber.set(normalized, filenames);
+  }
+  return [...byNumber.entries()]
+    .filter(([, filenames]) => filenames.length > 1)
+    .map(([studentNumber, filenames]) => ({ studentNumber, filenames }));
+}
+
+export function canCommitBatchUpload(upload: {
+  status: string;
+  items: Array<{ status: string; studentNumber?: string; filename?: string }>;
+}): boolean {
+  return upload.status === "draft"
+    && upload.items.length > 0
+    && upload.items.every(({ status }) => status === "ready")
+    && findDuplicateBatchUploadStudents(upload.items).length === 0;
 }
 
 export function batchUploadItemStatusLabel(status: string): string {

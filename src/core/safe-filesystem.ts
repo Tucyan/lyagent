@@ -3,6 +3,25 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 const defaultExtensions = new Set([".md", ".markdown", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 120, 160, 200];
+
+/**
+ * Retry rename on transient Windows file-sharing locks (e.g. concurrent read handles or AV scans).
+ */
+async function renameWithRetry(source: string, target: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const delayMs = RENAME_RETRY_DELAYS_MS[attempt];
+      if (!code || !TRANSIENT_RENAME_CODES.has(code) || delayMs === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
 
 export class UnsafePathError extends Error {
   constructor(public readonly unsafePath: string, reason: string) {
@@ -81,7 +100,7 @@ export class SafeFilesystem {
     await this.ensureDirectory(targetParentRelative || ".");
     await this.assertSafeExistingPath(targetParent, targetRelativePath);
     if (await this.tryLstat(target)) throw new UnsafePathError(targetRelativePath, "target directory already exists");
-    await rename(source, target);
+    await renameWithRetry(source, target);
   }
 
   async copyInto(sourceAbsolutePath: string, targetRelativePath: string): Promise<void> {
@@ -89,7 +108,7 @@ export class SafeFilesystem {
     const temporary = `${target}.tmp-${randomUUID()}`;
     try {
       await copyFile(sourceAbsolutePath, temporary);
-      await rename(temporary, target);
+      await renameWithRetry(temporary, target);
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
     }
@@ -276,7 +295,7 @@ export class SafeFilesystem {
     const temporary = `${target}.tmp-${randomUUID()}`;
     try {
       await writeFile(temporary, content, "utf8");
-      await rename(temporary, target);
+      await renameWithRetry(temporary, target);
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
     }

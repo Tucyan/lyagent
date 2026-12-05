@@ -238,4 +238,67 @@ describe("batch grading page draft restore rerenders", () => {
     });
     expect(container.textContent).toContain("检测到 1 份需解析的文档");
   });
+
+  it("highlights duplicate studentNumber in restored upload draft and disables committing formal batch", async () => {
+    const storage = new Map<string, string>([["batch-grading-upload-draft", "draft-dup"]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+      clear: () => storage.clear(),
+    });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    window.history.replaceState(null, "", "/grading/batches");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/courses") return jsonResponse([]);
+      if (url === "/api/system/runtime") return jsonResponse({ converter: { status: "ready" } });
+      if (url === "/api/grading/rubrics") return jsonResponse([{ assignmentId: "assignment-one", title: "评分标准", version: 1 }]);
+      if (url.startsWith("/api/grading/batches?")) return jsonResponse([]);
+      if (url === "/api/grading/batch-uploads/draft-dup") {
+        return jsonResponse({
+          id: "draft-dup",
+          title: "重复学号草稿",
+          assignmentId: "assignment-one",
+          rubricVersion: 1,
+          concurrency: 2,
+          status: "draft",
+          items: [
+            {
+              id: "item-1",
+              filename: "20260001_张晓明_报告.pdf",
+              status: "ready",
+              studentName: "张晓明",
+              studentNumber: "20260001",
+              sessionId: "sess-1",
+            },
+            {
+              id: "item-2",
+              filename: "20260001_张明_报告.docx",
+              status: "ready",
+              studentName: "张明",
+              studentNumber: "20260001",
+              sessionId: "sess-2",
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected API request: ${url}`);
+    }));
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(GradingBatchPage)));
+
+    const alertBox = container.querySelector('[role="alert"]');
+    expect(alertBox).not.toBeNull();
+    expect(alertBox?.textContent).toContain("20260001");
+    expect(alertBox?.textContent).toContain("20260001_张晓明_报告.pdf");
+    expect(alertBox?.textContent).toContain("20260001_张明_报告.docx");
+    expect(container.textContent).toContain("学号重复");
+
+    const commitButton = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.includes("创建正式批次"));
+    expect(commitButton?.disabled).toBe(true);
+  });
 });

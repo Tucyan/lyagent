@@ -486,7 +486,10 @@ describe("knowledge release", () => {
     ]);
 
     expect(first).toMatchObject({ status: "fulfilled", value: { version: draft.version + 1 } });
-    expect(second).toMatchObject({ status: "rejected", reason: new KnowledgeReleaseError("Draft has changed; refresh before editing") });
+    expect(second).toMatchObject({
+      status: "rejected",
+      reason: new KnowledgeReleaseError("Draft has changed; refresh before editing", "CONFLICT"),
+    });
     expect(await service.readDraftContent(course.id, imported.id, "first.md")).toBe("# First save\n");
     expect(await service.getDraft(course.id, imported.id)).toMatchObject({ version: draft.version + 1 });
   });

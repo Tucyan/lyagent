@@ -599,4 +599,40 @@ describe("SubmissionConversionService", () => {
     expect(await sessions.readSubmissionAsset(session.id, "assets/original.png")).toEqual(pngBytes);
     sessions.close();
   });
+
+  it("records a retryable conversion result save failure when persistence hits an I/O error", async () => {
+    const { sessions, session } = await setup();
+    try {
+      const client: DocumentConversionClient = {
+        health: vi.fn(),
+        submit: vi.fn(async () => ({ taskId: "task-io" })),
+        status: vi.fn(async (): Promise<ConversionTaskStatus> => ({ status: "completed" })),
+        result: vi.fn(async () => resultZip()),
+      };
+      const completeSpy = vi.spyOn(sessions, "completeConversion")
+        .mockRejectedValueOnce(Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }));
+      const conversion = new SubmissionConversionService(sessions, client, {
+        pollIntervalMs: 1,
+        sleep: async () => undefined,
+      });
+
+      await conversion.process(session.id);
+
+      const failed = await sessions.getSession(session.id);
+      expect(failed).toMatchObject({
+        conversionStatus: "conversion_failed",
+        conversionError: {
+          code: "CONVERSION_RESULT_SAVE_FAILED",
+          retryable: true,
+        },
+      });
+
+      completeSpy.mockRestore();
+      await sessions.retryConversion(session.id);
+      await conversion.process(session.id);
+      expect(await sessions.getSession(session.id)).toMatchObject({ conversionStatus: "ready" });
+    } finally {
+      sessions.close();
+    }
+  });
 });

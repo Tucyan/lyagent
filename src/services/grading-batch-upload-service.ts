@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
+import { findDuplicateStudentNumbers } from "./grading-batch-service.js";
 import {
   referencedMarkdownAssetPaths,
   SubmissionAssetError,
@@ -322,9 +323,15 @@ export class GradingBatchUploadService {
       this.database.transaction(() => {
         this.database.prepare(
           `UPDATE grading_batch_upload_items SET filename = ?, report_path = ?, asset_manifest_json = ?,
+           student_name = ?, student_number = ?,
            session_id = NULL, status = 'pending', error_code = NULL, error_message = NULL, updated_at = ?
            WHERE id = ? AND upload_id = ?`,
-        ).run(filename, reportPath, JSON.stringify(selectedAssets.map(({ path: assetPath }) => assetPath)), this.now(), itemId, uploadId);
+        ).run(
+          filename, reportPath, JSON.stringify(selectedAssets.map(({ path: assetPath }) => assetPath)),
+          originalRow.report_path ? null : originalRow.student_name,
+          originalRow.report_path ? null : originalRow.student_number,
+          this.now(), itemId, uploadId,
+        );
         this.database.prepare(
           "UPDATE grading_batch_upload_replacements SET state = 'cleanup', had_original = ? WHERE id = ?",
         ).run(hadOriginal ? 1 : 0, replacementId);
@@ -421,6 +428,13 @@ export class GradingBatchUploadService {
     if (upload.committedBatchId) return this.dependencies.getBatch(upload.committedBatchId);
     if (!upload.items.length || upload.items.some((item) => item.status !== "ready" || !item.sessionId))
       throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_READY", "所有保留项就绪后才能创建正式批次");
+    const duplicateStudents = findDuplicateStudentNumbers(upload.items);
+    if (duplicateStudents.length > 0) {
+      throw new GradingBatchUploadError(
+        "GRADING_BATCH_DUPLICATE_STUDENT",
+        `同一批次内存在重复学号：${duplicateStudents.join("、")}`,
+      );
+    }
     const batch = await this.dependencies.createBatch({
       title: upload.title,
       assignmentId: upload.assignmentId,

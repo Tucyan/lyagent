@@ -72,6 +72,20 @@ describe("grading workbench presentation", () => {
     expect(shouldPollConversion(input)).toBe(false);
   });
 
+  it("explains that a conversion result save failure preserves the original report", () => {
+    expect(conversionPresentation({
+      conversionStatus: "conversion_failed",
+      conversionError: {
+        code: "CONVERSION_RESULT_SAVE_FAILED",
+        message: "结果文件写入失败",
+        retryable: true,
+      },
+    })).toMatchObject({
+      message: expect.stringMatching(/原始作业已保留.*重试转换/),
+      canRetry: true,
+    });
+  });
+
   it("builds an assets-rooted manifest from a selected directory", () => {
     expect(buildAssetManifest([
       { name: "chart.png", webkitRelativePath: "assets/charts/chart.png" },

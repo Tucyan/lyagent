@@ -205,5 +205,65 @@ describe("M5 deterministic batch acceptance", () => {
       service.close();
     }
   });
+
+  it("reports duplicate studentNumber within a batch with GRADING_BATCH_DUPLICATE_STUDENT instead of session ownership conflict", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-dup-student-"));
+    roots.push(root);
+    const db = new Database(path.join(root, "grading.sqlite"));
+    db.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY, grading_status TEXT, deletion_pending INTEGER NOT NULL DEFAULT 0)");
+    for (const id of ["s1", "s2", "s3"]) {
+      db.prepare("INSERT INTO grading_sessions (id, grading_status) VALUES (?, 'not_started')").run(id);
+    }
+    db.close();
+
+    const service = new GradingBatchService(root, {
+      getSession: async (id) => ({
+        id,
+        assignmentId: "a-dup",
+        rubricVersion: 1,
+        conversionStatus: "ready",
+        gradingStatus: "not_started",
+        studentName: id === "s2" ? "张明" : "张晓明",
+        studentNumber: id === "s3" ? "20260002" : "20260001",
+        submissionTitle: `报告-${id}`,
+      }),
+      execute: async () => ({ status: "completed" }),
+      readResult: async () => undefined,
+    });
+    try {
+      await expect(service.createBatch({
+        title: "重复学号测试",
+        assignmentId: "a-dup",
+        rubricVersion: 1,
+        concurrency: 2,
+        sessionIds: ["s1", "s2"],
+      })).rejects.toMatchObject({
+        code: "GRADING_BATCH_DUPLICATE_STUDENT",
+        message: expect.stringContaining("20260001"),
+      });
+
+      const validBatch = await service.createBatch({
+        title: "正常批次",
+        assignmentId: "a-dup",
+        rubricVersion: 1,
+        concurrency: 2,
+        sessionIds: ["s1", "s3"],
+      });
+      expect(validBatch.totalJobs).toBe(2);
+
+      await expect(service.createBatch({
+        title: "跨批次占用测试",
+        assignmentId: "a-dup",
+        rubricVersion: 1,
+        concurrency: 1,
+        sessionIds: ["s1"],
+      })).rejects.toMatchObject({
+        code: "GRADING_BATCH_CONFLICT",
+        message: "A grading session already belongs to another batch",
+      });
+    } finally {
+      service.close();
+    }
+  });
 });
 

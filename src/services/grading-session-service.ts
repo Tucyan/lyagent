@@ -33,6 +33,7 @@ export type ConversionErrorCode =
   | "RESULT_REJECTED"
   | "ORIGINAL_UNAVAILABLE"
   | "INTERNAL_CONVERSION_ERROR"
+  | "CONVERSION_RESULT_SAVE_FAILED"
   | "LEGACY_CONVERSION_FAILURE";
 
 export interface ConversionErrorDetails {

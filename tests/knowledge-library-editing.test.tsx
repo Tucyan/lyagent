@@ -455,3 +455,43 @@ it("warns clearly on rerun and sends expectedVersion when reorganizing from save
   expect(rerunBody).toEqual({ expectedVersion: 1 });
   expect(container.textContent).toContain("01/first.md");
 });
+
+it("displays actionable scanned-PDF error on 422 without creating an empty draft", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/knowledge?course=course-one");
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "合成课程" }]);
+    if (url === "/api/system/student-sync") return Response.json({ configured: false });
+    if (url === "/api/system/runtime") return Response.json({ converter: { status: "ready" } });
+    if (url === `${courseUrl}/releases`) return Response.json([]);
+    if (url === `${courseUrl}/active`) return Response.json(null);
+    if (url === `${courseUrl}/drafts`) return Response.json([]);
+    if (url === `${courseUrl}/convert-documents` && init?.method === "POST") {
+      return Response.json({
+        code: "KNOWLEDGE_SCANNED_PDF_UNSUPPORTED",
+        message: "无法导入纯扫描版 PDF（scanned.pdf）：未检测到可提取文本层，请先转为带文本层的 PDF 或 Markdown",
+      }, { status: 422 });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  expect(fileInput).not.toBeNull();
+  const scannedFile = new File(["%PDF-1.4"], "scanned.pdf", { type: "application/pdf" });
+  await act(async () => {
+    Object.defineProperty(fileInput, "files", { value: [scannedFile], configurable: true });
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  const banner = container.querySelector(".kl-banner.error");
+  expect(banner?.textContent).toContain("纯扫描版 PDF");
+  expect(banner?.textContent).toContain("带文字层");
+  expect(banner?.textContent).not.toContain("选择可用的历史版本");
+  expect(fetchMock.mock.calls.some(([url]) => url === `${courseUrl}/imports`)).toBe(false);
+});

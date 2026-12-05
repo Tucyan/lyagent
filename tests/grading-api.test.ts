@@ -308,6 +308,60 @@ describe("grading API", () => {
     }
   });
 
+  it("returns 409 GRADING_BATCH_DUPLICATE_STUDENT when committing a batch upload with duplicate studentNumber", async () => {
+    const grader: GradingAgentBuilder = () => ({
+      async run() { return { kind: "reply", reply: "ready" }; },
+    });
+    const { app, assignmentId } = await setup(grader);
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/grading/batch-uploads",
+        payload: {
+          title: "重复学号批次",
+          assignmentId,
+          rubricVersion: 1,
+          concurrency: 2,
+          items: [
+            { filename: "20260001_张晓明_a.md" },
+            { filename: "20260001_张明_b.md" },
+          ],
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const draft = created.json();
+      for (const item of draft.items) {
+        const up = await app.inject({
+          method: "PUT",
+          url: `/api/grading/batch-uploads/${draft.id}/items/${item.id}/file`,
+          headers: { "content-type": "multipart/form-data; boundary=dup" },
+          payload: multipartWithAssets("dup", { assetManifest: "[]" }, {
+            filename: item.filename,
+            bytes: Buffer.from("# 报告正文\n"),
+          }, []),
+        });
+        expect(up.statusCode, up.body).toBe(202);
+      }
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const current = (await app.inject({ method: "GET", url: `/api/grading/batch-uploads/${draft.id}` })).json();
+        if (current.items.every((item: any) => item.status === "ready")) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      const commitRes = await app.inject({
+        method: "POST",
+        url: `/api/grading/batch-uploads/${draft.id}/commit`,
+      });
+      expect(commitRes.statusCode, commitRes.body).toBe(409);
+      expect(commitRes.json()).toMatchObject({
+        code: "GRADING_BATCH_DUPLICATE_STUDENT",
+        message: expect.stringContaining("20260001"),
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("uploads a Markdown report with nested image assets and a manifest", async () => {
     const { app, assignmentId } = await setup();
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

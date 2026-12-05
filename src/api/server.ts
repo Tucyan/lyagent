@@ -236,8 +236,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     if (error instanceof KnowledgeAccessError) return reply.code(error.code === "ACTIVE_RELEASE_NOT_FOUND" ? 409 : 422).send({ code: error.code, message: error.message });
     if (error instanceof SessionNotFoundError) return reply.code(404).send({ code: "SESSION_NOT_FOUND", message: error.message });
     if (error instanceof KnowledgeReleaseError) {
-      const status = error.message.includes("changed") ? 409 : 422;
-      return reply.code(status).send({ code: status === 409 ? "CONFLICT" : error.code, message: error.message });
+      return reply.code(error.code === "CONFLICT" ? 409 : 422).send({ code: error.code, message: error.message });
     }
     if (error instanceof RubricConflictError) return reply.code(409).send({ code: "RUBRIC_CONFLICT", message: "The rubric draft has changed; refresh and try again" });
     if (error instanceof RubricCourseBindingError) return reply.code(422).send({ code: "RUBRIC_COURSE_BINDING_ERROR", message: error.message });
@@ -271,11 +270,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     });
     if (error instanceof GradingSessionNotFoundError) return reply.code(404).send({ code: "GRADING_SESSION_NOT_FOUND", message: error.message });
     if (error instanceof GradingConflictError || error instanceof GradingDraftConflictError) return reply.code(409).send({ code: "GRADING_CONFLICT", message: error.message });
-    if (error instanceof GradingBatchConflictError) return reply.code(409).send({ code: "GRADING_BATCH_CONFLICT", message: error.message });
+    if (error instanceof GradingBatchConflictError) return reply.code(409).send({ code: error.code, message: error.message });
     if (error instanceof GradingBatchError) return reply.code(422).send({ code: "GRADING_BATCH_ERROR", message: error.message });
     if (error instanceof GradingBatchUploadError) {
       const status = error.code.endsWith("NOT_FOUND") ? 404
-        : ["BATCH_UPLOAD_COMMITTED", "BATCH_UPLOAD_NOT_READY"].includes(error.code) ? 409
+        : ["BATCH_UPLOAD_COMMITTED", "BATCH_UPLOAD_NOT_READY", "GRADING_BATCH_DUPLICATE_STUDENT"].includes(error.code) ? 409
           : 422;
       return reply.code(status).send({ code: error.code, message: error.message });
     }
@@ -598,10 +597,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         const normalizedRel = item.relativePath.replaceAll("\\", "/").replace(/^\/+/, "");
         const ext = path.posix.extname(normalizedRel).toLowerCase();
         if (!supported.has(ext)) {
-          throw new KnowledgeReleaseError(`不支持的课程资料格式：${item.relativePath}（仅支持 .md、.markdown、.txt、.docx、.pdf）`);
+          throw new KnowledgeReleaseError(
+            `不支持的课程资料格式：${item.relativePath}（仅支持 .md、.markdown、.txt、.docx、.pdf）`,
+            "KNOWLEDGE_UNSUPPORTED_FORMAT",
+          );
         }
         if (item.bytes.byteLength === 0) {
-          throw new KnowledgeReleaseError(`文件内容为空：${item.relativePath}`);
+          throw new KnowledgeReleaseError(`文件内容为空：${item.relativePath}`, "KNOWLEDGE_EMPTY_FILE");
         }
         validateFileSignature(ext, item.bytes);
         const targetPath = normalizedRel.slice(0, normalizedRel.length - ext.length) + (ext === ".markdown" ? ".markdown" : ".md");
@@ -610,7 +612,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
           try {
             content = new TextDecoder("utf-8", { fatal: true }).decode(item.bytes);
           } catch {
-            throw new KnowledgeReleaseError(`文本文件不是有效的 UTF-8 编码：${item.relativePath}`);
+            throw new KnowledgeReleaseError(
+              `文本文件不是有效的 UTF-8 编码：${item.relativePath}`,
+              "KNOWLEDGE_INVALID_ENCODING",
+            );
           }
           converted.push({ relativePath: targetPath, content });
           continue;
@@ -635,6 +640,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         ) {
           throw new KnowledgeReleaseError(
             `无法导入纯扫描版 PDF（${item.relativePath}）：未检测到可提取文本层，请先转为带文本层的 PDF 或 Markdown`,
+            "KNOWLEDGE_SCANNED_PDF_UNSUPPORTED",
           );
         }
         converted.push({

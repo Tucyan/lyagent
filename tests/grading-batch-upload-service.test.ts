@@ -738,4 +738,54 @@ describe("GradingBatchUploadService", () => {
     expect(ready).toMatchObject({ status: "ready", studentName: "陈七", studentNumber: "20240099" });
     service.close();
   });
+
+  it("rejects duplicate student numbers until a replacement report supplies the correct identity", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-dup-student-"));
+    roots.push(root);
+    const deps = dependencies();
+    const createBatchSpy = vi.spyOn(deps.value, "createBatch");
+    const service = new GradingBatchUploadService(root, deps.value);
+    try {
+      const draft = await service.createUpload({
+        title: "重复学号草稿",
+        assignmentId: "11111111-1111-4111-8111-111111111111",
+        rubricVersion: 1,
+        concurrency: 2,
+        items: [
+          { filename: "20260001_张晓明_a.md" },
+          { filename: "20260001_张明_b.md" },
+        ],
+      });
+      for (const item of draft.items) {
+        await service.storeItemFile(draft.id, item.id, {
+          filename: item.filename,
+          bytes: new TextEncoder().encode("# 报告正文\n"),
+          assets: [],
+        });
+        await service.processItem(draft.id, item.id);
+      }
+
+      await expect(service.commitUpload(draft.id)).rejects.toMatchObject({
+        code: "GRADING_BATCH_DUPLICATE_STUDENT",
+        message: expect.stringContaining("20260001"),
+      });
+      expect(createBatchSpy).not.toHaveBeenCalled();
+
+      const replacedId = draft.items[1]!.id;
+      await service.storeItemFile(draft.id, replacedId, {
+        filename: "20260002_李明_更正报告.md",
+        bytes: new TextEncoder().encode("# 更正报告\n"),
+        assets: [],
+      });
+      await expect(service.processItem(draft.id, replacedId)).resolves.toMatchObject({
+        status: "ready",
+        studentNumber: "20260002",
+      });
+      const committed = await service.commitUpload(draft.id);
+      expect(committed).toMatchObject({ totalJobs: 2 });
+      expect(createBatchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      service.close();
+    }
+  });
 });

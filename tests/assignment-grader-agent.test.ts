@@ -2,11 +2,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import * as mupdf from "mupdf";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildGraderSystemPrompt, buildSubmissionNamingPrompt, createPiAssignmentGrader } from "../src/agents/assignment-grader/agent.js";
 import { GradingResultService } from "../src/services/grading-result-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
+import { LocalDocumentConversionClient } from "../src/services/local-conversion-client.js";
 import { RubricService } from "../src/services/rubric-service.js";
+import { SubmissionConversionService } from "../src/services/submission-conversion-service.js";
 
 const roots: string[] = [];
 
@@ -25,7 +28,7 @@ async function fixture() {
   await sessions.lockSubmissionForGrading(session.id);
   const results = new GradingResultService(root, sessions, rubrics);
   const knowledge = { listDirectory: async () => [], search: async () => [], readLines: async () => ({ path: "course.md", startLine: 1, endLine: 1, content: "course" }) };
-  return { sessions, results, rubrics, frozen, session, knowledge };
+  return { root, sessions, results, rubrics, frozen, session, knowledge };
 }
 
 afterEach(async () => {
@@ -326,6 +329,159 @@ describe("assignment grader Agent", () => {
     await expect(grader.run({ kind: "name", message: "识别作业名称" }, (event) => events.push(event))).resolves.toEqual({ kind: "title", title: "生成式 AI 生活助手报告" });
     expect(usedModels).toEqual(["primary", "vision"]);
     expect(events.filter((event: any) => event.type === "model_switch")).toHaveLength(1);
+    sessions.close();
+  });
+
+  it("converts a 0-text scanned PDF, calls render_document_page with vision, and degrades safely without vision", async () => {
+    const { root, sessions, results, rubrics, frozen, knowledge } = await fixture();
+    const assignmentId = (await rubrics.listAssignments())[0]!.id;
+    const pdfPath = path.join(root, "scanned-zero-text.pdf");
+    const png = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 120, 120], false);
+    png.clear(245);
+    const img = new mupdf.Image(png);
+    const pdfDoc = new mupdf.PDFDocument();
+    const res = pdfDoc.addObject({ XObject: { Im0: pdfDoc.addImage(img) } });
+    const page = pdfDoc.addPage([0, 0, 200, 200], 0, res, "q 200 0 0 200 0 0 cm /Im0 Do Q");
+    pdfDoc.insertPage(-1, page);
+    await writeFile(pdfPath, pdfDoc.saveToBuffer("").asUint8Array());
+    pdfDoc.destroy();
+    png.destroy();
+
+    const converter = new SubmissionConversionService(sessions, new LocalDocumentConversionClient());
+    const withVision = await sessions.createSession({
+      assignmentId,
+      rubricVersion: frozen.version,
+      studentName: "王扫描",
+      studentNumber: "20260101",
+      submissionTitle: "扫描作业一",
+      originalPath: pdfPath,
+      originalFilename: "scanned_zero_text.pdf",
+      autoStartAfterConversion: false,
+      converterAvailable: true,
+    });
+    await converter.process(withVision.id);
+    expect((await sessions.getSession(withVision.id)).conversionStatus).toBe("ready");
+    await sessions.lockSubmissionForGrading(withVision.id);
+
+    const fauxVision = fauxProvider({
+      tokensPerSecond: 10_000,
+      models: [
+        { id: "primary", input: ["text"] },
+        { id: "vision", input: ["text", "image"] },
+      ],
+    });
+    const visionModels = createModels();
+    visionModels.setProvider(fauxVision.provider);
+    const seenLowTextPages: unknown[] = [];
+    const usedVisionModels: string[] = [];
+    fauxVision.setResponses([
+      (_ctx, _opts, _state, model) => {
+        usedVisionModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("list_submission_files", {})], { stopReason: "toolUse" });
+      },
+      (ctx, _opts, _state, model) => {
+        usedVisionModels.push(model.id);
+        const toolResults = ctx.messages.filter((m) => m.role === "toolResult");
+        seenLowTextPages.push((toolResults.at(-1)?.content?.[0] as { text?: string } | undefined)?.text);
+        return fauxAssistantMessage([fauxToolCall("render_document_page", { page: 1 })], { stopReason: "toolUse" });
+      },
+      (_ctx, _opts, _state, model) => {
+        usedVisionModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("submit_grading_draft", {
+          expectedVersion: 0,
+          draft: {
+            schemaVersion: "1.0",
+            mode: "deductive",
+            deductions: [{
+              ruleId: "missing",
+              triggered: false,
+              deduction: 0,
+              reason: "通过第 1 页原图核验，核心内容完整。",
+              evidence: [{ kind: "analysis", observation: "第 1 页图像完整", rubricBasis: "无缺失项", scoreJustification: "不扣分" }],
+              confidence: 0.9,
+            }],
+            strengths: ["图像清晰"],
+            improvements: [],
+            warnings: [],
+          },
+        })], { stopReason: "toolUse" });
+      },
+    ]);
+    const visionGrader = createPiAssignmentGrader({
+      models: visionModels,
+      primaryModel: fauxVision.getModel("primary")!,
+      visionModel: fauxVision.getModel("vision")!,
+      sessions,
+      results,
+      rubrics,
+      sessionId: withVision.id,
+      runId: "grade-scanned-vision",
+      knowledge: knowledge as any,
+    });
+    const visionOutcome = await visionGrader.run({ kind: "grade", message: "请批改扫描作业" });
+    expect(visionOutcome.kind).toBe("draft");
+    expect(usedVisionModels).toEqual(["primary", "primary", "vision"]);
+    expect(String(seenLowTextPages[0])).toContain('"lowTextPages":[1]');
+
+    const withoutVision = await sessions.createSession({
+      assignmentId,
+      rubricVersion: frozen.version,
+      studentName: "赵扫描",
+      studentNumber: "20260102",
+      submissionTitle: "扫描作业二",
+      originalPath: pdfPath,
+      originalFilename: "scanned_zero_text_2.pdf",
+      autoStartAfterConversion: false,
+      converterAvailable: true,
+    });
+    await converter.process(withoutVision.id);
+    await sessions.lockSubmissionForGrading(withoutVision.id);
+    const fauxNoVision = fauxProvider({
+      tokensPerSecond: 10_000,
+      models: [{ id: "primary", input: ["text"] }],
+    });
+    const noVisionModels = createModels();
+    noVisionModels.setProvider(fauxNoVision.provider);
+    let renderResultText = "";
+    fauxNoVision.setResponses([
+      () => fauxAssistantMessage([fauxToolCall("render_document_page", { page: 1 })], { stopReason: "toolUse" }),
+      (ctx) => {
+        const lastTool = ctx.messages.filter((m) => m.role === "toolResult").at(-1);
+        renderResultText = (lastTool?.content?.[0] as { text?: string } | undefined)?.text ?? "";
+        return fauxAssistantMessage([fauxToolCall("submit_grading_draft", {
+          expectedVersion: 0,
+          draft: {
+            schemaVersion: "1.0",
+            mode: "deductive",
+            deductions: [{
+              ruleId: "missing",
+              triggered: false,
+              deduction: 0,
+              reason: "未启用视觉模型，无法核验扫描页。",
+              evidence: [{ kind: "analysis", observation: "纯扫描页无文字", rubricBasis: "缺少视觉模型", scoreJustification: "标记证据不足待教师复核" }],
+              evidenceInsufficient: true,
+              confidence: 0.2,
+            }],
+            strengths: [],
+            improvements: ["请教师复核扫描原件"],
+            warnings: ["未配置视觉模型"],
+          },
+        })], { stopReason: "toolUse" });
+      },
+    ]);
+    const noVisionGrader = createPiAssignmentGrader({
+      models: noVisionModels,
+      primaryModel: fauxNoVision.getModel("primary")!,
+      sessions,
+      results,
+      rubrics,
+      sessionId: withoutVision.id,
+      runId: "grade-scanned-no-vision",
+      knowledge: knowledge as any,
+    });
+    const noVisionOutcome = await noVisionGrader.run({ kind: "grade", message: "请批改扫描作业" });
+    expect(noVisionOutcome.kind).toBe("draft");
+    expect(renderResultText).toContain("VISION_MODEL_NOT_CONFIGURED");
     sessions.close();
   });
 });

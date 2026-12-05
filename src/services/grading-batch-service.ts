@@ -111,10 +111,31 @@ export class GradingBatchError extends Error {
 }
 
 export class GradingBatchConflictError extends GradingBatchError {
-  constructor(message: string) {
+  constructor(message: string, readonly code = "GRADING_BATCH_CONFLICT") {
     super(message);
     this.name = "GradingBatchConflictError";
   }
+}
+
+export function findDuplicateStudentNumbers(
+  items: ReadonlyArray<{ studentNumber?: string | null }>,
+): string[] {
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  const added = new Set<string>();
+  for (const item of items) {
+    const normalized = item.studentNumber?.trim();
+    if (!normalized) continue;
+    if (seen.has(normalized)) {
+      if (!added.has(normalized)) {
+        added.add(normalized);
+        duplicates.push(normalized);
+      }
+    } else {
+      seen.add(normalized);
+    }
+  }
+  return duplicates;
 }
 
 interface BatchRow {
@@ -218,6 +239,13 @@ export class GradingBatchService {
     if (new Set(input.sessionIds).size !== input.sessionIds.length)
       throw new GradingBatchConflictError("A grading session can appear only once in a batch");
     const members = await Promise.all(input.sessionIds.map((id) => this.dependencies.getSession(id)));
+    const duplicateStudents = findDuplicateStudentNumbers(members);
+    if (duplicateStudents.length > 0) {
+      throw new GradingBatchConflictError(
+        `同一批次内存在重复学号：${duplicateStudents.join("、")}`,
+        "GRADING_BATCH_DUPLICATE_STUDENT",
+      );
+    }
     for (const member of members) {
       if (member.assignmentId !== input.assignmentId || member.rubricVersion !== input.rubricVersion)
         throw new GradingBatchConflictError("Every report must use the batch frozen rubric");
@@ -282,8 +310,26 @@ export class GradingBatchService {
     });
     try { insert.immediate(); }
     catch (error: unknown) {
-      if ((error as { code?: string }).code?.startsWith("SQLITE_CONSTRAINT"))
-        throw new GradingBatchConflictError("A grading session already belongs to another batch");
+      if ((error as { code?: string }).code?.startsWith("SQLITE_CONSTRAINT")) {
+        const message = (error as { message?: string }).message ?? "";
+        if (message.includes("grading_batch_jobs.batch_id, grading_batch_jobs.student_number")) {
+          throw new GradingBatchConflictError(
+            "同一批次内存在重复学号，请核对后移除或替换重复作业",
+            "GRADING_BATCH_DUPLICATE_STUDENT",
+          );
+        }
+        if (message.includes("grading_batch_jobs.session_id")
+          || message.includes("grading_batch_jobs.batch_id, grading_batch_jobs.session_id")) {
+          throw new GradingBatchConflictError(
+            "A grading session already belongs to another batch",
+            "GRADING_BATCH_CONFLICT",
+          );
+        }
+        throw new GradingBatchConflictError(
+          "Batch creation violated a database constraint",
+          "GRADING_BATCH_CONFLICT",
+        );
+      }
       throw error;
     }
     return this.getBatchSummary(id);

@@ -1,5 +1,7 @@
 import path from "node:path";
+import { UnsafePathError } from "../core/safe-filesystem.js";
 import {
+  ConversionResultError,
   ConversionTaskFailedError,
   ConversionTaskMissingError,
   ConversionUnavailableError,
@@ -9,7 +11,9 @@ import {
 import { importConversionResult } from "./conversion-result.js";
 import {
   buildDirectImageSubmission,
+  GradingSessionError,
   isDirectImageExtension,
+  SubmissionAssetError,
   type GradingSessionService,
 } from "./grading-session-service.js";
 
@@ -100,14 +104,18 @@ export class SubmissionConversionService {
           sessionId,
           buildDirectImageSubmission(originalExtension, original.bytes),
         );
-      } catch {
-        await this.sessions.recordConversionFailure(sessionId, {
-          status: "result_rejected",
-          code: "RESULT_REJECTED",
-          message:
-            "图片作业校验失败，请检查文件是否损坏后重新上传。",
-          retryable: false,
-        });
+      } catch (error: unknown) {
+        if (isResultValidationError(error)) {
+          await this.sessions.recordConversionFailure(sessionId, {
+            status: "result_rejected",
+            code: "RESULT_REJECTED",
+            message:
+              "图片作业校验失败，请检查文件是否损坏后重新上传。",
+            retryable: false,
+          });
+        } else {
+          await this.sessions.recordConversionFailure(sessionId, internalPersistenceFailure());
+        }
       }
       return;
     }
@@ -347,13 +355,17 @@ export class SubmissionConversionService {
                 return;
               }
             }
-            await this.sessions.recordConversionFailure(sessionId, {
-              status: "result_rejected",
-              code: "RESULT_REJECTED",
-              message:
-                "转换结果未通过安全或格式校验，请重新上传文件或联系管理员。",
-              retryable: false,
-            });
+            if (isResultValidationError(error)) {
+              await this.sessions.recordConversionFailure(sessionId, {
+                status: "result_rejected",
+                code: "RESULT_REJECTED",
+                message:
+                  "转换结果未通过安全或格式校验，请重新上传文件或联系管理员。",
+                retryable: false,
+              });
+            } else {
+              await this.sessions.recordConversionFailure(sessionId, internalPersistenceFailure());
+            }
             return;
           }
         }
@@ -408,6 +420,22 @@ function conversionFailed() {
     code: "CONVERSION_FAILED" as const,
     message: "转换服务无法解析该文件，请检查文件是否损坏、加密或不受支持。",
     retryable: false,
+  };
+}
+
+function isResultValidationError(error: unknown): boolean {
+  return error instanceof ConversionResultError
+    || error instanceof SubmissionAssetError
+    || error instanceof GradingSessionError
+    || error instanceof UnsafePathError;
+}
+
+function internalPersistenceFailure() {
+  return {
+    status: "conversion_failed" as const,
+    code: "CONVERSION_RESULT_SAVE_FAILED" as const,
+    message: "保存转换结果时发生系统错误，原始作业已安全保存，请重试转换。",
+    retryable: true,
   };
 }
 

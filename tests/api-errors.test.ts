@@ -46,11 +46,46 @@ describe("API error presentation", () => {
     expect(error.message).toContain("请");
   });
 
-  it.each(["INTERNAL_ERROR", "GRADING_CONFLICT", "KNOWLEDGE_ERROR", "KNOWLEDGE_DOCUMENT_PATH_INVALID", "KNOWLEDGE_DUPLICATE_PATH", "KNOWLEDGE_LAST_DOCUMENT", "NEW_UNKNOWN_ERROR"])("does not expose provider or filesystem details for %s", async (code) => {
+  it.each([
+    "INTERNAL_ERROR",
+    "GRADING_CONFLICT",
+    "KNOWLEDGE_ERROR",
+    "KNOWLEDGE_DOCUMENT_PATH_INVALID",
+    "KNOWLEDGE_DUPLICATE_PATH",
+    "KNOWLEDGE_LAST_DOCUMENT",
+    "KNOWLEDGE_SCANNED_PDF_UNSUPPORTED",
+    "KNOWLEDGE_UNSUPPORTED_FORMAT",
+    "KNOWLEDGE_EMPTY_FILE",
+    "KNOWLEDGE_INVALID_ENCODING",
+    "CONVERSION_FAILED",
+    "NEW_UNKNOWN_ERROR",
+  ])("does not expose provider or filesystem details for %s", async (code) => {
     const error = await apiErrorFromResponse(new Response(JSON.stringify({ code, message: "socket ECONNRESET C:\\private\\key.txt SECRET" }), { status: 500 }));
     expect(error.message).not.toMatch(/ECONNRESET|private|SECRET|INTERNAL_ERROR|GRADING_CONFLICT/);
     expect(error.message).toContain("请");
     expect(error.code).toBe(code);
+  });
+
+  it("explains scanned PDF rejection in knowledge import without showing release validation wording", async () => {
+    const error = await apiErrorFromResponse(new Response(JSON.stringify({
+      code: "KNOWLEDGE_SCANNED_PDF_UNSUPPORTED",
+      message: "无法导入纯扫描版 PDF（scanned.pdf）：未检测到可提取文本层",
+    }), { status: 422 }));
+    expect(error.code).toBe("KNOWLEDGE_SCANNED_PDF_UNSUPPORTED");
+    expect(error.message).toContain("纯扫描版 PDF");
+    expect(error.message).toContain("带文字层");
+    expect(error.message).not.toContain("选择可用的历史版本");
+  });
+
+  it("explains duplicate studentNumber batch conflict clearly without raw details", async () => {
+    const error = await apiErrorFromResponse(new Response(JSON.stringify({
+      code: "GRADING_BATCH_DUPLICATE_STUDENT",
+      message: "同一批次内存在重复学号：20260001",
+    }), { status: 409 }));
+    expect(error.code).toBe("GRADING_BATCH_DUPLICATE_STUDENT");
+    expect(error.message).toContain("重复学号");
+    expect(error.message).toContain("请");
+    expect(error.message).not.toContain("批次状态已变化");
   });
 
   it("explains a failed rubric save instead of HTTP status or raw validation messages", async () => {

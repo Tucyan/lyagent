@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
+import * as mupdf from "mupdf";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
@@ -11,6 +12,25 @@ import { SubmissionConversionService } from "../src/services/submission-conversi
 
 const roots: string[] = [];
 const FIXTURE_DIR = path.resolve("tests/fixtures/single-grading/ai-life-report");
+
+function buildRasterImageOnlyPdfBytes(): Buffer {
+  const png = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 120, 120], false);
+  try {
+    png.clear(240);
+    const image = new mupdf.Image(png);
+    const doc = new mupdf.PDFDocument();
+    try {
+      const res = doc.addObject({ XObject: { Im0: doc.addImage(image) } });
+      const page = doc.addPage([0, 0, 200, 200], 0, res, "q 200 0 0 200 0 0 cm /Im0 Do Q");
+      doc.insertPage(-1, page);
+      return Buffer.from(doc.saveToBuffer("").asUint8Array());
+    } finally {
+      doc.destroy();
+    }
+  } finally {
+    png.destroy();
+  }
+}
 
 function buildBlankPdfBytes(): Buffer {
   const objects = [
@@ -135,13 +155,98 @@ describe("LocalDocumentConversionClient", () => {
         url: `/api/courses/${course.id}/convert-documents`,
         headers: { "content-type": `multipart/form-data; boundary=${boundary2}` },
         payload: Buffer.concat([
-          Buffer.from(`--${boundary2}\r\nContent-Disposition: form-data; name="files"; filename="scanned.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+          Buffer.from(`--${boundary2}\r\nContent-Disposition: form-data; name="files"; filename="changed-scanned.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
           buildBlankPdfBytes(),
           Buffer.from(`\r\n--${boundary2}--\r\n`),
         ]),
       });
       expect(scannedRes.statusCode).toBe(422);
-      expect(scannedRes.json()).toMatchObject({ message: expect.stringContaining("纯扫描版 PDF") });
+      expect(scannedRes.json()).toMatchObject({
+        code: "KNOWLEDGE_SCANNED_PDF_UNSUPPORTED",
+        message: expect.stringContaining("纯扫描版 PDF"),
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("converts a 0-text raster scanned PDF in grading API under concurrent polling without RESULT_REJECTED", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "local-conv-scanned-grading-"));
+    roots.push(root);
+    const app = await createServer({
+      workspaceRoot: root,
+      conversionClient: new LocalDocumentConversionClient(),
+      submissionConversionOptions: { pollIntervalMs: 5 },
+    });
+    try {
+      const course = (await app.inject({ method: "POST", url: "/api/courses", payload: { name: "扫描件批改课" } })).json() as { id: string };
+      const assignmentRes = await app.inject({
+        method: "POST",
+        url: "/api/rubrics/assignments",
+        payload: { courseId: course.id, title: "实验报告", totalScore: 100, requirements: "评分", sources: [] },
+      });
+      expect(assignmentRes.statusCode, assignmentRes.body).toBe(201);
+      const assignment = assignmentRes.json() as { id: string };
+      expect((await app.inject({ method: "PUT", url: `/api/rubrics/assignments/${assignment.id}/mode`, payload: { mode: "deductive" } })).statusCode).toBe(200);
+      expect((await app.inject({
+        method: "PUT",
+        url: `/api/rubrics/assignments/${assignment.id}/draft`,
+        payload: {
+          expectedVersion: 0,
+          rubric: {
+            schemaVersion: "1.0",
+            mode: "deductive",
+            totalScore: 100,
+            overlapGroups: [],
+            rules: [{ id: "r1", name: "缺失", condition: "缺失", deduction: 10, maxDeduction: 10, occurrence: "once", evidenceRequired: true }],
+          },
+        },
+      })).statusCode).toBe(200);
+      expect((await app.inject({
+        method: "POST",
+        url: `/api/rubrics/assignments/${assignment.id}/freeze`,
+        payload: { expectedVersion: 1, acknowledgedWarningCodes: [] },
+      })).statusCode).toBe(201);
+
+      const boundary = "----vitest-scanned-grading";
+      const scannedPdf = buildRasterImageOnlyPdfBytes();
+      const payload = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="assignmentId"\r\n\r\n${assignment.id}\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="rubricVersion"\r\n\r\n1\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="studentName"\r\n\r\n李四\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="studentNumber"\r\n\r\n20260088\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="submissionTitle"\r\n\r\n扫描实验报告\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="scanned_no_text.pdf"\r\nContent-Type: application/pdf\r\n\r\n`,
+        ),
+        scannedPdf,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      const createRes = await app.inject({
+        method: "POST",
+        url: "/api/grading/sessions",
+        headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+        payload,
+      });
+      expect(createRes.statusCode, createRes.body).toBe(201);
+      const sessionId = (createRes.json() as { id: string }).id;
+
+      // Immediately issue concurrent session detail and original file reads while async conversion completes.
+      let detail: Record<string, any> | undefined;
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const [sessionRes, originalRes] = await Promise.all([
+          app.inject({ method: "GET", url: `/api/grading/sessions/${sessionId}` }),
+          app.inject({ method: "GET", url: `/api/grading/sessions/${sessionId}/original?inline=1` }),
+        ]);
+        expect(sessionRes.statusCode).toBe(200);
+        expect(originalRes.statusCode).toBe(200);
+        detail = sessionRes.json<Record<string, any>>();
+        if (["ready", "conversion_failed", "result_rejected"].includes(detail.conversionStatus)) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      expect(detail?.conversionStatus).toBe("ready");
+      expect(detail?.submission?.markdown).toContain("render_document_page");
     } finally {
       await app.close();
     }
