@@ -3,7 +3,7 @@ import { apiFetch } from "../../lib/api";
 
 export type ConverterAvailability = "unknown" | "ready" | "unavailable";
 
-const CONVERTIBLE_EXTENSION_RE = /\.(?:pdf|docx|pptx|png|jpe?g)$/i;
+const CONVERTIBLE_EXTENSION_RE = /\.(?:pdf|docx|pptx)$/i;
 
 /** Polls runtime converter readiness while an upload form is active. */
 export function useConverterStatus(enabled: boolean): ConverterAvailability {
@@ -27,7 +27,7 @@ export function useConverterStatus(enabled: boolean): ConverterAvailability {
   return status;
 }
 
-/** Shows a pre-upload warning when Docling is offline in single or batch grading. */
+/** Shows a pre-upload warning when the document conversion engine is unavailable. */
 export function ConverterOfflineNotice({
   status,
   selectedFilenames,
@@ -42,11 +42,11 @@ export function ConverterOfflineNotice({
   const convertibleFiles = selectedFilenames.filter((name) => CONVERTIBLE_EXTENSION_RE.test(name));
   let message: string;
   if (convertibleFiles.length === 1 && mode === "single") {
-    message = `检测到需转换的文件（${convertibleFiles[0]}），但本地文档转换服务（Docling）暂未就绪。请先启动转换服务，或改用 Markdown（.md）/ 纯文本（.txt）报告；若继续创建，任务将暂存为等待转换状态。`;
+    message = `检测到需解析的文档（${convertibleFiles[0]}），但内置文档解析引擎当前不可用。可先改用 Markdown（.md）/ 纯文本（.txt）或图片报告，或检查服务配置后重试。`;
   } else if (convertibleFiles.length > 0) {
-    message = `检测到 ${convertibleFiles.length} 份需转换的文件，但本地文档转换服务（Docling）暂未就绪。请先启动转换服务后再上传，或仅选择 Markdown（.md）/ 纯文本（.txt）报告。`;
+    message = `检测到 ${convertibleFiles.length} 份需解析的文档，但内置文档解析引擎当前不可用。请先检查服务配置，或改选 Markdown（.md）、纯文本（.txt）与图片报告。`;
   } else {
-    message = "本地文档转换服务（Docling）暂未就绪：当前可直接上传 Markdown（.md）与纯文本（.txt）；上传 DOCX、PDF、PPTX 与图片需先启动转换服务。";
+    message = "内置文档解析引擎当前不可用：当前可直接上传 Markdown（.md）、纯文本（.txt）与图片（PNG/JPG）；解析 DOCX、PDF、PPTX 需启用文档解析服务。";
   }
 
   return (

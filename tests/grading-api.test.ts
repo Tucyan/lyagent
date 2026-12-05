@@ -16,6 +16,7 @@ import {
   type DocumentConversionClient,
 } from "../src/services/document-conversion-client.js";
 import { GradingBatchService } from "../src/services/grading-batch-service.js";
+import { LocalDocumentConversionClient } from "../src/services/local-conversion-client.js";
 import type { SubmissionConversionOptions } from "../src/services/submission-conversion-service.js";
 
 const roots: string[] = [];
@@ -1439,6 +1440,54 @@ describe("grading API", () => {
     expect((await stat(path.join(summaryDir, "summary.csv"))).isFile()).toBe(true);
     expect((await app.inject({ method: "DELETE", url: `/api/courses/${courseId}` })).statusCode).toBe(204);
     await expect(stat(summaryDir)).rejects.toMatchObject({ code: "ENOENT" });
+    await app.close();
+  });
+
+  it("exposes originalExtension on session detail and serves inline PDF preview with sandbox CSP while keeping attachment download default", async () => {
+    const { app, assignmentId } = await setup(undefined, new LocalDocumentConversionClient());
+    const pdfBytes = await readFile(
+      path.resolve("tests/fixtures/single-grading/ai-life-report/20260001_张晓明_生成式AI生活助手报告.pdf"),
+    );
+    const boundary = "----vitest-inline-original";
+    const body = multipartWithAssets(
+      boundary,
+      {
+        assignmentId,
+        rubricVersion: "1",
+        studentName: "张晓明",
+        studentNumber: "20260001",
+        submissionTitle: "PDF 原件测试",
+        autoStartAfterConversion: "false",
+      },
+      { filename: "20260001_张晓明_报告.pdf", bytes: pdfBytes },
+      [],
+    );
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/grading/sessions",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: body,
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const session = created.json() as { id: string };
+    const ready = await waitForConversionStatus(app, session.id, "ready");
+    expect(ready).toMatchObject({
+      originalFilename: "20260001_张晓明_报告.pdf",
+      originalExtension: ".pdf",
+    });
+
+    const download = await app.inject({ method: "GET", url: `/api/grading/sessions/${session.id}/original` });
+    expect(download.statusCode).toBe(200);
+    expect(download.headers["content-disposition"]).toContain("attachment;");
+    expect(download.headers["content-type"]).toContain("application/octet-stream");
+
+    const inline = await app.inject({ method: "GET", url: `/api/grading/sessions/${session.id}/original?inline=1` });
+    expect(inline.statusCode).toBe(200);
+    expect(inline.headers["content-disposition"]).toContain("inline;");
+    expect(inline.headers["content-type"]).toContain("application/pdf");
+    expect(inline.headers["x-content-type-options"]).toBe("nosniff");
+    expect(inline.headers["content-security-policy"]).toBe("sandbox");
+
     await app.close();
   });
 });

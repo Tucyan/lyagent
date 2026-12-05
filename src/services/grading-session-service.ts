@@ -10,6 +10,8 @@ import {
   AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
   normalizeAutoConfirmThreshold,
 } from "../schemas/grading.js";
+import type { ConversionDocumentMeta } from "./document-conversion-client.js";
+import { renderPdfPageToPng } from "./local-document-parsers.js";
 import type { RubricService } from "./rubric-service.js";
 
 export type ConversionStatus =
@@ -603,6 +605,32 @@ export class GradingSessionService {
     return (await this.readOriginal(sessionId)).filename;
   }
 
+  async getOriginalMetadata(sessionId: string): Promise<{ originalFilename: string; originalExtension: string }> {
+    const session = await this.getSession(sessionId);
+    const base = this.submissionBase(
+      session.assignmentId,
+      session.batchId,
+      session.studentKey,
+    );
+    const metadata = JSON.parse(
+      await this.filesystem.readText(`${base}/metadata.json`),
+    ) as { originalFilename?: string };
+    const originalFilename = metadata.originalFilename ?? "submission";
+    return {
+      originalFilename,
+      originalExtension: path.extname(originalFilename).toLowerCase(),
+    };
+  }
+
+  async renderSubmissionPdfPage(sessionId: string, pageNumber: number): Promise<Uint8Array> {
+    const original = await this.readOriginal(sessionId);
+    const extension = path.extname(original.filename).toLowerCase();
+    if (extension !== ".pdf") {
+      throw new GradingSessionError("Only PDF submissions support page rendering");
+    }
+    return renderPdfPageToPng(original.bytes, pageNumber);
+  }
+
   async resolveSubmissionTitle(
     sessionId: string,
     title: string,
@@ -887,6 +915,7 @@ export class GradingSessionService {
     imported: {
       markdown: string;
       assets: Array<{ path: string; bytes: Uint8Array }>;
+      documentMeta?: ConversionDocumentMeta;
     },
   ): Promise<GradingSession> {
     const session = await this.getSession(sessionId);
@@ -929,6 +958,7 @@ export class GradingSessionService {
         {
           ...metadata,
           assets: imported.assets.map(({ path: assetPath }) => assetPath),
+          ...(imported.documentMeta ? { documentMeta: imported.documentMeta } : {}),
           submissionVersion,
           submissionHash,
         },
@@ -1083,13 +1113,23 @@ export class GradingSessionService {
     );
     const metadata = JSON.parse(
       await this.filesystem.readText(`${base}/metadata.json`),
-    ) as { assets?: string[] };
+    ) as {
+      assets?: string[];
+      originalFilename?: string;
+      documentMeta?: ConversionDocumentMeta;
+    };
+    const originalExtension = metadata.originalFilename
+      ? path.extname(metadata.originalFilename).toLowerCase()
+      : undefined;
     return {
       path: `submission-v${session.submissionVersion}.md`,
       lineCount: markdown.split(/\r?\n/).length,
       hash: session.submissionHash,
       lines: markdown.split(/\r?\n/),
       assetPaths: metadata.assets ?? [],
+      ...(originalExtension ? { originalExtension } : {}),
+      ...(metadata.documentMeta?.pageCount !== undefined ? { pageCount: metadata.documentMeta.pageCount } : {}),
+      ...(metadata.documentMeta?.lowTextPages !== undefined ? { lowTextPages: metadata.documentMeta.lowTextPages } : {}),
     };
   }
 

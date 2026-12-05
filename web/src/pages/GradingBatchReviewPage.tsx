@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { SubmissionMarkdown } from "../components/grading/SubmissionMarkdown.js";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AnnotatedSubmissionViewer } from "../components/grading/AnnotatedSubmissionViewer";
+import { OriginalDocumentPreview, supportsOriginalPreview } from "../components/grading/OriginalDocumentPreview";
 import { DecisionEditor } from "../components/grading/DecisionPanels";
 import {
   GradingResultOverviewStrip,
@@ -71,6 +72,8 @@ type Draft = {
 type SessionDetail = {
   rubric: RubricValue;
   id: string;
+  originalFilename?: string;
+  originalExtension?: string;
   studentName: string;
   studentNumber: string;
   submissionTitle?: string;
@@ -124,6 +127,7 @@ export function GradingBatchReviewPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [annotationMode, setAnnotationMode] = useState(false);
+  const [submissionView, setSubmissionView] = useState<"markdown" | "original">("markdown");
   const [activeEvidence, setActiveEvidence] = useState<EvidenceJumpTarget>();
   const [focusItemKey, setFocusItemKey] = useState<string>();
   const [pendingConfirmAction, setPendingConfirmAction] = useState<
@@ -176,7 +180,10 @@ export function GradingBatchReviewPage() {
     }
     const next = await api<SessionDetail>(`/api/grading/sessions/${encodeURIComponent(id)}`);
     if (!lease.isCurrent() || id !== sessionIdRef.current) return undefined;
-    setDetail(next);
+    setDetail((prev) => {
+      if (prev?.id !== next.id) setSubmissionView("markdown");
+      return next;
+    });
     return next;
   };
 
@@ -629,12 +636,34 @@ export function GradingBatchReviewPage() {
             <section className="batch-review-report">
               <header className="batch-review-report-header">
                 <div className="batch-review-pane-heading">
-                  <h3>{annotationMode ? "学生报告（批注视图）" : "学生报告"}</h3>
+                  <h3>{submissionView === "original" ? "学生报告（原件预览）" : annotationMode ? "学生报告（批注视图）" : "学生报告"}</h3>
                   {currentDetail?.submission && (
                     <span className="batch-review-pane-meta">提交版本 {currentDetail.submissionVersion ?? 1}</span>
                   )}
                 </div>
                 <div className="batch-review-report-actions">
+                  {currentDetail?.submission && supportsOriginalPreview(currentDetail.originalExtension) && (
+                    <div className="submission-view-tabs" role="tablist" aria-label="报告展示方式">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={submissionView === "markdown"}
+                        className={submissionView === "markdown" ? "active" : ""}
+                        onClick={() => setSubmissionView("markdown")}
+                      >
+                        批注对照
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={submissionView === "original"}
+                        className={submissionView === "original" ? "active" : ""}
+                        onClick={() => setSubmissionView("original")}
+                      >
+                        原件预览
+                      </button>
+                    </div>
+                  )}
                   {currentDetail?.submission && (
                     <a
                       className="button-link"
@@ -644,23 +673,31 @@ export function GradingBatchReviewPage() {
                       下载原始文件
                     </a>
                   )}
-                  <button
-                    type="button"
-                    className={annotationMode ? "active" : ""}
-                    onClick={() => {
-                      setAnnotationMode((value) => {
-                        if (value) setActiveEvidence(undefined);
-                        return !value;
-                      });
-                    }}
-                  >
-                    {annotationMode ? "退出批注" : "批注模式"}
-                  </button>
+                  {submissionView !== "original" && (
+                    <button
+                      type="button"
+                      className={annotationMode ? "active" : ""}
+                      onClick={() => {
+                        setAnnotationMode((value) => {
+                          if (value) setActiveEvidence(undefined);
+                          return !value;
+                        });
+                      }}
+                    >
+                      {annotationMode ? "退出批注" : "批注模式"}
+                    </button>
+                  )}
                 </div>
               </header>
               <div className="batch-review-report-body">
                 {currentDetail?.submission ? (
-                  annotationMode ? (
+                  submissionView === "original" && supportsOriginalPreview(currentDetail.originalExtension) ? (
+                    <OriginalDocumentPreview
+                      sessionId={currentDetail.id}
+                      originalFilename={currentDetail.originalFilename}
+                      originalExtension={currentDetail.originalExtension}
+                    />
+                  ) : annotationMode ? (
                     <AnnotatedSubmissionViewer
                       sessionId={currentDetail.id}
                       markdown={currentDetail.submission.markdown}
@@ -708,6 +745,7 @@ export function GradingBatchReviewPage() {
                   annotationMode={annotationMode}
                   activeEvidenceKey={activeEvidence?.key}
                   onSelectEvidence={(payload) => {
+                    setSubmissionView("markdown");
                     setAnnotationMode(true);
                     setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
                   }}
@@ -871,12 +909,34 @@ export function GradingBatchReviewPage() {
             <section className="batch-review-report is-overview">
               <header className="batch-review-report-header">
                 <div className="batch-review-pane-heading">
-                  <h3>学生报告</h3>
+                  <h3>{submissionView === "original" ? "学生报告（原件预览）" : "学生报告"}</h3>
                   {currentDetail?.submission && (
                     <span className="batch-review-pane-meta">提交版本 {currentDetail.submissionVersion ?? 1}</span>
                   )}
                 </div>
                 <div className="batch-review-report-actions">
+                  {currentDetail?.submission && supportsOriginalPreview(currentDetail.originalExtension) && (
+                    <div className="submission-view-tabs" role="tablist" aria-label="报告展示方式">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={submissionView === "markdown"}
+                        className={submissionView === "markdown" ? "active" : ""}
+                        onClick={() => setSubmissionView("markdown")}
+                      >
+                        文本预览
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={submissionView === "original"}
+                        className={submissionView === "original" ? "active" : ""}
+                        onClick={() => setSubmissionView("original")}
+                      >
+                        原件预览
+                      </button>
+                    </div>
+                  )}
                   {currentDetail?.submission && (
                     <a
                       className="button-link"
@@ -890,9 +950,17 @@ export function GradingBatchReviewPage() {
               </header>
               <div className="batch-review-report-body">
                 {currentDetail?.submission ? (
-                  <SubmissionMarkdown sessionId={currentDetail.id}>
-                    {currentDetail.submission.markdown}
-                  </SubmissionMarkdown>
+                  submissionView === "original" && supportsOriginalPreview(currentDetail.originalExtension) ? (
+                    <OriginalDocumentPreview
+                      sessionId={currentDetail.id}
+                      originalFilename={currentDetail.originalFilename}
+                      originalExtension={currentDetail.originalExtension}
+                    />
+                  ) : (
+                    <SubmissionMarkdown sessionId={currentDetail.id}>
+                      {currentDetail.submission.markdown}
+                    </SubmissionMarkdown>
+                  )
                 ) : <p className="muted">正在加载报告或报告尚未准备完成…</p>}
               </div>
             </section>

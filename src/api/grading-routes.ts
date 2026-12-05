@@ -794,8 +794,10 @@ export function registerGradingApi(
     scoped.get("/api/grading/sessions/:id", async (request) => {
       const { id } = sessionParams.parse(request.params);
       const session = await sessions.getSession(id);
+      const originalMeta = await sessions.getOriginalMetadata(id).catch(() => undefined);
       return {
         ...session,
+        ...(originalMeta ? originalMeta : {}),
         owningBatchId: batches.owningBatchId(id) ?? null,
         rubric: (await options.rubrics.getVersion(session.assignmentId, session.rubricVersion)).rubric,
         submission:
@@ -819,13 +821,22 @@ export function registerGradingApi(
     });
     scoped.get("/api/grading/sessions/:id/original", async (request, reply) => {
       const { id } = sessionParams.parse(request.params);
+      const inline = ["1", "true"].includes(String((request.query as { inline?: unknown } | undefined)?.inline ?? ""));
       const original = await sessions.readOriginal(id);
       const asciiFallback = original.filename.replace(/[^A-Za-z0-9._-]/g, "_") || "submission";
       const encoded = encodeURIComponent(original.filename)
         .replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+      const disposition = inline ? "inline" : "attachment";
+      const mime = inline ? originalContentType(original.filename) : "application/octet-stream";
+      reply.header("content-disposition", `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`);
+      if (inline) {
+        reply.header("x-content-type-options", "nosniff");
+        if (path.extname(original.filename).toLowerCase() === ".pdf") {
+          reply.header("content-security-policy", "sandbox");
+        }
+      }
       return reply
-        .header("content-disposition", `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`)
-        .type("application/octet-stream")
+        .type(mime)
         .send(Buffer.from(original.bytes));
     });
     scoped.put("/api/grading/sessions/:id/submission", async (request) => {
@@ -1202,4 +1213,13 @@ function contentType(assetPath: string): string {
   if (extension === ".gif") return "image/gif";
   if (extension === ".webp") return "image/webp";
   return "application/octet-stream";
+}
+
+function originalContentType(filename: string): string {
+  const extension = path.extname(filename).toLowerCase();
+  if (extension === ".pdf") return "application/pdf";
+  if (extension === ".docx") return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (extension === ".pptx") return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  if (extension === ".md" || extension === ".markdown" || extension === ".txt") return "text/plain; charset=utf-8";
+  return contentType(filename);
 }

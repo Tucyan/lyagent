@@ -246,7 +246,7 @@ export function MaterialAddModal({
 
             {hasConvertibleBinary && converterStatus === "unavailable" && (
               <p className="kl-inline-alert is-warning" role="status">
-                检测到 Word/PDF 文件，但本地转换服务（Docling）暂未就绪，请先启动转换服务或改用 Markdown/TXT 文件。
+                检测到 Word/PDF 文件，但内置文档解析引擎当前不可用，请检查服务状态或改用 Markdown/TXT 文件。
               </p>
             )}
           </div>

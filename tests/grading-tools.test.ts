@@ -62,7 +62,7 @@ describe("assignment grader tools", () => {
     const { sessions, results, frozen, session, knowledge, web } = await fixture();
     const tools = createAssignmentGraderTools({ sessions, results, rubric: frozen.rubric, sessionId: session.id, runId: "run-1", knowledge: knowledge as any, web: web as any });
     expect(tools.tools.map(({ name }) => name)).toEqual([
-      "list_submission_files", "search_submission", "read_submission_lines", "read_submission_image",
+      "list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "render_document_page",
       "read_grading_draft", "submit_grading_draft",
       "get_knowledge_root", "list_knowledge_directory", "search_knowledge", "read_knowledge_lines",
       "web_search", "read_web_result", "ask_grading_question",
@@ -92,10 +92,11 @@ describe("assignment grader tools", () => {
     sessions.close();
   });
 
-  it("exposes a terminal submission naming tool and image reader during mandatory naming", async () => {
+  it("exposes a terminal submission naming tool, image reader, and PDF page renderer during mandatory naming", async () => {
     const { sessions, results, session, knowledge } = await fixture();
     const tools = createAssignmentGraderTools({ sessions, results, sessionId: session.id, runId: "name-1", knowledge: knowledge as any, purpose: "naming" });
-    expect(tools.tools.map(({ name }) => name)).toEqual(["list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "set_submission_title"]);
+    expect(tools.tools.map(({ name }) => name)).toEqual(["list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "render_document_page", "set_submission_title"]);
+    expect(gradingToolActivity("render_document_page", { page: 2 })).toEqual({ label: "查看 PDF 页面", summary: "渲染并查看当前 PDF 第 2 页" });
     const named = await tools.tools.find(({ name }) => name === "set_submission_title")!.execute("set-title", { title: "课程概念的工程实现" });
     expect(named.terminate).toBe(true);
     expect(tools.capturedTitle()).toBe("课程概念的工程实现");
@@ -139,6 +140,36 @@ describe("assignment grader tools", () => {
     const unavailable = await withoutVision.tools.find(({ name }) => name === "read_submission_image")!.execute("image", { path: "assets/chart.png" });
     expect(unavailable.content).toEqual([{ type: "text", text: JSON.stringify({ code: "VISION_MODEL_NOT_CONFIGURED" }) }]);
     expect(JSON.stringify(unavailable)).not.toContain("chart.png");
+    const pageUnavailable = await withoutVision.tools.find(({ name }) => name === "render_document_page")!.execute("page", { page: 1 });
+    expect(pageUnavailable.content).toEqual([{ type: "text", text: JSON.stringify({ code: "VISION_MODEL_NOT_CONFIGURED" }) }]);
     sessions.close();
+  });
+
+  it("renders a real PDF page PNG through render_document_page when vision is available", async () => {
+    const { sessions, results, rubrics, frozen } = await fixture();
+    const pdfSession = await sessions.createSession({
+      assignmentId: frozen.rubric ? (await rubrics.listAssignments())[0]!.id : "",
+      rubricVersion: frozen.version,
+      studentName: "李华",
+      studentNumber: "20260002",
+      originalPath: path.resolve("tests/fixtures/single-grading/ai-life-report/20260001_张晓明_生成式AI生活助手报告.pdf"),
+      originalFilename: "20260001_张晓明_生成式AI生活助手报告.pdf",
+      autoStartAfterConversion: false,
+      converterAvailable: true,
+    });
+    await sessions.completeConversion(pdfSession.id, {
+      markdown: "## 第 1 页\n\n测试正文\n",
+      assets: [],
+      documentMeta: { format: "pdf", pageCount: 3, perPageChars: [70, 1002, 838], lowTextPages: [] },
+    });
+    const tools = createAssignmentGraderTools({ sessions, results, sessionId: pdfSession.id, runId: "run-pdf-page", visionAvailable: true });
+    try {
+      const listResult = await tools.tools.find(({ name }) => name === "list_submission_files")!.execute("list", {});
+      expect(JSON.parse((listResult.content[0] as { text: string }).text)[0]).toMatchObject({ pageCount: 3, originalExtension: ".pdf" });
+      const rendered = await tools.tools.find(({ name }) => name === "render_document_page")!.execute("page-1", { page: 1 });
+      expect(rendered.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    } finally {
+      sessions.close();
+    }
   });
 });

@@ -33,7 +33,7 @@ import {
   type DocumentConversionClient,
 } from "../services/document-conversion-client.js";
 import {
-  convertBinaryDocumentToMarkdown,
+  convertBinaryDocumentToMarkdownWithMeta,
   sanitizeKnowledgeConvertedMarkdown,
 } from "../services/document-markdown-converter.js";
 import type { SubmissionConversionOptions } from "../services/submission-conversion-service.js";
@@ -81,7 +81,7 @@ export interface ServerOptions {
   };
   runtimeStatus?: {
     appVersion: string; appPort: number; workspaceConfigured: boolean;
-    converter: { provider: "docling"; status: "starting" | "ready" | "unavailable"; version: string; device: "auto" | "cpu"; port: number };
+    converter: { provider: "local" | "docling"; status: "starting" | "ready" | "unavailable"; version: string; device: "in-process" | "auto" | "cpu"; port: number };
   };
   requestRestart?: () => void;
   scheduleRestart?: (restart: () => void) => void;
@@ -307,7 +307,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   const defaultRuntimeStatus = {
     appVersion: "0.1.0",
     appPort: 0,
-    converter: { provider: "docling" as const, status: "unavailable" as const, version: "development", device: "auto" as const, port: 0 },
+    converter: { provider: "local" as const, status: "unavailable" as const, version: "local-mupdf-fflate", device: "in-process" as const, port: 0 },
     workspaceConfigured: false,
   };
   let inflightConverterCheck: Promise<{ version?: string } | undefined> | undefined;
@@ -619,7 +619,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
           throw new SubmissionConverterNotConfiguredError();
         }
         const basename = path.posix.basename(normalizedRel);
-        const rawMarkdown = await convertBinaryDocumentToMarkdown(
+        const { markdown: rawMarkdown, documentMeta } = await convertBinaryDocumentToMarkdownWithMeta(
           options.conversionClient,
           { filename: basename, bytes: item.bytes },
           {
@@ -627,6 +627,16 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
             timeoutMs: (options.submissionConversionOptions?.taskTimeoutSeconds ?? 300) * 1000,
           },
         );
+        if (
+          ext === ".pdf"
+          && documentMeta?.format === "pdf"
+          && documentMeta.perPageChars?.length
+          && documentMeta.perPageChars.every((count) => count < 10)
+        ) {
+          throw new KnowledgeReleaseError(
+            `无法导入纯扫描版 PDF（${item.relativePath}）：未检测到可提取文本层，请先转为带文本层的 PDF 或 Markdown`,
+          );
+        }
         converted.push({
           relativePath: targetPath,
           content: sanitizeKnowledgeConvertedMarkdown(rawMarkdown),

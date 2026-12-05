@@ -226,7 +226,7 @@ it("shows 3-step onboarding for an empty course with converter status", async ()
   expect(container.textContent).toContain("导入讲义");
   expect(container.textContent).toContain("核对排版");
   expect(container.textContent).toContain("发布生效");
-  expect(container.textContent).toContain("Docling");
+  expect(container.textContent).toContain("内置文档解析引擎");
 });
 
 it("defaults to revise-and-append when adding a document to an active release so existing materials are preserved", async () => {

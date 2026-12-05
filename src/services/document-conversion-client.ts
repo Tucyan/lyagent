@@ -31,9 +31,17 @@ export interface ConversionTaskStatus {
   failure?: PublicFailureInfo;
 }
 
+export interface ConversionDocumentMeta {
+  format: "pdf" | "docx" | "pptx" | "image";
+  pageCount?: number;
+  perPageChars?: number[];
+  lowTextPages?: number[];
+}
+
 export interface ImportedConversionResult {
   markdown: string;
   assets: Array<{ path: string; bytes: Uint8Array }>;
+  documentMeta?: ConversionDocumentMeta;
 }
 
 export type DocumentConversionResult =

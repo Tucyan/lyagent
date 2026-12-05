@@ -19,7 +19,7 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
   const [busy, setBusy] = useState<"test" | "save">();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [converter, setConverter] = useState<{ provider: "docling"; status: string; device: "auto" | "cpu" }>();
+  const [converter, setConverter] = useState<{ provider: "local" | "docling"; status: string; device: "in-process" | "auto" | "cpu" }>();
   const [checkingConverter, setCheckingConverter] = useState(false);
 
   const refreshRuntimeStatus = async () => {
@@ -27,7 +27,7 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
     try {
       const response = await apiFetch("/api/system/runtime", { cache: "no-store" });
       if (!response.ok) return;
-      const value = await response.json() as { converter?: { provider: "docling"; status: string; device: "auto" | "cpu" } };
+      const value = await response.json() as { converter?: { provider: "local" | "docling"; status: string; device: "in-process" | "auto" | "cpu" } };
       setConverter(value?.converter);
     } catch {
       // Ignore transient runtime check errors.
@@ -90,7 +90,7 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
     <header><div><p className="eyebrow">Course Agent</p><h1>{mode === "setup" ? "首次设置" : "模型设置"}</h1></div></header>
     <section className="model-settings-card">
       {converter && <div className="model-routing-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <span>Word / PDF 文档解析服务：{converter.status === "ready" ? "已就绪" : converter.status === "starting" ? "正在启动" : "暂不可用"}（{converter.device === "cpu" ? "兼容模式" : "自动性能加速"}）</span>
+        <span>Word / PDF 文档解析引擎：{converter.status === "ready" ? "已就绪" : converter.status === "starting" ? "正在启动" : "暂不可用"}（{converter.device === "in-process" ? "内置轻量模式" : converter.device === "cpu" ? "兼容模式" : "自动性能加速"}）</span>
         <button type="button" className="text-button" disabled={checkingConverter} onClick={() => void refreshRuntimeStatus()}>{checkingConverter ? "检查中…" : "刷新状态"}</button>
       </div>}
       <p className="model-routing-note">说明：文本对话由主模型处理；若启用视觉模型，批改包含图片的学生作业时将自动调用视觉模型识图。</p>
@@ -118,6 +118,6 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
         <div className="model-actions"><button type="button" disabled={Boolean(busy)} onClick={() => void submit("test")}>{busy === "test" ? "测试中…" : "测试连接"}</button><button type="submit" disabled={Boolean(busy)}>{busy === "save" ? "保存中…" : "保存设置"}</button></div>
       </form>
     </section>
-    <aside className="model-about" aria-label="关于与第三方组件"><strong>关于与第三方组件</strong><p>文档解析能力由 Docling 提供；完整第三方许可证随发布包提供。</p></aside>
+    <aside className="model-about" aria-label="关于与第三方组件"><strong>关于与第三方组件</strong><p>文档解析能力由内置 MuPDF 与 fflate 引擎提供，Word 原件预览由 docx-preview 提供；完整第三方许可证随发布包提供。</p></aside>
   </PageWrapper>;
 }

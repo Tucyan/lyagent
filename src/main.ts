@@ -11,7 +11,7 @@ import { DdgsSearchService } from "./services/ddgs-search-service.js";
 import { SafeWebFetcher } from "./services/safe-web-fetcher.js";
 import { WebEvidenceService } from "./services/web-evidence-service.js";
 import { OpenAICompatibleStudentIdentityClient } from "./services/student-identity-service.js";
-import { DoclingClient } from "./services/docling-client.js";
+import { LocalDocumentConversionClient } from "./services/local-conversion-client.js";
 import { ModelConfigService } from "./services/model-config-service.js";
 import { resolveWorkspaceIdentity } from "./config/workspace-identity.js";
 import { resolveApiPort } from "./config/api-port.js";
@@ -19,15 +19,12 @@ import { resolveApiPort } from "./config/api-port.js";
 const workspaceIdentity = await resolveWorkspaceIdentity(path.resolve(process.env.COURSE_AGENT_WORKSPACE ?? "workspace"));
 const workspaceRoot = workspaceIdentity.canonicalRoot;
 const port = resolveApiPort(process.env);
-const doclingDevice = process.env.COURSE_AGENT_DOCLING_DEVICE === "cpu" ? "cpu" : "auto";
 const logger = pino({ name: "course-agent", level: process.env.LOG_LEVEL ?? "info" });
 const credentialStore = new FileCredentialStore(defaultSecretRoot(workspaceIdentity.hash), new WindowsDpapiProtector());
 const modelConfigService = new ModelConfigService({ workspaceRoot, credentials: credentialStore });
 const { config, apiKeys } = await modelConfigService.loadRuntimeConfig();
-const converterPort = Number.parseInt(process.env.COURSE_AGENT_CONVERTER_PORT ?? (new URL(config.converter.baseUrl).port || "5001"), 10);
-const converterBaseUrl = process.env.COURSE_AGENT_CONVERTER_PORT ? `http://127.0.0.1:${converterPort}` : config.converter.baseUrl;
-const conversionClient = new DoclingClient({ baseUrl: converterBaseUrl });
-const converterHealth = await conversionClient.health(AbortSignal.timeout(1_500)).catch(() => undefined);
+const conversionClient = new LocalDocumentConversionClient();
+const converterHealth = await conversionClient.health();
 const primaryApiKey = apiKeys[config.models.primary.providerId];
 const visionApiKey = config.models.vision ? apiKeys[config.models.vision.providerId] : undefined;
 const configuredModels = createConfiguredModels({ config: config.models, getApiKey: async (providerId) => apiKeys[providerId] });
@@ -49,7 +46,7 @@ const app = await createServer({
   ...(runtime.gradingAgentFactory ? { submissionTitleAgentFactory: runtime.gradingAgentFactory } : {}),
   modelStatus: runtime.status,
   modelConfigService,
-  runtimeStatus: { appVersion: "0.1.0", appPort: port, converter: { provider: "docling", status: converterHealth ? "ready" : "unavailable", version: converterHealth?.version ?? process.env.COURSE_AGENT_DOCLING_VERSION ?? "development", device: doclingDevice, port: converterPort }, workspaceConfigured: Boolean(primaryApiKey) },
+  runtimeStatus: { appVersion: "0.1.0", appPort: port, converter: { provider: "local", status: "ready", version: converterHealth.version ?? "local-mupdf-fflate", device: "in-process", port: 0 }, workspaceConfigured: Boolean(primaryApiKey) },
   ...(process.env.COURSE_AGENT_SUPERVISED === "1" ? { requestRestart: () => { void app.close().finally(() => process.exit(42)); } } : {}),
   ...(process.env.COURSE_AGENT_RUNTIME_OWNER ? { runtimeOwnerToken: process.env.COURSE_AGENT_RUNTIME_OWNER } : {}),
   modelApiSecurity: {

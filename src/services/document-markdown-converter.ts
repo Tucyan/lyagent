@@ -2,6 +2,7 @@ import {
   ConversionError,
   ConversionTaskFailedError,
   ConversionUnavailableError,
+  type ConversionDocumentMeta,
   type DocumentConversionClient,
 } from "./document-conversion-client.js";
 import { importConversionResult } from "./conversion-result.js";
@@ -13,11 +14,11 @@ export interface ConvertDocumentOptions {
   nowMs?: () => number;
 }
 
-export async function convertBinaryDocumentToMarkdown(
+export async function convertBinaryDocumentToMarkdownWithMeta(
   client: DocumentConversionClient,
   input: { filename: string; bytes: Uint8Array },
   options: ConvertDocumentOptions = {},
-): Promise<string> {
+): Promise<{ markdown: string; documentMeta?: ConversionDocumentMeta }> {
   const pollIntervalMs = options.pollIntervalMs ?? 500;
   const timeoutMs = options.timeoutMs ?? 120_000;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -45,13 +46,25 @@ export async function convertBinaryDocumentToMarkdown(
     if (status.status === "completed") {
       const result = await client.result(taskId);
       const imported = importConversionResult(result);
-      return imported.markdown;
+      return {
+        markdown: imported.markdown,
+        ...(imported.documentMeta ? { documentMeta: imported.documentMeta } : {}),
+      };
     }
     if (status.status !== "queued" && status.status !== "running") {
       throw new ConversionError("文档转换服务返回了无效任务状态");
     }
     await sleep(pollIntervalMs);
   }
+}
+
+export async function convertBinaryDocumentToMarkdown(
+  client: DocumentConversionClient,
+  input: { filename: string; bytes: Uint8Array },
+  options: ConvertDocumentOptions = {},
+): Promise<string> {
+  const { markdown } = await convertBinaryDocumentToMarkdownWithMeta(client, input, options);
+  return markdown;
 }
 
 /**

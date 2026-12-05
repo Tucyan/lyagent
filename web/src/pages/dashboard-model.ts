@@ -31,9 +31,9 @@ export type DashboardModelStatus = {
 
 export type DashboardRuntime = {
   converter: {
-    provider: "docling";
+    provider: "local" | "docling";
     status: "starting" | "ready" | "unavailable";
-    device: "auto" | "cpu";
+    device: "in-process" | "auto" | "cpu";
   };
 };
 

@@ -15,6 +15,7 @@ import type { RubricValue } from "../components/RubricPreviewEditor";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog";
 import { DecisionCards, DecisionEditor } from "../components/grading/DecisionPanels";
 import { AnnotatedSubmissionViewer } from "../components/grading/AnnotatedSubmissionViewer";
+import { OriginalDocumentPreview, supportsOriginalPreview } from "../components/grading/OriginalDocumentPreview";
 import {
   GradingResultOverviewStrip,
   GradingResultReviewShell,
@@ -132,6 +133,8 @@ type Draft = {
   };
 };
 type SessionDetail = GradingSession & {
+  originalFilename?: string;
+  originalExtension?: string;
   owningBatchId?: string | null;
   rubric: RubricValue;
   submission: { markdown: string; locked: boolean } | null;
@@ -175,6 +178,7 @@ export function GradingPage() {
     [dragging, setDragging] = useState(false);
   const [fullscreen, setFullscreen] = useState(false),
     [annotationMode, setAnnotationMode] = useState(false),
+    [submissionView, setSubmissionView] = useState<"markdown" | "original">("markdown"),
     [activeEvidence, setActiveEvidence] = useState<EvidenceJumpTarget>(),
     [manualEditing, setManualEditing] = useState(false),
     [pendingExitFullscreen, setPendingExitFullscreen] = useState(false),
@@ -276,6 +280,7 @@ export function GradingPage() {
     const editing = editingRef.current;
     if (markdownSessionRef.current !== next.id) {
       setMarkdown(next.submission?.markdown ?? "");
+      setSubmissionView("markdown");
       markdownSessionRef.current = next.id;
     } else if (!editing) {
       setMarkdown(next.submission?.markdown ?? "");
@@ -1303,10 +1308,40 @@ export function GradingPage() {
                 <div className="grading-fullscreen-split">
                   <section className="grading-fullscreen-pane is-submission">
                     <header className="grading-fullscreen-pane-header">
-                      <h3>{annotationMode ? "学生作业（批注视图）" : "学生作业"}</h3>
-                      <span>提交版本 {detail.submissionVersion ?? 1}</span>
+                      <h3>{submissionView === "original" ? "学生作业（原件预览）" : annotationMode ? "学生作业（批注视图）" : "学生作业"}</h3>
+                      <div className="submission-view-tabs" role="tablist" aria-label="作业展示方式">
+                        <span>提交版本 {detail.submissionVersion ?? 1}</span>
+                        {supportsOriginalPreview(detail.originalExtension) && (
+                          <>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={submissionView === "markdown"}
+                              className={submissionView === "markdown" ? "active" : ""}
+                              onClick={() => setSubmissionView("markdown")}
+                            >
+                              批注对照
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={submissionView === "original"}
+                              className={submissionView === "original" ? "active" : ""}
+                              onClick={() => setSubmissionView("original")}
+                            >
+                              原件预览
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </header>
-                    {annotationMode && !editing && detail.submission ? (
+                    {submissionView === "original" && supportsOriginalPreview(detail.originalExtension) ? (
+                      <OriginalDocumentPreview
+                        sessionId={detail.id}
+                        originalFilename={detail.originalFilename}
+                        originalExtension={detail.originalExtension}
+                      />
+                    ) : annotationMode && !editing && detail.submission ? (
                       <AnnotatedSubmissionViewer
                         sessionId={detail.id}
                         markdown={detail.submission.markdown}
@@ -1333,6 +1368,8 @@ export function GradingPage() {
                         retry={retryConversion}
                         reupload={() => setCreating(true)}
                         createRevision={createRevision}
+                        submissionView={submissionView}
+                        onChangeSubmissionView={setSubmissionView}
                         operationBusy={{
                           conversion: isSessionOperationBusy("conversion"),
                           revision: isSessionOperationBusy("revision"),
@@ -1366,6 +1403,7 @@ export function GradingPage() {
                       annotationMode={annotationMode}
                       activeEvidenceKey={activeEvidence?.key}
                       onSelectEvidence={(payload) => {
+                        setSubmissionView("markdown");
                         setAnnotationMode(true);
                         setActiveEvidence((prev) => ({ ...payload, nonce: (prev?.nonce ?? 0) + 1 }));
                       }}
@@ -1404,6 +1442,8 @@ export function GradingPage() {
                     retry={retryConversion}
                     reupload={() => setCreating(true)}
                     createRevision={createRevision}
+                    submissionView={submissionView}
+                    onChangeSubmissionView={setSubmissionView}
                     operationBusy={{
                       conversion: isSessionOperationBusy("conversion"),
                       revision: isSessionOperationBusy("revision"),
@@ -1667,6 +1707,8 @@ function SubmissionPreview({
   retry,
   reupload,
   createRevision,
+  submissionView,
+  onChangeSubmissionView,
   operationBusy,
 }: {
   detail: SessionDetail;
@@ -1678,6 +1720,8 @@ function SubmissionPreview({
   retry(): Promise<void>;
   reupload(): void;
   createRevision(): Promise<void>;
+  submissionView: "markdown" | "original";
+  onChangeSubmissionView(view: "markdown" | "original"): void;
   operationBusy: {
     conversion: boolean;
     revision: boolean;
@@ -1716,10 +1760,34 @@ function SubmissionPreview({
       </div>
     );
   }
+  const canPreviewOriginal = supportsOriginalPreview(detail.originalExtension);
+  const showingOriginal = canPreviewOriginal && submissionView === "original" && !editing;
   return (
     <div className="submission-document">
       <div className="preview-actions">
         <span>提交版本 {detail.submissionVersion}</span>
+        {canPreviewOriginal && !editing && (
+          <div className="submission-view-tabs" role="tablist" aria-label="作业展示方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!showingOriginal}
+              className={!showingOriginal ? "active" : ""}
+              onClick={() => onChangeSubmissionView("markdown")}
+            >
+              批注对照
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showingOriginal}
+              className={showingOriginal ? "active" : ""}
+              onClick={() => onChangeSubmissionView("original")}
+            >
+              原件预览
+            </button>
+          </div>
+        )}
         <a
           className="button-link"
           href={`/api/grading/sessions/${encodeURIComponent(detail.id)}/original`}
@@ -1746,13 +1814,19 @@ function SubmissionPreview({
             </button>
           </>
         ) : (
-          <button onClick={() => setEditing(true)}>编辑 Markdown</button>
+          <button onClick={() => { onChangeSubmissionView("markdown"); setEditing(true); }}>编辑 Markdown</button>
         )}
       </div>
       {editing ? (
         <textarea
           value={markdown}
           onChange={(event) => setMarkdown(event.target.value)}
+        />
+      ) : showingOriginal ? (
+        <OriginalDocumentPreview
+          sessionId={detail.id}
+          originalFilename={detail.originalFilename}
+          originalExtension={detail.originalExtension}
         />
       ) : (
         <SubmissionMarkdown sessionId={detail.id}>

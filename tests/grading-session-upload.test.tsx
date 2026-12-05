@@ -146,17 +146,17 @@ it.each(["txt", "TXT"])("guides a .%s report with image references to an actiona
   expect(form.querySelector("input[name='assetDirectory']")?.getAttribute("aria-invalid")).toBeNull();
 });
 
-it("warns upfront in single-grading upload panel when Docling is unavailable and highlights selected image/binary files", async () => {
+it("warns upfront in single-grading upload panel when the document engine is unavailable and highlights selected binary files", async () => {
   const { form, chooseReport } = await openUploadForm(undefined, "unavailable");
-  expect(form.textContent).toContain("Docling");
-  expect(form.textContent).toContain("暂未就绪");
+  expect(form.textContent).toContain("内置文档解析引擎");
+  expect(form.textContent).toContain("当前不可用");
 
-  await chooseReport(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "图作业.png", { type: "image/png" }));
-  expect(form.textContent).toContain("图作业.png");
-  expect(form.textContent).toContain("暂未就绪");
+  await chooseReport(new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "报告.pdf", { type: "application/pdf" }));
+  expect(form.textContent).toContain("报告.pdf");
+  expect(form.textContent).toContain("当前不可用");
 });
 
-it("does not show Docling offline warning in single-grading upload panel when converter is ready", async () => {
+it("does not show document engine offline warning in single-grading upload panel when converter is ready", async () => {
   const { form } = await openUploadForm(undefined, "ready");
-  expect(form.textContent).not.toContain("暂未就绪");
+  expect(form.textContent).not.toContain("当前不可用");
 });

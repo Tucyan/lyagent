@@ -9,6 +9,7 @@
 |[0001](0001-filesystem-and-sqlite-boundary.md)|Accepted|教师工作台的业务内容使用文件，任务控制状态使用 SQLite|
 |[0002](0002-rubric-canonical-model.md)|Accepted|冻结格式与计分制度，具体规则演进见 ADR-0003|
 |[0003](0003-rubric-v2-simplified-scoring-model.md)|Accepted|评分表 2.0 精简计分模型、scoreCaps 与 1.0 只读兼容|
+|[0004](0004-in-process-document-engine.md)|Accepted|进程内轻量文档解析引擎、原件预览与受控按页视觉渲染|
 
 ## 何时创建或修改
 

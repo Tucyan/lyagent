@@ -207,7 +207,7 @@ describe("batch grading page draft restore rerenders", () => {
     expect(storage.get("batch-grading-upload-draft")).toBe("draft-new");
   });
 
-  it("shows a pre-upload warning in batch create view when Docling is unavailable", async () => {
+  it("shows a pre-upload warning in batch create view when the local document engine is unavailable", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
     window.history.replaceState(null, "", "/grading/batches");
@@ -225,17 +225,17 @@ describe("batch grading page draft restore rerenders", () => {
     root = createRoot(container);
     await act(async () => root!.render(createElement(GradingBatchPage)));
 
-    expect(container.textContent).toContain("Docling");
-    expect(container.textContent).toContain("暂未就绪");
+    expect(container.textContent).toContain("内置文档解析引擎");
+    expect(container.textContent).toContain("当前不可用");
 
     const fileInput = container.querySelector<HTMLInputElement>("input[aria-label='选择学生报告']")!;
     Object.defineProperty(fileInput, "files", {
       configurable: true,
-      value: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "图表.png", { type: "image/png" })],
+      value: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "报告.pdf", { type: "application/pdf" })],
     });
     await act(async () => {
       fileInput.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(container.textContent).toContain("检测到 1 份需转换的文件");
+    expect(container.textContent).toContain("检测到 1 份需解析的文档");
   });
 });

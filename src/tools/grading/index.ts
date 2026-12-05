@@ -9,7 +9,7 @@ import { normalizeRubric } from "../../schemas/rubric-engine.js";
 import { createCourseQaTools } from "../knowledge/index.js";
 
 export type GradingToolName =
-  | "list_submission_files" | "search_submission" | "read_submission_lines" | "read_submission_image"
+  | "list_submission_files" | "search_submission" | "read_submission_lines" | "read_submission_image" | "render_document_page"
   | "read_grading_draft" | "submit_grading_draft"
   | "get_knowledge_root" | "list_knowledge_directory" | "search_knowledge" | "read_knowledge_lines"
   | "web_search" | "read_web_result" | "ask_grading_question"
@@ -65,7 +65,15 @@ export function createAssignmentGraderTools(options: {
     execute: async () => {
       const submission = await options.sessions.getLockedSubmission(options.sessionId);
       const originalFilename = await options.sessions.getOriginalFilename(options.sessionId);
-      return { content: [{ type: "text", text: JSON.stringify([{ path: submission.path, type: "markdown", originalFilename }, ...(submission.assetPaths ?? []).map((path) => ({ path, type: "image" }))]) }], details: {} };
+      const primaryEntry = {
+        path: submission.path,
+        type: "markdown",
+        originalFilename,
+        ...(submission.originalExtension ? { originalExtension: submission.originalExtension } : {}),
+        ...(submission.pageCount !== undefined ? { pageCount: submission.pageCount } : {}),
+        ...(submission.lowTextPages !== undefined ? { lowTextPages: submission.lowTextPages } : {}),
+      };
+      return { content: [{ type: "text", text: JSON.stringify([primaryEntry, ...(submission.assetPaths ?? []).map((path) => ({ path, type: "image" }))]) }], details: {} };
     },
   };
 
@@ -117,6 +125,22 @@ export function createAssignmentGraderTools(options: {
       if (!(submission.assetPaths ?? []).includes(parameters.path)) throw new Error("Requested image is not part of the current submission");
       const bytes = await options.sessions.readSubmissionAsset(options.sessionId, parameters.path);
       return { content: [{ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType: imageMime(parameters.path) }], details: {} };
+    },
+  };
+
+  const renderPageSchema = Type.Object({ page: Type.Integer({ minimum: 1, maximum: 500 }) }, { additionalProperties: false });
+  const renderDocumentPage: AgentTool<typeof renderPageSchema> = {
+    name: "render_document_page",
+    label: "查看 PDF 页面",
+    description: "Render a 1-based page from the original PDF submission to PNG for visual inspection of scanned pages, charts, formulas, or layouts.",
+    parameters: renderPageSchema,
+    executionMode: "sequential",
+    execute: async (_id, parameters) => {
+      if (!options.visionAvailable) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ code: "VISION_MODEL_NOT_CONFIGURED" }) }], details: {} };
+      }
+      const pngBytes = await options.sessions.renderSubmissionPdfPage(options.sessionId, parameters.page);
+      return { content: [{ type: "image", data: Buffer.from(pngBytes).toString("base64"), mimeType: "image/png" }], details: {} };
     },
   };
 
@@ -187,8 +211,8 @@ export function createAssignmentGraderTools(options: {
   };
 
   const tools = options.purpose === "naming"
-    ? [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, setSubmissionTitle]
-    : [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, readGradingDraft, submitGradingDraft, ...knowledgeTools, askGradingQuestion];
+    ? [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, renderDocumentPage, setSubmissionTitle]
+    : [listSubmissionFiles, searchSubmission, readSubmissionLines, readSubmissionImage, renderDocumentPage, readGradingDraft, submitGradingDraft, ...knowledgeTools, askGradingQuestion];
 
   return {
     tools,
@@ -199,7 +223,7 @@ export function createAssignmentGraderTools(options: {
 }
 
 export function isGradingToolName(value: string): value is GradingToolName {
-  return ["list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "read_grading_draft", "submit_grading_draft", "get_knowledge_root", "list_knowledge_directory", "search_knowledge", "read_knowledge_lines", "web_search", "read_web_result", "ask_grading_question", "set_submission_title"].includes(value);
+  return ["list_submission_files", "search_submission", "read_submission_lines", "read_submission_image", "render_document_page", "read_grading_draft", "submit_grading_draft", "get_knowledge_root", "list_knowledge_directory", "search_knowledge", "read_knowledge_lines", "web_search", "read_web_result", "ask_grading_question", "set_submission_title"].includes(value);
 }
 
 export function gradingToolActivity(name: GradingToolName, args: Record<string, unknown>): { label: string; summary: string } {
@@ -208,6 +232,7 @@ export function gradingToolActivity(name: GradingToolName, args: Record<string, 
     search_submission: { label: "搜索学生作业", summary: "在当前学生作业中搜索相关内容" },
     read_submission_lines: { label: "阅读作业内容", summary: typeof args.startLine === "number" && typeof args.endLine === "number" ? `读取当前作业正文片段 · L${args.startLine}-L${args.endLine}` : "读取当前作业正文片段" },
     read_submission_image: { label: "查看作业图片", summary: "查看当前作业中的受控图片" },
+    render_document_page: { label: "查看 PDF 页面", summary: typeof args.page === "number" ? `渲染并查看当前 PDF 第 ${args.page} 页` : "渲染并查看当前 PDF 页面" },
     read_grading_draft: { label: "读取批改草稿", summary: "查看当前批改草稿及版本" },
     submit_grading_draft: { label: "更新批改草稿", summary: "提交结构化评分判断并由程序校验" },
     get_knowledge_root: { label: "查看课程资料范围", summary: "确认当前课程已发布资料范围" },

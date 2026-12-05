@@ -51,6 +51,8 @@ describe("assignment grader Agent", () => {
     expect(prompt).toContain("structured grading argument");
     expect(prompt).toContain("not hidden chain-of-thought");
     expect(prompt).toContain("VISION_MODEL_NOT_CONFIGURED");
+    expect(prompt).toContain("render_document_page");
+    expect(prompt).toContain("zero embedded images");
     expect(prompt).toContain("evidenceInsufficient");
     expect(prompt).toContain("ask_grading_question");
     expect(prompt).toContain("Teacher-facing options must describe the consequence");
@@ -266,6 +268,64 @@ describe("assignment grader Agent", () => {
     });
     await expect(grader.run({ kind: "name", message: "识别作业名称" })).resolves.toEqual({ kind: "title", title: "系统架构图作业" });
     expect(usedModels).toEqual(["primary", "vision"]);
+    sessions.close();
+  });
+
+  it("switches to vision when render_document_page returns a rendered PDF page", async () => {
+    const { sessions, results, rubrics, frozen, knowledge } = await fixture();
+    const assignmentId = (await rubrics.listAssignments())[0]!.id;
+    const pdfSession = await sessions.createSession({
+      assignmentId,
+      rubricVersion: frozen.version,
+      studentName: "李华",
+      studentNumber: "20260002",
+      originalPath: path.resolve("tests/fixtures/single-grading/ai-life-report/20260001_张晓明_生成式AI生活助手报告.pdf"),
+      originalFilename: "20260001_张晓明_生成式AI生活助手报告.pdf",
+      autoStartAfterConversion: false,
+      converterAvailable: true,
+    });
+    await sessions.completeConversion(pdfSession.id, {
+      markdown: "## 第 1 页\n\n（扫描页占位）\n",
+      assets: [],
+      documentMeta: { format: "pdf", pageCount: 3, perPageChars: [0, 0, 0], lowTextPages: [1, 2, 3] },
+    });
+    await sessions.lockSubmissionForGrading(pdfSession.id);
+
+    const faux = fauxProvider({
+      tokensPerSecond: 10_000,
+      models: [
+        { id: "primary", input: ["text"] },
+        { id: "vision", input: ["text", "image"] },
+      ],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const usedModels: string[] = [];
+    faux.setResponses([
+      (_context, _options, _state, model) => {
+        usedModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("render_document_page", { page: 1 })], { stopReason: "toolUse" });
+      },
+      (_context, _options, _state, model) => {
+        usedModels.push(model.id);
+        return fauxAssistantMessage([fauxToolCall("set_submission_title", { title: "生成式 AI 生活助手报告" })], { stopReason: "toolUse" });
+      },
+    ]);
+    const events: unknown[] = [];
+    const grader = createPiAssignmentGrader({
+      models,
+      primaryModel: faux.getModel("primary")!,
+      visionModel: faux.getModel("vision")!,
+      sessions,
+      results,
+      rubrics,
+      sessionId: pdfSession.id,
+      runId: "name-pdf-vision",
+      knowledge: knowledge as any,
+    });
+    await expect(grader.run({ kind: "name", message: "识别作业名称" }, (event) => events.push(event))).resolves.toEqual({ kind: "title", title: "生成式 AI 生活助手报告" });
+    expect(usedModels).toEqual(["primary", "vision"]);
+    expect(events.filter((event: any) => event.type === "model_switch")).toHaveLength(1);
     sessions.close();
   });
 });

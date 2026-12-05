@@ -30,13 +30,13 @@
 - 学生作业、课程资料、会话和批改结果属于敏感业务数据。
 - 批量上传原件和附件只进入 Workspace 内受控 `batch-uploads/` staging；草稿取消只清理尚未产生会话的数据，已创建会话默认保留。附件路径必须位于 `assets/`，并通过路径、扩展名和文件魔数校验。
 - active knowledge release 是批改的可选增强项；缺失时知识工具返回 `ACTIVE_RELEASE_NOT_FOUND`，不得在模型调用前中止批改。运行失败只保存安全错误码和教师可操作提示，不保存供应商原始响应、Prompt、密钥或完整学生正文。
-- M4上传先写入受控临时文件，再保存不可变原件；Agent永远看不到绝对路径。上传内容必须匹配文件扩展名，DOCX/PPTX还必须包含对应OOXML入口。Docling响应体、ZIP条目数、目录深度、单条目和总解压大小均有限额；转换结果只接受Markdown和通过图片魔数校验的受支持图片，并拒绝绝对路径、`..`、伪造扩展名、跨目录或远程图片引用。
+- M4上传先写入受控临时文件，再保存不可变原件；Agent永远看不到绝对路径。上传内容必须匹配文件扩展名，DOCX/PPTX还必须包含对应OOXML入口。文档解包与转换结果均受条目数、目录深度、单条目（20 MiB）、总解压大小（50 MiB）与 PDF 页数（500 页）上限约束；转换结果只接受Markdown和通过图片魔数校验的受支持图片，并拒绝绝对路径、`..`、伪造扩展名、跨目录或远程图片引用。原件内联预览接口（`?inline=1`）固定返回 `X-Content-Type-Options: nosniff`，对 PDF 附加 `Content-Security-Policy: sandbox` 隔离脚本执行。
 - Grading multipart 上传只允许一个主报告和最多100个附件；每个文件最多10 MiB，附件合计最多50 MiB。主报告独立计入其10 MiB单文件上限，不占附件总额；解析附件时按文件流累计实际字节，超过附件总额立即拒绝并停止读取，不依赖请求头或文件读完后的校验。
-- 作业名称识别只通过当前会话的受控文件工具读取转换后Markdown和原始文件基本名；`set_submission_title`由服务端绑定当前会话，Agent不能提交会话ID或路径。未成功调用该工具的命名轮次不得解锁自动批改。
-- Docling地址仅允许环回HTTP，且不得包含凭据、query或fragment。模型身份识别只发送长度受限的原始文件基本名，不发送报告正文；完整正文仅由批改Agent通过当前会话工具按需读取。
-- Docling不可达、超时、限流或5xx时，系统只持久化固定的安全错误码和教师说明，并保留不可变原件；不把底层socket错误、原始响应或可能包含敏感内容的解析错误返回页面。自动重试有次数上限，终态解析失败、安全拒绝或历史原件缺失不自动重试。
+- 作业名称识别只通过当前会话的受控文件工具读取转换后Markdown、图片/PDF渲染页和原始文件基本名；`set_submission_title`由服务端绑定当前会话，Agent不能提交会话ID或路径。未成功调用该工具的命名轮次不得解锁自动批改。
+- 自定义转换器地址（若使用）仅允许环回HTTP，且不得包含凭据、query或fragment；生产默认使用进程内 `LocalDocumentConversionClient`，不发起本地网络转换请求。模型身份识别只发送长度受限的原始文件基本名（或受限正文摘要），不将完整报告正文或原件直接拼入普通日志；完整正文仅由批改Agent通过当前会话工具按需读取。
+- 转换器不可达、超时、限流或5xx时，系统只持久化固定的安全错误码和教师说明，并保留不可变原件；不把底层socket错误、原始响应或可能包含敏感内容的解析错误返回页面。自动重试有次数上限，终态解析失败、安全拒绝或历史原件缺失不自动重试。
 - Windows发布监督进程使用`Global\CourseAgent.Launcher.<workspace-sha256>`确保单实例，并原子维护受控runtime descriptor。复用实例前同时验证Workspace身份、owner token格式、监督进程存活、loopback URL与健康接口；API只返回版本、端口、backend和就绪状态，不返回PID、绝对路径或原始错误。监督进程只向经过验证且由其记录的子PID执行`taskkill /T /F`。
-- 流式界面展示固定安全处理摘要和脱敏工具活动，不保存或展示Provider私有推理链、Prompt、密钥或跨会话正文。无视觉模型时，`read_submission_image`只返回`VISION_MODEL_NOT_CONFIGURED`文本码，不读取或返回图片字节、路径或底层错误；批改Agent必须将受影响项标记为证据不足或向教师确认。成功读取图片后的模型切换只发送非敏感模型ID与能力标签。
+- 流式界面展示固定安全处理摘要和脱敏工具活动，不保存或展示Provider私有推理链、Prompt、密钥或跨会话正文。无视觉模型时，`read_submission_image`与`render_document_page`只返回`VISION_MODEL_NOT_CONFIGURED`文本码，不读取或返回图片字节、路径或底层错误；批改Agent必须将受影响项标记为证据不足或向教师确认。成功读取图片或渲染页后的模型切换只发送非敏感模型ID与能力标签。
 - API错误、普通日志和审计索引不得包含完整正文。
 - Rubric API仅直接返回`RubricRequestError`中由程序定义的固定业务错误码与提示；未分类的`RubricServiceError`继续返回安全泛化错误，不回传来源名称、绝对路径或内部详情。模型执行预算和取消规则见[架构说明](architecture.md)。
 - `POST /api/system/models/test`只临时验证连接而不保存；`PUT /api/system/models`验证后保存并要求重启。两者必须同时通过环回来源、精确Origin和CSRF Token检查；同源页面先从`GET /api/system/models`响应头取得本进程Token，跨源页面受浏览器同源策略限制不能读取。Provider错误只返回安全摘要。
@@ -76,7 +76,7 @@
 
 ## 验证 Windows 发布包
 
-1. 从当前源码构建教师端发布包时运行 `npm run release:win`。脚本支持 `-Mode slim|full|all`，默认生成两种包。运行时版本和下载校验见 [release-lock.json](../release-lock.json)。full 内置模型资源，slim 在启动时准备缺失资源。
+1. 从当前源码构建教师端发布包时运行 `npm run release:win`，输出单一纯 Node 轻量包 `release/course-agent-v<version>-win-x64.zip`（内置 Node 运行时、`better-sqlite3` 与 `mupdf` WASM，不再打包 Python 或 Docling 模型）。运行时版本和下载校验见 [release-lock.json](../release-lock.json)。
 2. 取得 ZIP 及与其对应的外部 `SHA256SUMS.txt`。在源码根目录运行以下命令核对。默认检查 `release/` 中匹配的压缩包，其他目录可传 `-ReleaseRoot`。缺少清单或哈希不一致时，重新取得正确的发布包与清单，保留原始期望值。该步骤只核对压缩包 SHA-256，不做包内逐文件哈希、清单或数量扫描。
 
    ```powershell
@@ -85,7 +85,7 @@
 
 3. 优先使用已安装的 WinRAR，常见位置为 `C:\Program Files\WinRAR\WinRAR.exe`。使用 `x -y -ibck -cfg-`，分别给压缩包路径和不存在的全新目标目录加双引号。使用 `Start-Process -WindowStyle Hidden -PassThru` 启动，记录退出码，等待上限 420 秒。每分钟报告进度，避免重复启动。
 4. WinRAR 不可用、失败或超时时，由用户执行解压。只有用户明确要求验证其他方案时才改用其他工具。未完成目录仅供排查，已完整解压的当次发布包才可启动和验收。
-5. 退出码为 0 时从新目录运行 `start-course-agent.bat`，保持窗口打开。检查应用与 Docling 就绪、网页可用，按 [Windows 发布包前端验收表](../docs/acceptance/windows-release-frontend-state-sync.md)记录实机结果。旧的完整解压目录可只读检查，当前发布验证使用匹配当前源码与外部清单的包。
+5. 退出码为 0 时从新目录运行 `start-course-agent.bat`，保持窗口打开。检查应用与网页就绪，按 [Windows 发布包前端验收表](../docs/acceptance/windows-release-frontend-state-sync.md)记录实机结果。旧的完整解压目录可只读检查，当前发布验证使用匹配当前源码与外部清单的包。
 
 ## 故障排查
 

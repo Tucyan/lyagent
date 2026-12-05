@@ -131,9 +131,11 @@ describe("model settings page model", () => {
   });
 });
 
-it("presents Docling converter status and attribution without legacy MinerU wording", async () => {
+it("presents built-in document engine status and attribution without legacy MinerU or Docling wording", async () => {
   const source = await readFile(path.resolve("web", "src", "pages", "ModelSettingsPage.tsx"), "utf8");
-  expect(source).toMatch(/Docling/);
+  expect(source).toMatch(/MuPDF/);
+  expect(source).toMatch(/docx-preview/);
+  expect(source).not.toMatch(/Docling/);
   expect(source).not.toMatch(/MinerU|mineru|backend/);
   expect(source).not.toMatch(/Chat Completions/);
   expect(source).toContain("刷新状态");

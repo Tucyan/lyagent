@@ -120,6 +120,9 @@ export interface LockedSubmission {
   hash: string;
   lines: string[];
   assetPaths?: string[];
+  originalExtension?: string;
+  pageCount?: number;
+  lowTextPages?: number[];
 }
 
 export interface GradingResult {
@@ -320,7 +323,7 @@ export function finalizeGradingDraft(input: {
   };
 }
 
-function parseSubmission(submission: LockedSubmission): Required<LockedSubmission> {
+function parseSubmission(submission: LockedSubmission): LockedSubmission & { assetPaths: string[] } {
   if (!submission.path || !Number.isInteger(submission.lineCount) || submission.lineCount < 1 || submission.lines.length !== submission.lineCount || !hashSchema.safeParse(submission.hash).success) {
     throw new GradingResultValidationError("Locked submission metadata is invalid");
   }
@@ -402,7 +405,7 @@ function validateAdjustmentAmount(
   }
 }
 
-function validateDecisionEvidence(decision: { evidence: GradingEvidence[]; evidenceInsufficient?: boolean | undefined }, required: boolean, submission: Required<LockedSubmission>): void {
+function validateDecisionEvidence(decision: { evidence: GradingEvidence[]; evidenceInsufficient?: boolean | undefined }, required: boolean, submission: LockedSubmission & { assetPaths: string[] }): void {
   if (required && decision.evidence.length === 0 && decision.evidenceInsufficient !== true) {
     throw new GradingResultValidationError("Required evidence must be supplied or marked insufficient");
   }

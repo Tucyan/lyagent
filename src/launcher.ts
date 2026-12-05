@@ -5,9 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveWorkspaceIdentity } from "./config/workspace-identity.js";
 import { acquireLauncherMutex } from "./launcher/windows-mutex.js";
-import { appLaunchSpec, defaultWorkspaceRoot, doclingLaunchSpec, DOCLING_SERVE_VERSION, writeRuntimeDescriptor, type LaunchSpec } from "./launcher/runtime.js";
-import { chooseDoclingDevice, descriptorFor, PortReservation, readHealthyDescriptor, runSupervisor, type LauncherChild } from "./launcher/supervisor.js";
-import { prepareDoclingArtifacts, type DoclingDownloadSpec } from "./launcher/docling-artifacts.js";
+import { appLaunchSpec, defaultWorkspaceRoot, writeRuntimeDescriptor, type LaunchSpec } from "./launcher/runtime.js";
+import { descriptorFor, PortReservation, readHealthyDescriptor, runSupervisor, type LauncherChild } from "./launcher/supervisor.js";
 
 class LauncherFailure extends Error { constructor(message: string, public readonly code: number) { super(message); } }
 class ShutdownRequested extends Error {}
@@ -27,74 +26,81 @@ if (!mutex.acquired) {
 
 await rm(descriptorFile, { force: true });
 
-const device = chooseDoclingDevice(process.env);
-const localAppData = process.env.LOCALAPPDATA;
-if (!localAppData) fail("无法确定 Docling 模型目录。", 1);
-process.stdout.write("正在准备文档转换模型。full 包通常可直接使用本地模型；首次启动请耐心等待。\n");
-const artifactsPath = await prepareDoclingArtifacts({ releaseRoot, localAppData, doclingServeVersion: DOCLING_SERVE_VERSION, runDownload: runDoclingDownload });
-const appCandidates = Array.from({ length: 10 }, (_, index) => 3001 + index); let appReservation = await PortReservation.acquire(appCandidates);
-const converterCandidates = Array.from({ length: 10 }, (_, index) => 8000 + index); let converterReservation = await PortReservation.acquire(converterCandidates);
-let converterReleased = false; let appReleased = false; let opened = false;
-let requestShutdown!: () => void; let shuttingDown = false; const ownedInstanceIds = new Set<string>(); const shutdownController = new AbortController();
-const shutdown = new Promise<void>((resolve) => { requestShutdown = () => { shuttingDown = true; shutdownController.abort(); resolve(); }; for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as NodeJS.Signals[]) process.once(signal, requestShutdown); });
+const appCandidates = Array.from({ length: 10 }, (_, index) => 3001 + index);
+let appReservation = await PortReservation.acquire(appCandidates);
+let appReleased = false;
+let opened = false;
+let requestShutdown!: () => void;
+let shuttingDown = false;
+const ownedInstanceIds = new Set<string>();
+const shutdownController = new AbortController();
+const shutdown = new Promise<void>((resolve) => {
+  requestShutdown = () => {
+    shuttingDown = true;
+    shutdownController.abort();
+    resolve();
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as NodeJS.Signals[]) process.once(signal, requestShutdown);
+});
 let supervision: ReturnType<typeof runSupervisor> | undefined;
 
 try {
   supervision = runSupervisor({
-      device, maxUnexpectedRestarts: 2,
-      startConverter: async () => {
-        process.stdout.write("正在启动文档转换服务，首次加载可能需要数分钟。就绪后会自动打开网页。\n");
-        const remaining = [converterReservation.port, ...converterCandidates.filter((port) => port !== converterReservation.port)];
-        while (remaining.length > 0) {
-          if (shuttingDown) throw new ShutdownRequested();
-          if (converterReleased) converterReservation = await PortReservation.acquire(remaining);
-          if (shuttingDown) throw new ShutdownRequested();
-          await converterReservation.release(); converterReleased = true;
-          const child = startChild(doclingLaunchSpec(releaseRoot, { port: converterReservation.port, device, artifactsPath }));
-          if (await waitForOwnedHealth(`http://127.0.0.1:${converterReservation.port}/ready`, child, 10 * 60_000, undefined, shutdownController.signal, "文档转换服务") && !shuttingDown) { process.stdout.write("文档转换服务已就绪。\n"); return child; }
-          await terminateTree(child.pid, child.startedAt); remaining.splice(remaining.indexOf(converterReservation.port), 1);
-          if (shuttingDown) throw new ShutdownRequested();
+    maxUnexpectedRestarts: 2,
+    startApp: async () => {
+      process.stdout.write("正在启动应用网页服务。\n");
+      const remaining = [appReservation.port, ...appCandidates.filter((port) => port !== appReservation.port)];
+      while (remaining.length > 0) {
+        if (shuttingDown) throw new ShutdownRequested();
+        if (appReleased) appReservation = await PortReservation.acquire(remaining);
+        if (shuttingDown) throw new ShutdownRequested();
+        await appReservation.release();
+        appReleased = true;
+        const instanceId = randomUUID();
+        const startedAt = Date.now();
+        ownedInstanceIds.add(instanceId);
+        const child = startChild(appLaunchSpec(releaseRoot, { workspaceRoot: identity.canonicalRoot, appPort: appReservation.port, ownerToken: instanceId }));
+        if (await waitForOwnedHealth(`http://127.0.0.1:${appReservation.port}/api/health`, child, 30_000, instanceId, shutdownController.signal, "应用网页服务") && !shuttingDown) {
+          const supervisorStartedAt = Date.now() - Math.round(process.uptime() * 1_000);
+          await writeRuntimeDescriptor(descriptorFile, descriptorFor({ workspaceHash: identity.hash, ownerToken: instanceId, pid: child.pid, processStartedAt: child.startedAt ?? startedAt, supervisorPid: process.pid, supervisorStartedAt, appPort: appReservation.port, startedAt: new Date(startedAt).toISOString() }));
+          process.stdout.write(`应用已就绪：http://127.0.0.1:${appReservation.port} 。若浏览器未自动打开，请复制此地址；结束使用时关闭本窗口。\n`);
+          if (!opened) { opened = true; openBrowser(`http://127.0.0.1:${appReservation.port}`); }
+          return child;
         }
-        throw new LauncherFailure("文档转换服务未能启动。请关闭本次窗口，确认没有重复启动的实例；若再次失败，请保留本窗口提示，提供发布包版本和是否有其他程序占用端口，暂时不要反复启动。", 1);
-      },
-      startApp: async (selected) => {
-        process.stdout.write("正在启动应用网页服务。\n");
-        const remaining = [appReservation.port, ...appCandidates.filter((port) => port !== appReservation.port)];
-        while (remaining.length > 0) {
-          if (shuttingDown) throw new ShutdownRequested();
-          if (appReleased) appReservation = await PortReservation.acquire(remaining); if (shuttingDown) throw new ShutdownRequested(); await appReservation.release(); appReleased = true;
-          const instanceId = randomUUID(); const startedAt = Date.now();
-          ownedInstanceIds.add(instanceId);
-          const child = startChild(appLaunchSpec(releaseRoot, { workspaceRoot: identity.canonicalRoot, appPort: appReservation.port, converterPort: converterReservation.port, device: selected, ownerToken: instanceId }));
-          if (await waitForOwnedHealth(`http://127.0.0.1:${appReservation.port}/api/health`, child, 30_000, instanceId, shutdownController.signal, "应用网页服务") && !shuttingDown) {
-            const supervisorStartedAt = Date.now() - Math.round(process.uptime() * 1_000);
-            await writeRuntimeDescriptor(descriptorFile, descriptorFor({ workspaceHash: identity.hash, ownerToken: instanceId, pid: child.pid, processStartedAt: child.startedAt ?? startedAt, supervisorPid: process.pid, supervisorStartedAt, appPort: appReservation.port, converterPort: converterReservation.port, device: selected, startedAt: new Date(startedAt).toISOString() }));
-            process.stdout.write(`应用已就绪：http://127.0.0.1:${appReservation.port} 。若浏览器未自动打开，请复制此地址；结束使用时关闭本窗口。\n`);
-            if (!opened) { opened = true; openBrowser(`http://127.0.0.1:${appReservation.port}`); }
-            return child;
-          }
-          await terminateTree(child.pid, child.startedAt); remaining.splice(remaining.indexOf(appReservation.port), 1);
-          if (shuttingDown) throw new ShutdownRequested();
-        }
-        throw new LauncherFailure("应用网页服务未能启动。请关闭本次窗口后重新启动一次；仍失败时保留提示并提供发布包版本，已有业务数据请勿删除。", 1);
-      },
-      isConverterHealthy: () => healthCheck(`http://127.0.0.1:${converterReservation.port}/ready`), terminateTree, shutdown,
-    });
+        await terminateTree(child.pid, child.startedAt);
+        remaining.splice(remaining.indexOf(appReservation.port), 1);
+        if (shuttingDown) throw new ShutdownRequested();
+      }
+      throw new LauncherFailure("应用网页服务未能启动。请关闭本次窗口后重新启动一次；仍失败时保留提示并提供发布包版本，已有业务数据请勿删除。", 1);
+    },
+    terminateTree,
+    shutdown,
+  });
   const result = await Promise.race([
     supervision,
     mutex.lost,
   ]);
   if (result.exitCode !== 0) throw new LauncherFailure("Course Agent 异常退出次数过多，请查看安全日志后重试。", result.exitCode);
-} catch (error) { requestShutdown(); await supervision?.catch(() => undefined); if (error instanceof ShutdownRequested) process.exitCode = 0; else { const failure = error instanceof LauncherFailure ? error : new LauncherFailure("Course Agent 启动失败。请确认发布包完整且本机资源充足。", 1); process.stderr.write(`${failure.message}\n`); process.exitCode = failure.code; } }
-finally {
-  if (!appReleased) await appReservation.release(); if (!converterReleased) await converterReservation.release();
-  await removeOwnedDescriptor(descriptorFile, ownedInstanceIds); await mutex.release();
+} catch (error) {
+  requestShutdown();
+  await supervision?.catch(() => undefined);
+  if (error instanceof ShutdownRequested) process.exitCode = 0;
+  else {
+    const failure = error instanceof LauncherFailure ? error : new LauncherFailure("Course Agent 启动失败。请确认发布包完整且本机资源充足。", 1);
+    process.stderr.write(`${failure.message}\n`);
+    process.exitCode = failure.code;
+  }
+} finally {
+  if (!appReleased) await appReservation.release();
+  await removeOwnedDescriptor(descriptorFile, ownedInstanceIds);
+  await mutex.release();
 }
 
 function startChild(spec: LaunchSpec): LauncherChild {
   const child = spawn(spec.command, spec.args, { cwd: spec.cwd, windowsHide: true, stdio: "ignore", env: childEnvironment(spec.env) });
   if (!child.pid) throw new Error("子进程未能启动。");
-  const startedAt = Date.now(); const exited = childExit(child);
+  const startedAt = Date.now();
+  const exited = childExit(child);
   return { pid: child.pid, startedAt, wait: () => exited };
 }
 
@@ -134,13 +140,4 @@ async function waitForOwnedHealth(url: string, child: LauncherChild, timeoutMs: 
 function capture(command: string, args: string[]): Promise<string> { return new Promise((resolve, reject) => { const child = spawn(command, args, { windowsHide: true, env: childEnvironment(), stdio: ["ignore", "pipe", "ignore"] }); let output = ""; child.stdout?.on("data", (chunk) => { if (output.length < 10_000) output += String(chunk); }); child.once("error", reject); child.once("exit", (code) => code === 0 ? resolve(output) : reject(new Error("硬件探测失败。"))); }); }
 async function windowsProcessStartedAt(pid: number): Promise<number | undefined> { try { const powershell = path.join(process.env.SystemRoot ?? process.env.WINDIR ?? "", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"); const value = (await capture(powershell, ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`])).trim(); const parsed = Date.parse(value); return Number.isFinite(parsed) ? parsed : undefined; } catch { return undefined; } }
 async function removeOwnedDescriptor(filename: string, ownerIds: Set<string>): Promise<void> { try { const value = JSON.parse(await readFile(filename, "utf8")) as { ownerToken?: unknown }; if (typeof value.ownerToken === "string" && ownerIds.has(value.ownerToken)) await rm(filename, { force: true }); } catch { /* absent or replaced by a newer owner */ } }
-
-function runDoclingDownload(spec: DoclingDownloadSpec): Promise<void> {
-  process.stdout.write("Docling 首次启动正在准备模型，请保持网络连接…\n");
-  return new Promise((resolve, reject) => {
-    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, windowsHide: false, stdio: ["ignore", "inherit", "inherit"], env: childEnvironment(spec.env) });
-    child.once("error", reject);
-    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error("Docling 模型准备失败。")));
-  });
-}
 function fail(message: string, code: number): never { process.stderr.write(`${message}\n`); process.exit(code); }

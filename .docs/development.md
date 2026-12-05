@@ -2,7 +2,7 @@
 
 ## 环境
 
-教师端开发使用 Windows 11、PowerShell、Node.js 24.x 和 npm。发布运行时以 [release-lock.json](../release-lock.json) 为准。默认启用 DDGS 联网搜索，需要可运行 `requirements.txt` 的 Python。需要转换 PDF、DOCX、PPTX 或图片时另准备 Docling Serve。
+教师端开发使用 Windows 11、PowerShell、Node.js 24.x 和 npm。发布运行时以 [release-lock.json](../release-lock.json) 为准。默认启用 DDGS 联网搜索，需要可运行 `requirements.txt` 的 Python。PDF、DOCX、PPTX 与图片解析由进程内 `mupdf` WASM 与 `fflate` 引擎直接承担，本地开发和运行无需额外安装或启动外部文档转换服务。
 
 遇到 `ERR_DLOPEN_FAILED` 或 `NODE_MODULE_VERSION` 时先运行 `node -p "process.version + ' ABI ' + process.versions.modules"`，比对报错中模块编译使用的 ABI。已有匹配的 Node 可执行文件时，可在当前 PowerShell 将其目录放到 `PATH` 前面，确保 npm 和子进程使用同一版本。否则先关闭占用原生模块的进程，再在目标 Node 版本下运行 `npm rebuild better-sqlite3`。本地生成的二进制文件不提交。
 
@@ -22,17 +22,9 @@ npm run dev
 
 源码模式默认使用仓库下的 `workspace/`。Windows 发布默认使用 `%LOCALAPPDATA%\CourseAgent\workspace`。教师端可用 `COURSE_AGENT_WORKSPACE` 指定其他根目录。首次访问按设置页完成模型配置。
 
-### 开发模式的 Docling
+### 文档格式支持
 
-在独立终端使用已安装 Docling Serve 的 Python 启动转换器。
-
-```powershell
-$env:UVICORN_HOST = '127.0.0.1'
-$env:UVICORN_PORT = '5001'
-python -m docling_serve run
-```
-
-另开终端执行 `Invoke-RestMethod http://127.0.0.1:5001/ready` 检查就绪。`converter.baseUrl` 只允许环回 HTTP，默认端口 `5001`。Markdown 和 TXT 直接处理，旧式 DOC 须先转成支持的格式。
+Markdown、TXT、图片（PNG/JPG/JPEG）、DOCX、PPTX 与 PDF 均在主进程内解析；旧式二进制 `.doc` 需先另存为 `.docx` 或 `.pdf`。课程资料库导入纯扫描无文本层 PDF 时会提示先转为带文本层的 PDF 或 Markdown；批改场景对低文本密度 PDF 页保留占位并由视觉模型通过 `render_document_page` 按页看图。
 
 ### 独立学生端
 
@@ -100,8 +92,8 @@ npm run dev:student
 - `/knowledge`：课程资料库；可用 `?course=<courseId>` 直接选中课程，支持拖拽导入与在线新建 Markdown 文档，草稿行菜单支持重命名（前端校验 `.md` 后缀并在弹窗内提示错误）、移动和删除（至少保留 1 份）。
 - `/qa`：课程答疑；可用 `?course=<courseId>&session=<sessionId>` 打开上下文，顶部展示教师调试预览与当前资料版本，默认关闭联网搜索，侧栏最近对话标题支持最多两行显示，右侧分栏抽屉渲染引用原文。
 - `/rubrics` 提供评分标准设计与预览，分栏宽度可在 28%–72% 间调整。评分说明常驻显示，分档细则可逐项或统一展开。全屏时，细则卡片按预览栏实际宽度排成一列或多列，展开的卡片标题随预览区滚动吸顶。人工编辑在总分不匹配时拦截保存，取消修改会清理校验错误。
-- `/grading` 提供单份批改。新建会话面板检测 `/api/system/runtime` 并在 Docling 离线时给出前置提示；报告与评分概览同屏展示，通过「进入复核」对照分项、定位依据并保存人工修订。已确认成绩保留 JSON 和 Markdown 导出，后续调整通过创建修订进行。
-- `/grading/batches`：批量批改；新建上传区检测 `/api/system/runtime` 并在 Docling 离线时给出前置提示，侧栏默认显示课程下全部标准的批次历史（支持「全部标准 / 当前标准」切换与检索）并实时同步已确认计数，结果列表支持多选并批量确认无需复核的成绩，控制栏保留「导出成绩」入口自动跳转至 `/grading/exports`。
+- `/grading` 提供单份批改。新建会话面板检测 `/api/system/runtime` 并在解析引擎不可用时给出前置提示；报告与评分概览同屏展示，支持「批注对照 / 原件预览」切换，通过「进入复核」对照分项、定位依据并保存人工修订。已确认成绩保留 JSON 和 Markdown 导出，后续调整通过创建修订进行。
+- `/grading/batches`：批量批改；新建上传区检测 `/api/system/runtime` 并在解析引擎不可用时给出前置提示，侧栏默认显示课程下全部标准的批次历史（支持「全部标准 / 当前标准」切换与检索）并实时同步已确认计数，结果列表支持多选并批量确认无需复核的成绩，控制栏保留「导出成绩」入口自动跳转至 `/grading/exports`。
 - `/grading/batches/review` 通过 `batch` 和 `session` 参数定位批次和学生。工作台先展示评分概览及报告，可进入全屏复核、切换学生、确认后继续下一份，也可直接跳转到当前批次的成绩导出。
 - `/grading/exports` 支持按批改批次、评分标准或学生选择记录。预览显示记录数、勾选数与列数，并按所选行和列下载 CSV。按学生跨多份评分标准时可展开逐项明细。通过 `from=grading` 或 `from=batch` 入口进入时显示相应的快捷返回入口。
 
@@ -116,7 +108,7 @@ npm run dev:student
 5. 检查job状态、租约和结果哈希；
 6. 最后检查模型或外部Channel。
 
-Windows启动器依次说明模型准备、转换器加载和网页服务启动；等待健康就绪期间每约30秒给出已等待时间及勿重复启动提示。BAT失败时保留窗口，便于读取恢复建议；正常使用期间也需保持窗口运行。
+Windows启动器按序检查运行环境、保留端口并启动本地网页服务；等待健康就绪期间每约30秒给出已等待时间及勿重复启动提示。BAT失败时保留窗口，便于读取恢复建议；正常使用期间也需保持窗口运行。
 
 BAT使用UTF-8无BOM与CRLF换行（`.gitattributes`约束checkout）；不要混用LF。Windows回归测试会实际执行带中文和空格路径的BAT失败分支，检查恢复提示及原退出码，避免中文行被cmd误解析为命令。
 

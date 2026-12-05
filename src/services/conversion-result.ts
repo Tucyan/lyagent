@@ -13,14 +13,19 @@ export interface ConversionImportOptions {
   maxDepth?: number;
 }
 
-const imageExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+export const imageExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const markdownExtensions = new Set([".md", ".mdown", ".markdown"]);
 
 export function importConversionResult(
   source: DocumentConversionResult,
   options: ConversionImportOptions = {},
 ): ImportedConversionResult {
-  if (source.kind === "document") return normalizeDocument(source.markdown, source.assets);
+  if (source.kind === "document") {
+    const normalized = normalizeDocument(source.markdown, source.assets);
+    return source.documentMeta
+      ? { ...normalized, documentMeta: source.documentMeta }
+      : normalized;
+  }
   const maxEntryBytes = options.maxEntryBytes ?? 20 * 1024 * 1024;
   const maxTotalBytes = options.maxTotalBytes ?? 50 * 1024 * 1024;
   const maxEntries = options.maxEntries ?? 500;
@@ -205,12 +210,12 @@ function isUnsafeImageReference(value: string): boolean {
   return decoded.split("/").some((segment) => !segment || segment === "." || segment === "..");
 }
 
-function unzipWithLimits(
+export function unzipWithLimits(
   zipBytes: Uint8Array,
-  maxEntryBytes: number,
-  maxTotalBytes: number,
-  maxEntries: number,
-  maxDepth: number,
+  maxEntryBytes = 20 * 1024 * 1024,
+  maxTotalBytes = 50 * 1024 * 1024,
+  maxEntries = 500,
+  maxDepth = 8,
 ): Map<string, Uint8Array> {
   const entries = new Map<string, Uint8Array>();
   let totalBytes = 0;
@@ -267,7 +272,7 @@ function isUnsafeDirectoryPath(value: string): boolean {
   return isUnsafeArchivePath(withoutSlash);
 }
 
-function isImageContent(extension: string, bytes: Uint8Array): boolean {
+export function isImageContent(extension: string, bytes: Uint8Array): boolean {
   const starts = (...values: number[]) => values.every((value, index) => bytes[index] === value);
   if (extension === ".png") return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
   if (extension === ".jpg" || extension === ".jpeg") return starts(0xff, 0xd8, 0xff);
