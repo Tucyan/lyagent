@@ -1,29 +1,18 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { useTestPage } from "./support/react-page.js";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { remarkCjkStrong } from "../web/src/lib/markdown-cjk.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-});
+const page = useTestPage();
 
 async function renderMarkdown(source: string): Promise<HTMLDivElement> {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
   await act(async () => {
-    root.render(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkCjkStrong] }, source));
+    page.render(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkCjkStrong] }, source));
   });
-  return container;
+  return page.container;
 }
 
 describe("CJK Markdown bold with nested inline code", () => {

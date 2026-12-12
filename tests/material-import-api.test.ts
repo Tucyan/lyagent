@@ -1,23 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
 import { zipSync } from "fflate";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function serverForTest() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-api-");
   return createServer({ workspaceRoot: root, materialPlanner: async (sections) => ({
     documents: [{ path: "01-课程/资料.md", title: "资料", sectionIds: sections.map((section) => section.id) }],
   }) });
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("material import API", () => {
   it("retains both the course name and archive state after concurrent changes", async () => {
@@ -38,8 +32,7 @@ describe("material import API", () => {
   });
 
   it("rejects course deletion while an import can still write to the course", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-api-");
     let resume!: () => void;
     let planning!: () => void;
     const pending = new Promise<void>((resolve) => { resume = resolve; });
@@ -132,8 +125,7 @@ describe("material import API", () => {
   });
 
   it("rejects a rerun when a newer edit was saved during planning", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-api-");
     let finishPlanning!: () => void;
     let reportPlanning!: () => void;
     const pending = new Promise<void>((resolve) => { finishPlanning = resolve; });
@@ -228,8 +220,7 @@ describe("material import API", () => {
   });
 
   it("supports deleting a draft document (except the last one) and managing courses via API", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-api-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => {
@@ -304,8 +295,7 @@ describe("material import API", () => {
   });
 
   it("appends files to an active draft, deletes a draft, and converts docx via Docling", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-draft-ops-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-draft-ops-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => ({
@@ -450,8 +440,7 @@ describe("material import API", () => {
   });
 
   it("re-slices saved staging content on rerun without losing preamble, code comments, or deleted docs, and enforces expectedVersion", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-rerun-staging-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-rerun-staging-");
     let capturedSections: Array<{ id: string; sourcePath: string; title: string; content: string }> = [];
     const app = await createServer({
       workspaceRoot: root,

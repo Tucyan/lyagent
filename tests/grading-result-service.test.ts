@@ -1,18 +1,17 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { GradingDraft } from "../src/schemas/grading.js";
 import { GradingResultService, GradingReviewRequiredError, GradingDraftConflictError } from "../src/services/grading-result-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { RubricService } from "../src/services/rubric-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function setup() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-result-service-"));
-  roots.push(root);
+  const root = await tempDir("grading-result-service-");
   const rubrics = new RubricService(root);
   const assignment = await rubrics.createAssignment({ courseId: "11111111-1111-4111-8111-111111111111", title: "报告", totalScore: 100, requirements: "评分", sources: [] });
   await rubrics.selectMode(assignment.id, "deductive");
@@ -47,10 +46,6 @@ function draft(confidence = 0.6, deduction = 20): Extract<GradingDraft, { mode: 
     strengths: ["结构清晰"], improvements: ["补充细节"], warnings: [],
   };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("GradingResultService", () => {
   it("rejects mismatched versions even after confirmation while recovering same-version retries", async () => {

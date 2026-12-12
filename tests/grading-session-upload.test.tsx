@@ -1,18 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { expect, it, vi } from "vitest";
 import { GradingPage } from "../web/src/pages/GradingPage.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
-});
+const page = useTestPage();
 
 async function openUploadForm(createError?: {
   code: string;
@@ -20,7 +12,6 @@ async function openUploadForm(createError?: {
   message?: string;
   issues?: Array<{ path: string; message: string }>;
 }, runtimeStatus?: "ready" | "unavailable") {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/grading?rubric=assignment%3A1");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,14 +37,11 @@ async function openUploadForm(createError?: {
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(GradingPage)));
-  const uploadButton = [...container.querySelectorAll("button")]
+  await act(async () => page.render(createElement(GradingPage)));
+  const uploadButton = [...page.container.querySelectorAll("button")]
     .find((button) => button.textContent?.includes("上传作业"))!;
   await act(async () => uploadButton.click());
-  const form = container.querySelector<HTMLFormElement>(".grading-new-dialog")!;
+  const form = page.container.querySelector<HTMLFormElement>(".grading-new-dialog")!;
   const reportInput = form.querySelector<HTMLInputElement>("input[name='file']")!;
   const submit = async () => {
     await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));

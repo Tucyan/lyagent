@@ -1,16 +1,15 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 type TestServer = Awaited<ReturnType<typeof createServer>>;
 
 async function serverForTest(): Promise<{ app: TestServer; root: string }> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-dashboard-api-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-dashboard-api-");
   const app = await createServer({
     workspaceRoot: root,
     modelStatus: { provider: "deepseek", model: "deepseek-test", configured: true },
@@ -42,10 +41,6 @@ async function publishCourse(app: TestServer, name: string) {
   expect(published.statusCode).toBe(201);
   return { course, release: published.json() as { id: string; createdAt: string } };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("dashboard API", () => {
   it("returns zero-valued real metrics for an empty workspace", async () => {

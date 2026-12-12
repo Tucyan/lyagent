@@ -1,11 +1,11 @@
-import { access, mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { access } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { renderRubricMarkdown, RubricConflictError, RubricService, RubricValidationError } from "../src/services/rubric-service.js";
 import type { Rubric } from "../src/schemas/rubric.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 const rubric: Rubric = {
   schemaVersion: "1.0",
@@ -35,14 +35,9 @@ const deductiveRubric: Rubric = {
 };
 
 async function serviceForTest(): Promise<RubricService> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-rubric-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-rubric-");
   return new RubricService(root);
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("rubric versioning", () => {
   it("acknowledges repeated warning codes once while rejecting missing or extra codes", async () => {

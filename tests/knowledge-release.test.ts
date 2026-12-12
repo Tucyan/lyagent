@@ -1,24 +1,20 @@
+import { useTempDirs } from "./support/workspace.js";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SafeFilesystem } from "../src/core/safe-filesystem.js";
 import { KnowledgeReleaseError, MaterialService } from "../src/services/material-service.js";
 import { KnowledgeService } from "../src/services/knowledge-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function serviceForTest(): Promise<MaterialService> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-release-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-release-");
   return new MaterialService(root);
 }
 
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 async function publicationFixture() {
   const service = await serviceForTest();
@@ -40,8 +36,7 @@ describe("knowledge release", () => {
     const service = await serviceForTest();
     const course = await service.createCourse("受控 staging");
     const imported = await service.createImport(course.id, [{ relativePath: "source.md", content: "# Lesson\n" }]);
-    const outside = await mkdtemp(path.join(os.tmpdir(), "course-agent-outside-staging-"));
-    roots.push(outside);
+    const outside = await tempDir("course-agent-outside-staging-");
     const courseDirectory = path.join(service.root, "knowledge", course.id);
     const stagingDirectory = path.join(courseDirectory, "staging");
     await mkdir(courseDirectory, { recursive: true });
@@ -67,8 +62,7 @@ describe("knowledge release", () => {
     const draft = await service.renderPlan(course.id, imported.id, {
       documents: [{ path: "lesson.md", title: "Lesson", sectionIds: ["source.md#0"] }],
     });
-    const outside = await mkdtemp(path.join(os.tmpdir(), "course-agent-outside-release-"));
-    roots.push(outside);
+    const outside = await tempDir("course-agent-outside-release-");
     const courseDirectory = path.join(service.root, "knowledge", course.id);
     const releasesDirectory = path.join(courseDirectory, "releases");
     await mkdir(courseDirectory, { recursive: true });

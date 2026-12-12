@@ -1,15 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { useTempDirs } from "./support/workspace.js";
 import { randomUUID } from "node:crypto";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createServer, type RubricDesignerFactory } from "../src/api/server.js";
 import type { PiRubricDesigner } from "../src/agents/rubric-designer/agent.js";
 import type { Rubric } from "../src/schemas/rubric.js";
 import { AgentExecutionLimitError } from "../src/core/agent-execution-budget.js";
 import { RubricService, RubricServiceError } from "../src/services/rubric-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 const rubric: Rubric = {
   schemaVersion: "1.0",
@@ -27,8 +25,7 @@ const rubric: Rubric = {
 };
 
 async function serverForTest(factory?: RubricDesignerFactory) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "rubric-api-"));
-  roots.push(root);
+  const root = await tempDir("rubric-api-");
   const app = await createServer({ workspaceRoot: root, ...(factory ? { rubricDesignerFactory: factory } : {}) });
   const course = await app.inject({ method: "POST", url: "/api/courses", payload: { name: "唯一课程" } });
   expect(course.statusCode).toBe(201);
@@ -44,10 +41,6 @@ async function createAssignment(app: Awaited<ReturnType<typeof serverForTest>>, 
   expect(response.statusCode).toBe(201);
   return response.json() as { id: string };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
-});
 
 describe("rubric HTTP API", () => {
   it.each([
@@ -462,8 +455,7 @@ describe("rubric HTTP API", () => {
   });
 
   it("keeps original source files intact if assignment metadata write fails during update", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "rubric-update-safety-"));
-    roots.push(root);
+    const root = await tempDir("rubric-update-safety-");
     const service = new RubricService(root);
     const created = await service.createAssignment({
       title: "初始任务",

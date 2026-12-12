@@ -1,17 +1,16 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PiAssignmentGrader } from "../src/agents/assignment-grader/agent.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { RubricService } from "../src/services/rubric-service.js";
 import { SubmissionTitleService } from "../src/services/submission-title-service.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 async function fixture(submissionTitle?: string) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "submission-title-")); roots.push(root);
+  const root = await tempDir("submission-title-");
   const rubrics = new RubricService(root);
   const assignment = await rubrics.createAssignment({ courseId: "11111111-1111-4111-8111-111111111111", title: "评分表", totalScore: 10, requirements: "评分", sources: [] });
   await rubrics.selectMode(assignment.id, "additive");

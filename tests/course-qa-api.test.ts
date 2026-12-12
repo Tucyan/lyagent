@@ -1,14 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createServer, type CourseQaAgentFactory } from "../src/api/server.js";
 import { WebEvidenceService } from "../src/services/web-evidence-service.js";
 import { createWebEvidenceFactory } from "../src/services/web-evidence-factory.js";
 import { AgentExecutionLimitError } from "../src/core/agent-execution-budget.js";
 import { SessionService } from "../src/services/session-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 const fakeQaAgent: CourseQaAgentFactory = () => ({
   answer: async (_question, onEvent) => {
@@ -20,8 +19,7 @@ const fakeQaAgent: CourseQaAgentFactory = () => ({
 });
 
 async function serverForTest(withAgent = true) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-qa-api-");
   return createServer({
     workspaceRoot: root,
     materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
@@ -40,10 +38,6 @@ async function publishQaContent(app: Awaited<ReturnType<typeof serverForTest>>, 
   const published = await app.inject({ method: "POST", url: `/api/courses/${courseId}/imports/${imported.id}/publish`, payload: { expectedVersion: imported.draftVersion, expectedManifestHash: imported.manifestHash } });
   expect(published.statusCode).toBe(201);
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("course QA API", () => {
   it("previews the saved citation only while its session release is active", async () => {
@@ -72,8 +66,7 @@ describe("course QA API", () => {
     const start = new Promise<void>((resolve) => { started = resolve; });
     let finish!: () => void;
     const ready = new Promise<void>((resolve) => { finish = resolve; });
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-api-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
@@ -103,8 +96,7 @@ describe("course QA API", () => {
   });
 
   it("reports a model timeout without saving an unfinished answer", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-api-");
     const app = await createServer({ workspaceRoot: root, materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }), courseQaAgentFactory: () => ({ answer: async () => { throw new AgentExecutionLimitError("AGENT_TIMEOUT"); } }) });
     try {
       const course = await publishedCourse(app);
@@ -119,8 +111,7 @@ describe("course QA API", () => {
     let finish!: () => void;
     const ready = new Promise<void>((resolve) => { finish = resolve; });
     let observedSignal: AbortSignal | undefined;
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-api-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
@@ -162,8 +153,7 @@ describe("course QA API", () => {
 
   it("cancels a running answer only through the explicit stop endpoint", async () => {
     let observedSignal: AbortSignal | undefined;
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-api-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
@@ -261,8 +251,7 @@ describe("course QA API", () => {
   });
 
   it("still imports material and answers from the published course when DDGS is unavailable", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-offline-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-offline-");
     const webEvidenceFactory = await createWebEvidenceFactory({ enabled: true, maxResults: 5 }, async () => {
       throw new Error("No module named ddgs");
     });
@@ -287,8 +276,7 @@ describe("course QA API", () => {
   it("passes a fresh web evidence context only when network search is requested", async () => {
     const web = new WebEvidenceService({ search: async () => [] }, async (url) => ({ url, title: "", content: "" }));
     const factory = vi.fn<CourseQaAgentFactory>(() => ({ answer: async () => ({ answer: "Not enough information.", citations: [], insufficient: true }) }));
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-api-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-api-");
     const app = await createServer({
       workspaceRoot: root,
       materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
@@ -342,8 +330,7 @@ describe("course QA API", () => {
   });
 
   it("keeps second turn answerInProgress active when first turn title generation finishes", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-turn-race-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-qa-turn-race-");
     let signalTitleGen!: () => void;
     const titleGenStarted = new Promise<void>((resolve) => { signalTitleGen = resolve; });
     let releaseTitleGen!: () => void;

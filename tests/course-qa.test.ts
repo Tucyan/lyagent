@@ -1,19 +1,18 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createPiCourseQaAgent } from "../src/agents/course-qa/agent.js";
 import { KnowledgeService } from "../src/services/knowledge-service.js";
 import { MaterialService } from "../src/services/material-service.js";
 import { SessionService } from "../src/services/session-service.js";
 import { WebEvidenceService } from "../src/services/web-evidence-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function courseFixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-qa-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-qa-");
   const materials = new MaterialService(root);
   const course = await materials.createCourse("操作系统");
   const imported = await materials.createImport(course.id, [{ relativePath: "source.md", content: "# 进程\n进程是正在执行的程序。\n" }]);
@@ -21,10 +20,6 @@ async function courseFixture() {
   const release = await materials.publish(course.id, imported.id, draft.version, draft.manifestHash);
   return { root, course, release, knowledge: await new KnowledgeService(root).forCourse(course.id) };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("course QA agent", () => {
   it("uses searched web evidence only after reading it and emits safe web activity", async () => {

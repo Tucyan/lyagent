@@ -28,6 +28,17 @@ npm run build
 
 [完整检查](../package.json)依次执行 [Git 索引检查](operations-and-security.md#提交前保护)、配置示例比对、格式、静态规则、TypeScript 检查和全量 Vitest。构建另生成 `dist/src/`、`dist/web/` 和 `dist/web-student/`。Windows 的 [Vitest 配置](../vitest.config.ts)限制最多两个 worker，避免 SQLite、磁盘和 DPAPI 子进程争用。原生模块加载失败先排查 [Node ABI](development.md#环境)。
 
+## 测试组织与复用
+
+批改 API 按[会话与批改](../tests/grading-api.test.ts)、[上传边界](../tests/grading-api-uploads.test.ts)、[批量操作](../tests/grading-api-batches.test.ts)和[评分表删除](../tests/grading-api-rubric-deletion.test.ts)拆分。运行 `npm test -- --run tests/grading-api` 可覆盖整组，`npm run test:integration` 也包含这四个文件。
+
+- 同一行为有多组输入时，优先用 `it.each`，把场景差异和预期结果留在用例里。单文件专用的准备函数就近放置，多文件重复的初始化和清理放在 `tests/support/`。
+- 顺序执行的套件可在顶层调用 [useTempDirs](../tests/support/workspace.ts)。每个用例单独创建目录，先关闭 SQLite 等资源，再由钩子清理目录。[批改 API 的 setup](../tests/support/grading-api.ts)负责关闭它创建的服务。测试重启恢复时，仍需在重新打开前显式关服。
+- 服务测试可用 [freezeDeductiveRubric](../tests/support/rubric.ts)创建单条扣分规则的冻结版本。验证规则本身时，直接写出待测规则。
+- React 页面测试使用 [useTestPage](../tests/support/react-page.tsx)管理挂载和清理。在 `act` 中调用 `page.render`，用 `page.container` 查询页面。需要验证卸载与再次挂载时，可在用例中自行管理根节点。
+
+`npm run typecheck` 通过[服务端配置](../tsconfig.json)和[页面测试配置](../tsconfig.tests.json)检查测试代码。`npm run build:server` 使用[独立构建配置](../tsconfig.build.json)，只以 `src/` 下的 TypeScript 文件为入口。增量构建不会移除旧版本遗留的 `dist/tests/`。
+
 ## 浏览器与持续集成
 
 运行 `npm run verify` 前先停止占用[开发端口](development.md#首次安装和双端联调)的服务，或临时改用空闲端口。首次使用可运行 `npx playwright install chromium`。本机 Windows 没有 Playwright Chromium 时会尝试已安装的 Chrome 或 Edge。单独复跑 `npm run test:e2e` 前先运行 `npm run build` 更新前端产物。

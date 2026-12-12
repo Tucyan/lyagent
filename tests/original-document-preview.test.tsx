@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { useTestPage } from "./support/react-page.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OriginalDocumentPreview, supportsOriginalPreview } from "../web/src/components/grading/OriginalDocumentPreview";
 
@@ -15,17 +15,9 @@ vi.mock("docx-preview", () => ({
   renderAsync: (...args: unknown[]) => renderAsyncMock(...(args as [ArrayBuffer, HTMLElement])),
 }));
 
-let root: Root | undefined;
-let container: HTMLDivElement | undefined;
+const page = useTestPage();
 
-afterEach(async () => {
-  if (root) await act(async () => root?.unmount());
-  container?.remove();
-  root = undefined;
-  container = undefined;
-  renderAsyncMock.mockClear();
-  vi.unstubAllGlobals();
-});
+afterEach(() => { renderAsyncMock.mockClear(); });
 
 describe("OriginalDocumentPreview", () => {
   it("detects previewable original extensions", () => {
@@ -38,35 +30,27 @@ describe("OriginalDocumentPreview", () => {
   });
 
   it("renders inline PDF iframe and download link", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
 
     await act(async () => {
-      root!.render(createElement(OriginalDocumentPreview, {
+      page.render(createElement(OriginalDocumentPreview, {
         sessionId: "sess-1",
         originalFilename: "report.pdf",
         originalExtension: ".pdf",
       }));
     });
 
-    const iframe = container.querySelector("iframe");
+    const iframe = page.container.querySelector("iframe");
     expect(iframe?.getAttribute("src")).toBe("/api/grading/sessions/sess-1/original?inline=1");
-    expect(container.textContent).toContain("report.pdf");
-    expect(container.querySelector('a[download]')?.getAttribute("href")).toBe("/api/grading/sessions/sess-1/original");
+    expect(page.container.textContent).toContain("report.pdf");
+    expect(page.container.querySelector('a[download]')?.getAttribute("href")).toBe("/api/grading/sessions/sess-1/original");
   });
 
   it("fetches DOCX binary and invokes docx-preview renderAsync", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
 
     await act(async () => {
-      root!.render(createElement(OriginalDocumentPreview, {
+      page.render(createElement(OriginalDocumentPreview, {
         sessionId: "sess-2",
         originalFilename: "report.docx",
         originalExtension: ".docx",
@@ -75,24 +59,20 @@ describe("OriginalDocumentPreview", () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/grading/sessions/sess-2/original");
     expect(renderAsyncMock).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("DOCX RENDERED");
+    expect(page.container.textContent).toContain("DOCX RENDERED");
   });
 
   it("renders direct image preview for PNG submissions", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
 
     await act(async () => {
-      root!.render(createElement(OriginalDocumentPreview, {
+      page.render(createElement(OriginalDocumentPreview, {
         sessionId: "sess-3",
         originalFilename: "chart.png",
         originalExtension: ".png",
       }));
     });
 
-    const img = container.querySelector("img");
+    const img = page.container.querySelector("img");
     expect(img?.getAttribute("src")).toBe("/api/grading/sessions/sess-3/original?inline=1");
   });
 });

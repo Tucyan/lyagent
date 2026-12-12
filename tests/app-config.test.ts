@@ -1,24 +1,19 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { AppConfigError, loadAppConfig, saveAppConfig } from "../src/config/app-config.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function temporaryWorkspace(config?: string): Promise<string> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-config-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-config-");
   if (config !== undefined) {
     await mkdir(path.join(root, "config"));
     await writeFile(path.join(root, "config", "app.json"), config, "utf8");
   }
   return root;
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("local app configuration", () => {
   it("ships only current, non-secret defaults in the generated example", async () => {

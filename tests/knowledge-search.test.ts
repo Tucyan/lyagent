@@ -1,16 +1,15 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { KnowledgeAccessError, KnowledgeService } from "../src/services/knowledge-service.js";
 import { MaterialService } from "../src/services/material-service.js";
 import { SafeFilesystem } from "../src/core/safe-filesystem.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function publishedCourse() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-knowledge-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-knowledge-");
   const materials = new MaterialService(root);
   const course = await materials.createCourse("操作系统");
   const imported = await materials.createImport(course.id, [{
@@ -45,14 +44,10 @@ async function convertToLegacyRelease(root: string, courseId: string, releaseId:
   }), "utf8");
 }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
-
 describe("KnowledgeService", () => {
   it("only exposes documents from the course active release", async () => {
-    const { course, knowledge } = await publishedCourse();
-    const other = new MaterialService(roots[0]!);
+    const { root, course, knowledge } = await publishedCourse();
+    const other = new MaterialService(root);
     const otherCourse = await other.createCourse("其他课程");
     const service = await knowledge.forCourse(course.id);
 

@@ -1,19 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { expect, it, vi } from "vitest";
 import { GradingPage } from "../web/src/pages/GradingPage.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
-});
+const page = useTestPage();
 
 function session(id: string, conversionStatus: string) {
   return {
@@ -25,16 +16,12 @@ function session(id: string, conversionStatus: string) {
 }
 
 async function mount(search: string, fetchResponse: (url: string) => Promise<Response>) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   window.history.replaceState(null, "", `/grading${search}`);
   const fetchMock = vi.fn((input: RequestInfo | URL) => fetchResponse(String(input)));
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(GradingPage)));
+  await act(async () => page.render(createElement(GradingPage)));
   return fetchMock;
 }
 
@@ -47,7 +34,7 @@ function detail(status: string) {
 }
 
 function workflow(id: string) {
-  return container.querySelector(`a[href='/grading?session=${id}'] .grading-compact-status`)?.getAttribute("title");
+  return page.container.querySelector(`a[href='/grading?session=${id}'] .grading-compact-status`)?.getAttribute("title");
 }
 
 it("keeps the selected card consistent with the preview when the list sees conversion changes first", async () => {
@@ -65,7 +52,7 @@ it("keeps the selected card consistent with the preview when the list sees conve
     throw new Error(`Unexpected API request: ${url}`);
   });
 
-  const previewTitle = () => container.querySelector(".conversion-state h3")?.textContent;
+  const previewTitle = () => page.container.querySelector(".conversion-state h3")?.textContent;
   expect(previewTitle()).toBe("等待开始转换");
   expect(workflow("primary")).toBe("排队转换 · 未开始批改");
   expect(workflow("other")).toBe("正在转换 · 未开始批改");
@@ -75,12 +62,12 @@ it("keeps the selected card consistent with the preview when the list sees conve
   await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
   expect(previewTitle()).toBe("正在转换作业");
   expect(workflow("primary")).toBe("正在转换 · 未开始批改");
-  expect(container.querySelector(".submission-document")).toBeNull();
+  expect(page.container.querySelector(".submission-document")).toBeNull();
 
   detailStatus = "ready";
   await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
   expect(workflow("primary")).toBe("转换完成 · 未开始批改");
-  expect(container.querySelector(".submission-document")?.textContent).toContain("转换后的模拟作业");
+  expect(page.container.querySelector(".submission-document")?.textContent).toContain("转换后的模拟作业");
   expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/grading/sessions?"))).toHaveLength(3);
 });
 
@@ -96,9 +83,9 @@ it("refreshes an unselected conversion without reloading the ready detail or the
     throw new Error(`Unexpected API request: ${url}`);
   });
   const count = (url: string) => fetchMock.mock.calls.filter(([request]) => String(request).startsWith(url)).length;
-  const upload = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("上传作业"))!;
+  const upload = [...page.container.querySelectorAll("button")].find((button) => button.textContent?.includes("上传作业"))!;
   await act(async () => upload.click());
-  const studentName = container.querySelector<HTMLInputElement>(".grading-new-dialog input[name='studentName']")!;
+  const studentName = page.container.querySelector<HTMLInputElement>(".grading-new-dialog input[name='studentName']")!;
   studentName.value = "待录入学生";
   expect(workflow("other")).toBe("排队转换 · 未开始批改");
 

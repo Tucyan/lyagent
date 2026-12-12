@@ -1,21 +1,16 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GradingBatchService, type BatchResultSource, type BatchSessionSummary } from "../src/services/grading-batch-service.js";
 import { GradingSummaryService } from "../src/services/grading-summary-service.js";
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+const tempDir = useTempDirs();
 
 describe("GradingBatchService recovery", () => {
   it("reconciles the model-return, result-rename, and pre-DB-commit crash windows without another model call", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-recovery-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-recovery-");
     const members: BatchSessionSummary[] = Array.from({ length: 30 }, (_, index) => ({
       id: `session-${index + 1}`,
       assignmentId: "assignment-1",
@@ -83,8 +78,7 @@ describe("GradingBatchService recovery", () => {
   });
 
   it("immediately requeues running jobs owned by a previous process even before their leases expire", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-live-lease-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-live-lease-");
     const members: BatchSessionSummary[] = Array.from({ length: 30 }, (_, index) => ({
       id: `session-${index + 1}`,
       assignmentId: "assignment-1",
@@ -120,8 +114,7 @@ describe("GradingBatchService recovery", () => {
   });
 
   it("refreshes a reviewed result snapshot and CSV after the teacher confirms in M4", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-review-sync-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-review-sync-");
     const members: BatchSessionSummary[] = Array.from({ length: 30 }, (_, index) => ({ id: `session-${index + 1}`, assignmentId: "assignment-1", rubricVersion: 1, conversionStatus: "ready", gradingStatus: "not_started", studentName: `学生${index + 1}`, studentNumber: `2026${String(index + 1).padStart(4, "0")}`, submissionTitle: `复核报告${index + 1}` }));
     const database = new Database(path.join(root, "grading.sqlite"));
     database.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY)");

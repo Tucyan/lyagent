@@ -1,28 +1,20 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { useTestPage } from "./support/react-page.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { KnowledgeLibraryPage } from "../web/src/pages/KnowledgeLibraryPage.js";
 
-let root: Root | undefined;
-let container: HTMLDivElement;
+const page = useTestPage();
 const courseUrl = "/api/courses/course-one";
 const draftUrl = `${courseUrl}/imports/draft-one`;
 const tree = [{ path: "first.md", title: "第一份" }, { path: "second.md", title: "第二份" }];
 
-afterEach(async () => {
-  if (root) await act(async () => root?.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
-  if (typeof window.localStorage?.removeItem === "function") {
-    window.localStorage.removeItem("knowledge-draft-view-mode");
-    window.localStorage.removeItem("knowledge-tree-collapsed");
-  }
+afterEach(() => {
+  window.localStorage?.removeItem?.("knowledge-draft-view-mode");
+  window.localStorage?.removeItem?.("knowledge-tree-collapsed");
 });
 
 async function mountDraftWorkspace() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -42,10 +34,7 @@ async function mountDraftWorkspace() {
     }
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
   return fetchMock;
 }
 
@@ -76,19 +65,19 @@ async function selectValue(element: HTMLSelectElement, value: string) {
 
 it("auto-lands on draft editor and keeps unsaved text when a different file is deleted", async () => {
   await mountDraftWorkspace();
-  const editor = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+  const editor = () => page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
   expect(editor()).not.toBeNull();
   await enter(editor(), "# 未保存的草稿");
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="管理 第二份"]')?.click());
+  await act(async () => page.container.querySelector<HTMLButtonElement>('button[aria-label="管理 第二份"]')?.click());
   await click("删除文件");
   await click("删除文件", document.querySelector('[role="dialog"]')!);
-  expect(container.textContent).not.toContain("第二份");
+  expect(page.container.textContent).not.toContain("第二份");
   expect(editor().value).toBe("# 未保存的草稿");
 });
 
 it("keeps the new document form and its contents on import failure", async () => {
   const fetchMock = await mountDraftWorkspace();
-  await click("＋ 新建文档", container);
+  await click("＋ 新建文档", page.container);
   const dialog = () => document.querySelector('[aria-labelledby="new-doc-modal-title"]');
   await enter(dialog()!.querySelector("input")!, "新讲义.md");
   await enter(dialog()!.querySelector("textarea")!, "# 还未保存的新讲义");
@@ -100,7 +89,6 @@ it("keeps the new document form and its contents on import failure", async () =>
 });
 
 it("selects ?path= document, appends to current draft, and deletes draft from menu", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one&path=second.md");
   let drafts = [{ id: "draft-one", draftVersion: 1, manifestHash: "one", status: "ready" }];
   let currentTree = [...tree];
@@ -127,28 +115,24 @@ it("selects ?path= document, appends to current draft, and deletes draft from me
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')?.value).toBe("# 第二份内容");
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
+  expect(page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')?.value).toBe("# 第二份内容");
 
-  await click("＋ 新建文档", container);
+  await click("＋ 新建文档", page.container);
   const dialog = document.querySelector('[aria-labelledby="new-doc-modal-title"]')!;
   await enter(dialog.querySelector("input")!, "third.md");
   await enter(dialog.querySelector("textarea")!, "# 第三份");
   await click("追加到当前草稿", dialog);
   expect(fetchMock.mock.calls.some(([url, init]) => url === `${draftUrl}/files` && init?.method === "POST")).toBe(true);
-  expect(container.textContent).toContain("第三份");
+  expect(page.container.textContent).toContain("第三份");
 
-  await click("草稿选项", container);
-  await click("删除草稿", container);
+  await click("草稿选项", page.container);
+  await click("删除草稿", page.container);
   await click("删除草稿", document.querySelector('[role="dialog"]')!);
   expect(fetchMock.mock.calls.some(([url, init]) => url === draftUrl && init?.method === "DELETE")).toBe(true);
 });
 
 it("preserves edits typed while waiting for PDF conversion before completing append", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   let resolveConversion!: (res: Response) => void;
   const conversionPending = new Promise<Response>((resolve) => { resolveConversion = resolve; });
@@ -178,12 +162,9 @@ it("preserves edits typed while waiting for PDF conversion before completing app
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  const fileInputs = container.querySelectorAll<HTMLInputElement>('input[type="file"]');
+  const fileInputs = page.container.querySelectorAll<HTMLInputElement>('input[type="file"]');
   const appendFileInput = fileInputs[1]!;
   const pdfFile = new File(["%PDF-1.4\n"], "extra.pdf", { type: "application/pdf" });
   let uploadPromise!: Promise<void>;
@@ -194,7 +175,7 @@ it("preserves edits typed while waiting for PDF conversion before completing app
     })();
   });
 
-  const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+  const editor = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
   await enter(editor, "# 转换等待期间继续编辑的内容");
 
   await act(async () => {
@@ -206,7 +187,6 @@ it("preserves edits typed while waiting for PDF conversion before completing app
 });
 
 it("shows 3-step onboarding for an empty course with converter status", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -218,19 +198,15 @@ it("shows 3-step onboarding for an empty course with converter status", async ()
     if (url === `${courseUrl}/drafts`) return Response.json([]);
     throw new Error(`Unexpected API request: ${url}`);
   }));
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  expect(container.textContent).toContain("导入讲义");
-  expect(container.textContent).toContain("核对排版");
-  expect(container.textContent).toContain("发布生效");
-  expect(container.textContent).toContain("内置文档解析引擎");
+  expect(page.container.textContent).toContain("导入讲义");
+  expect(page.container.textContent).toContain("核对排版");
+  expect(page.container.textContent).toContain("发布生效");
+  expect(page.container.textContent).toContain("内置文档解析引擎");
 });
 
 it("defaults to revise-and-append when adding a document to an active release so existing materials are preserved", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   const activeRelease = { id: "rel-1", createdAt: "2026-11-28T00:00:00.000Z", manifestHash: "h1" };
   let drafts: Array<{ id: string; draftVersion: number; manifestHash: string; status: string; baseReleaseId?: string }> = [];
@@ -259,12 +235,9 @@ it("defaults to revise-and-append when adding a document to an active release so
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  await click("+ 添加资料", container);
+  await click("+ 添加资料", page.container);
   const dialog = document.querySelector('[aria-labelledby="new-doc-modal-title"]')!;
   await click("在线新建文档", dialog);
   await enter(dialog.querySelector("input")!, "week2.md");
@@ -273,12 +246,11 @@ it("defaults to revise-and-append when adding a document to an active release so
 
   expect(fetchMock.mock.calls.some(([url, init]) => url === `${courseUrl}/releases/rel-1/revisions` && init?.method === "POST")).toBe(true);
   expect(fetchMock.mock.calls.some(([url, init]) => url === `${courseUrl}/imports/rev-1/files` && init?.method === "POST")).toBe(true);
-  expect(container.textContent).toContain("第一份");
-  expect(container.textContent).toContain("第二周");
+  expect(page.container.textContent).toContain("第一份");
+  expect(page.container.textContent).toContain("第二周");
 });
 
 it("supports draft view mode switching and displays post-publish QA link after publishing", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   let releases: Array<{ id: string; createdAt: string; manifestHash: string }> = [];
   let active: { id: string; createdAt: string; manifestHash: string } | null = null;
@@ -306,36 +278,32 @@ it("supports draft view mode switching and displays post-publish QA link after p
     throw new Error(`Unexpected API request: ${url}`);
   }));
 
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  await click("仅预览", container);
-  expect(container.querySelector('textarea[aria-label="Markdown 源文"]')).toBeNull();
-  await click("仅源码", container);
-  expect(container.querySelector('textarea[aria-label="Markdown 源文"]')).not.toBeNull();
-  await click("对照", container);
+  await click("仅预览", page.container);
+  expect(page.container.querySelector('textarea[aria-label="Markdown 源文"]')).toBeNull();
+  await click("仅源码", page.container);
+  expect(page.container.querySelector('textarea[aria-label="Markdown 源文"]')).not.toBeNull();
+  await click("对照", page.container);
 
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="收起资料目录"]')?.click());
-  expect(container.querySelector(".kl-browser.is-tree-collapsed")).not.toBeNull();
-  expect(container.querySelector('input[aria-label="查找草稿"]')).toBeNull();
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="展开资料目录"]')?.click());
-  expect(container.querySelector(".kl-browser.is-tree-collapsed")).toBeNull();
-  expect(container.querySelector('input[aria-label="查找草稿"]')).not.toBeNull();
+  await act(async () => page.container.querySelector<HTMLButtonElement>('button[aria-label="收起资料目录"]')?.click());
+  expect(page.container.querySelector(".kl-browser.is-tree-collapsed")).not.toBeNull();
+  expect(page.container.querySelector('input[aria-label="查找草稿"]')).toBeNull();
+  await act(async () => page.container.querySelector<HTMLButtonElement>('button[aria-label="展开资料目录"]')?.click());
+  expect(page.container.querySelector(".kl-browser.is-tree-collapsed")).toBeNull();
+  expect(page.container.querySelector('input[aria-label="查找草稿"]')).not.toBeNull();
 
-  await click("发布并生效", container);
+  await click("发布并生效", page.container);
   const confirmDialog = document.querySelector('[role="dialog"]')!;
   expect(confirmDialog.textContent).toContain("共包含 2 篇课程资料");
   await click("确认发布", confirmDialog);
 
-  const qaLink = container.querySelector<HTMLAnchorElement>('a[href="/qa?course=course-one"]');
+  const qaLink = page.container.querySelector<HTMLAnchorElement>('a[href="/qa?course=course-one"]');
   expect(qaLink).not.toBeNull();
   expect(qaLink?.textContent).toContain("前往课程答疑测试");
 });
 
 it("blocks draft rename without .md suffix inline without closing the modal or firing PATCH", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   let currentTree = [...tree];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -356,12 +324,9 @@ it("blocks draft rename without .md suffix inline without closing the modal or f
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
+  await act(async () => page.container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
   await click("重命名");
   const dialog = () => document.querySelector('[role="dialog"]')!;
   expect(dialog()).not.toBeNull();
@@ -376,11 +341,10 @@ it("blocks draft rename without .md suffix inline without closing the modal or f
   await click("保存", dialog());
   expect(fetchMock.mock.calls.some(([url, init]) => url === `${draftUrl}/tree` && init?.method === "PATCH")).toBe(true);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(container.textContent).toContain("renamed.md");
+  expect(page.container.textContent).toContain("renamed.md");
 });
 
 it("keeps rename modal open with an inline error when the server rejects a tree operation", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -398,12 +362,9 @@ it("keeps rename modal open with an inline error when the server rejects a tree 
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
+  await act(async () => page.container.querySelector<HTMLButtonElement>('button[aria-label="管理 第一份"]')?.click());
   await click("重命名");
   const dialog = () => document.querySelector('[role="dialog"]')!;
   await enter(dialog().querySelector("input")!, "second.md");
@@ -411,11 +372,10 @@ it("keeps rename modal open with an inline error when the server rejects a tree 
 
   expect(dialog()).not.toBeNull();
   expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("同名");
-  expect(container.querySelector(".kl-banner.error")).toBeNull();
+  expect(page.container.querySelector(".kl-banner.error")).toBeNull();
 });
 
 it("warns clearly on rerun and sends expectedVersion when reorganizing from saved staging content", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   let rerunBody: unknown;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -436,16 +396,13 @@ it("warns clearly on rerun and sends expectedVersion when reorganizing from save
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+  const editor = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
   await enter(editor, "# 尚未保存的新内容");
-  await click("草稿选项", container);
-  expect(container.textContent).toContain("基于当前已保存正文重新规划目录");
-  await click("AI 重新整理目录", container);
+  await click("草稿选项", page.container);
+  expect(page.container.textContent).toContain("基于当前已保存正文重新规划目录");
+  await click("AI 重新整理目录", page.container);
 
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain("未保存");
@@ -453,11 +410,10 @@ it("warns clearly on rerun and sends expectedVersion when reorganizing from save
   await click("放弃未保存修改并整理", dialog);
 
   expect(rerunBody).toEqual({ expectedVersion: 1 });
-  expect(container.textContent).toContain("01/first.md");
+  expect(page.container.textContent).toContain("01/first.md");
 });
 
 it("displays actionable scanned-PDF error on 422 without creating an empty draft", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -476,12 +432,9 @@ it("displays actionable scanned-PDF error on 422 without creating an empty draft
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(KnowledgeLibraryPage)));
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
 
-  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const fileInput = page.container.querySelector<HTMLInputElement>('input[type="file"]')!;
   expect(fileInput).not.toBeNull();
   const scannedFile = new File(["%PDF-1.4"], "scanned.pdf", { type: "application/pdf" });
   await act(async () => {
@@ -489,7 +442,7 @@ it("displays actionable scanned-PDF error on 422 without creating an empty draft
     fileInput.dispatchEvent(new Event("change", { bubbles: true }));
   });
 
-  const banner = container.querySelector(".kl-banner.error");
+  const banner = page.container.querySelector(".kl-banner.error");
   expect(banner?.textContent).toContain("纯扫描版 PDF");
   expect(banner?.textContent).toContain("带文字层");
   expect(banner?.textContent).not.toContain("选择可用的历史版本");

@@ -1,16 +1,16 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
 import * as mupdf from "mupdf";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { LocalDocumentConversionClient } from "../src/services/local-conversion-client.js";
-import { RubricService } from "../src/services/rubric-service.js";
 import { SubmissionConversionService } from "../src/services/submission-conversion-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 const FIXTURE_DIR = path.resolve("tests/fixtures/single-grading/ai-life-report");
 
 function buildRasterImageOnlyPdfBytes(): Buffer {
@@ -51,31 +51,14 @@ function buildBlankPdfBytes(): Buffer {
   return Buffer.from(pdf, "ascii");
 }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
-
 describe("LocalDocumentConversionClient", () => {
   it("converts PDF and DOCX grading sessions in-process, stores documentMeta, and renders PDF pages", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "local-conv-client-"));
-    roots.push(root);
-    const rubrics = new RubricService(root);
-    const assignment = await rubrics.createAssignment({
-      courseId: "11111111-1111-4111-8111-111111111111",
+    const root = await tempDir("local-conv-client-");
+    const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
       title: "本地引擎测试",
-      totalScore: 100,
-      requirements: "评分",
-      sources: [],
+      id: "r1",
+      deduction: 10,
     });
-    await rubrics.selectMode(assignment.id, "deductive");
-    await rubrics.createDraft(assignment.id, {
-      schemaVersion: "1.0",
-      mode: "deductive",
-      totalScore: 100,
-      overlapGroups: [],
-      rules: [{ id: "r1", name: "缺失", condition: "缺失", deduction: 10, maxDeduction: 10, occurrence: "once", evidenceRequired: true }],
-    });
-    const frozen = await rubrics.freeze(assignment.id, 1, []);
     const sessions = new GradingSessionService(root, rubrics);
     const client = new LocalDocumentConversionClient();
     const converter = new SubmissionConversionService(sessions, client);
@@ -126,8 +109,7 @@ describe("LocalDocumentConversionClient", () => {
   });
 
   it("converts digital PDFs and rejects pure scanned PDFs cleanly in knowledge convert-documents", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "local-conv-knowledge-"));
-    roots.push(root);
+    const root = await tempDir("local-conv-knowledge-");
     const app = await createServer({
       workspaceRoot: root,
       conversionClient: new LocalDocumentConversionClient(),
@@ -171,8 +153,7 @@ describe("LocalDocumentConversionClient", () => {
   });
 
   it("converts a 0-text raster scanned PDF in grading API under concurrent polling without RESULT_REJECTED", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "local-conv-scanned-grading-"));
-    roots.push(root);
+    const root = await tempDir("local-conv-scanned-grading-");
     const app = await createServer({
       workspaceRoot: root,
       conversionClient: new LocalDocumentConversionClient(),

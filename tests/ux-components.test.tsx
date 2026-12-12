@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, createElement, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { describe, expect, it, vi } from "vitest";
 import { AdminShell } from "../web/src/components/AdminShell.js";
 import { ChatSidebar } from "../web/src/components/ChatSidebar.js";
 import { ConfirmDialog } from "../web/src/components/ConfirmDialog.js";
@@ -12,29 +12,14 @@ import { ToastProvider, recoveryActionForError, useToast } from "../web/src/comp
 import { ApiError } from "../web/src/lib/api.js";
 import { filterBatchReviewJobs } from "../web/src/pages/GradingBatchReviewPage.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-});
-
-function setupDom() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-}
+const page = useTestPage();
 
 describe("UX resilience and restrained feedback components", () => {
   it("focuses the safe cancel button on danger ConfirmDialog and closes on Escape", async () => {
-    setupDom();
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
     await act(async () => {
-      root.render(createElement(ConfirmDialog, {
+      page.render(createElement(ConfirmDialog, {
         open: true,
         title: "取消当前上传草稿？",
         description: "草稿将被清理。",
@@ -45,7 +30,7 @@ describe("UX resilience and restrained feedback components", () => {
       }));
     });
 
-    const cancelButton = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent === "取消");
+    const cancelButton = Array.from(page.container.querySelectorAll("button")).find((btn) => btn.textContent === "取消");
     expect(document.activeElement).toBe(cancelButton);
 
     await act(async () => {
@@ -56,7 +41,6 @@ describe("UX resilience and restrained feedback components", () => {
   });
 
   it("maps actionable recovery links for known ApiErrors and renders Toast with action", async () => {
-    setupDom();
     const action = recoveryActionForError(new ApiError({ code: "MODEL_NOT_CONFIGURED", message: "" }));
     expect(action?.label).toBe("前往模型设置");
 
@@ -66,17 +50,16 @@ describe("UX resilience and restrained feedback components", () => {
     }
 
     await act(async () => {
-      root.render(createElement(ToastProvider, null, createElement(Trigger)));
+      page.render(createElement(ToastProvider, null, createElement(Trigger)));
     });
     await act(async () => {
-      container.querySelector("button")!.click();
+      page.container.querySelector("button")!.click();
     });
-    expect(container.textContent).toContain("模型未配置");
-    expect(container.textContent).toContain("前往模型设置");
+    expect(page.container.textContent).toContain("模型未配置");
+    expect(page.container.textContent).toContain("前往模型设置");
   });
 
   it("allows undoing deleted rubric criteria and displays live total score mismatch", async () => {
-    setupDom();
     const initial: RubricValue = {
       schemaVersion: "1.0",
       mode: "additive",
@@ -94,31 +77,30 @@ describe("UX resilience and restrained feedback components", () => {
     }
 
     await act(async () => {
-      root.render(createElement(Harness));
+      page.render(createElement(Harness));
     });
 
     // Live total check shows 90 / 100 (10 points short)
-    expect(container.textContent).toContain("90 / 100");
-    expect(container.textContent).toContain("还差 10 分");
+    expect(page.container.textContent).toContain("90 / 100");
+    expect(page.container.textContent).toContain("还差 10 分");
 
     // Delete first criterion, then click Undo in Toast
-    const deleteButtons = Array.from(container.querySelectorAll("button")).filter((btn) => btn.textContent === "删除");
+    const deleteButtons = Array.from(page.container.querySelectorAll("button")).filter((btn) => btn.textContent === "删除");
     expect(deleteButtons).toHaveLength(2);
     await act(async () => {
       deleteButtons[0]!.click();
     });
-    expect(container.querySelectorAll(".rubric-editor-card")).toHaveLength(1);
-    expect(container.textContent).toContain("撤销");
+    expect(page.container.querySelectorAll(".rubric-editor-card")).toHaveLength(1);
+    expect(page.container.textContent).toContain("撤销");
 
-    const undoButton = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent === "撤销")!;
+    const undoButton = Array.from(page.container.querySelectorAll("button")).find((btn) => btn.textContent === "撤销")!;
     await act(async () => {
       undoButton.click();
     });
-    expect(container.querySelectorAll(".rubric-editor-card")).toHaveLength(2);
+    expect(page.container.querySelectorAll(".rubric-editor-card")).toHaveLength(2);
   });
 
   it("renders AdminShell without dead placeholder buttons and supports compact rail toggle", async () => {
-    setupDom();
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -126,19 +108,19 @@ describe("UX resilience and restrained feedback components", () => {
     });
 
     await act(async () => {
-      root.render(createElement(AdminShell, { active: "dashboard", children: createElement("div", null, "content") }));
+      page.render(createElement(AdminShell, { active: "dashboard", children: createElement("div", null, "content") }));
     });
 
-    expect(container.textContent).not.toContain("后续里程碑");
-    expect(container.textContent).not.toContain("企业微信");
-    const links = Array.from(container.querySelectorAll(".admin-nav a")).map((a) => a.getAttribute("href"));
+    expect(page.container.textContent).not.toContain("后续里程碑");
+    expect(page.container.textContent).not.toContain("企业微信");
+    const links = Array.from(page.container.querySelectorAll(".admin-nav a")).map((a) => a.getAttribute("href"));
     expect(links).toEqual(["/", "/knowledge", "/qa", "/rubrics", "/grading", "/grading/batches", "/grading/exports", "/settings/models"]);
 
-    const toggle = container.querySelector<HTMLButtonElement>(".admin-compact-toggle")!;
+    const toggle = page.container.querySelector<HTMLButtonElement>(".admin-compact-toggle")!;
     await act(async () => {
       toggle.click();
     });
-    expect(container.querySelector(".admin-shell")?.classList.contains("nav-compact")).toBe(true);
+    expect(page.container.querySelector(".admin-shell")?.classList.contains("nav-compact")).toBe(true);
   });
 
   it("filters batch review jobs by status and student search query", () => {
@@ -155,9 +137,8 @@ describe("UX resilience and restrained feedback components", () => {
   });
 
   it("keeps criterion summary permanently visible and toggles levels via icon-only SVG sticky header", async () => {
-    setupDom();
     await act(async () => {
-      root.render(
+      page.render(
         createElement(RubricDocument, {
           rubric: {
             schemaVersion: "2.0",
@@ -183,11 +164,11 @@ describe("UX resilience and restrained feedback components", () => {
       );
     });
 
-    const cardHead = container.querySelector<HTMLDivElement>(".rubric-scorecard-head")!;
-    const levelsBtn = container.querySelector<HTMLButtonElement>(".rubric-levels-toggle")!;
-    const descBody = container.querySelector<HTMLParagraphElement>(".rubric-description-body")!;
+    const cardHead = page.container.querySelector<HTMLDivElement>(".rubric-scorecard-head")!;
+    const levelsBtn = page.container.querySelector<HTMLButtonElement>(".rubric-levels-toggle")!;
+    const descBody = page.container.querySelector<HTMLParagraphElement>(".rubric-description-body")!;
 
-    expect(container.querySelector(".rubric-description-toggle")).toBeNull();
+    expect(page.container.querySelector(".rubric-description-toggle")).toBeNull();
     expect(descBody.hidden).toBe(false);
     expect(descBody.textContent).toBe("说明缺失值和异常值的清洗步骤。");
     expect(levelsBtn.textContent?.trim()).toBe("");
@@ -209,9 +190,8 @@ describe("UX resilience and restrained feedback components", () => {
   });
 
   it("renders two-line clamped session titles in ChatSidebar", async () => {
-    setupDom();
     await act(async () => {
-      root.render(
+      page.render(
         createElement(ChatSidebar, {
           courses: [{ id: "c1", name: "Python 数据分析" }],
           courseId: "c1",
@@ -227,7 +207,7 @@ describe("UX resilience and restrained feedback components", () => {
       );
     });
 
-    const linkText = container.querySelector<HTMLSpanElement>(".session-link .session-link-text")!;
+    const linkText = page.container.querySelector<HTMLSpanElement>(".session-link .session-link-text")!;
     expect(linkText).not.toBeNull();
     expect(linkText.textContent).toBe("实验一中 AQI 超标判定口径与缺失值处理对比说明");
 

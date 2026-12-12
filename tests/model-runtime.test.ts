@@ -1,48 +1,26 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { ConfiguredModels } from "../src/models/openai-compatible.js";
 import { createPrimaryModelRuntime } from "../src/models/runtime.js";
 import { GradingResultService } from "../src/services/grading-result-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
-import { RubricService } from "../src/services/rubric-service.js";
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+const tempDir = useTempDirs();
 
 it("names a submission without requiring an active course knowledge release", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "model-runtime-name-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const assignment = await rubrics.createAssignment({
-    courseId: "11111111-1111-4111-8111-111111111111",
+  const root = await tempDir("model-runtime-name-");
+  const { rubrics, assignment } = await freezeDeductiveRubric(root, {
     title: "评分表",
     totalScore: 10,
-    requirements: "评分",
-    sources: [],
+    id: "R1",
+    name: "缺失内容",
+    condition: "缺失内容",
+    deduction: 10,
   });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, {
-    schemaVersion: "1.0",
-    mode: "deductive",
-    totalScore: 10,
-    overlapGroups: [],
-    rules: [{
-      id: "R1",
-      name: "缺失内容",
-      condition: "缺失内容",
-      deduction: 10,
-      maxDeduction: 10,
-      occurrence: "once",
-      evidenceRequired: true,
-    }],
-  });
-  await rubrics.freeze(assignment.id, 1, []);
   const source = path.join(root, "filename-topic.md");
   await writeFile(source, "# 正文主题\n", "utf8");
   const sessions = new GradingSessionService(root, rubrics);

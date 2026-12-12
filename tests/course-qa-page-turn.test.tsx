@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { expect, it, vi } from "vitest";
 import { CourseQaPage } from "../web/src/pages/CourseQaPage.js";
 import { userErrorMessage } from "../src/schemas/user-feedback.js";
 
@@ -11,16 +11,7 @@ const previousTurn = [
   { role: "user", content: "已有问题" },
   { role: "assistant", content: "已有答案" },
 ];
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
-});
+const page = useTestPage();
 
 function sse(runId: string) {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
@@ -56,7 +47,6 @@ async function mount(options: {
   sourceText?: string;
   readSource?: () => Promise<Response> | Response;
 }) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/qa?course=course-one&session=session-one");
   let sessionListRequests = 0;
@@ -77,21 +67,18 @@ async function mount(options: {
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(CourseQaPage)));
+  await act(async () => page.render(createElement(CourseQaPage)));
   return fetchMock;
 }
 
-const input = () => container.querySelector<HTMLTextAreaElement>("textarea[aria-label='课程问题']")!;
-const notice = () => container.querySelector(".qa-header small")?.textContent;
-const conversation = () => container.querySelector(".message-list")?.textContent;
+const input = () => page.container.querySelector<HTMLTextAreaElement>("textarea[aria-label='课程问题']")!;
+const notice = () => page.container.querySelector(".qa-header small")?.textContent;
+const conversation = () => page.container.querySelector(".message-list")?.textContent;
 
 it.each([false, true])("waits for confirmed search capability before showing it to teachers (available=%s)", async (available) => {
   const model = pendingResponse();
   await mount({ modelStatus: model.response, getStream: () => { throw new Error("No new turn requested"); } });
-  const toggle = container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
+  const toggle = page.container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
   expect(toggle.parentElement?.textContent).toContain("联网不可用");
   await act(async () => model.resolve(Response.json({ configured: true, webSearchEnabled: available })));
   expect(toggle.disabled).toBe(!available);
@@ -118,7 +105,7 @@ it("shows cited Markdown text without embedding external images or misrouting re
   });
   await button("lesson.md · L1–L1");
   expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining("sessionId=session-one"));
-  const source = container.querySelector('[aria-label="引用原文"]');
+  const source = page.container.querySelector('[aria-label="引用原文"]');
   expect(source?.querySelector("strong")?.textContent).toBe("已发布");
   expect(source?.querySelector("img, a")).toBeNull();
   expect(source?.textContent).toContain("资料图片");
@@ -137,9 +124,9 @@ it("shows a stale citation notice and closes the previous source drawer", async 
     }),
   });
   await button("lesson.md · L1–L1");
-  expect(container.querySelector('[aria-label="引用原文"]')?.textContent).toContain("原课程引用");
+  expect(page.container.querySelector('[aria-label="引用原文"]')?.textContent).toContain("原课程引用");
   await button("lesson.md · L1–L1");
-  expect(container.querySelector('[aria-label="引用原文"]')).toBeNull();
+  expect(page.container.querySelector('[aria-label="引用原文"]')).toBeNull();
   expect(notice()).toBe(userErrorMessage("CITATION_RELEASE_CHANGED"));
 });
 
@@ -151,7 +138,7 @@ async function typeQuestion(question: string) {
 }
 
 async function button(text: string) {
-  const target = [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === text);
+  const target = [...page.container.querySelectorAll("button")].find((item) => item.textContent?.trim() === text);
   expect(target).toBeDefined();
   await act(async () => target!.click());
 }
@@ -377,12 +364,11 @@ it("updates the sidebar title immediately when final includes an AI-generated ti
   await button("发送");
   await act(async () => stream.finish("final", { answer: "进程是正在执行的程序。", title: "进程概念解析" }));
 
-  const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+  const sidebarTexts = [...page.container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
   expect(sidebarTexts).toContain("进程概念解析");
 });
 
 it("upserts a brand-new conversation into the sidebar on final/session_title even when list refresh returns 500", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/qa?course=course-one");
   const stream = sse("run-new");
@@ -414,22 +400,18 @@ it("upserts a brand-new conversation into the sidebar on final/session_title eve
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(CourseQaPage)));
+  await act(async () => page.render(createElement(CourseQaPage)));
 
   await typeQuestion("全新问题");
   await button("发送");
   await act(async () => stream.finish("final", { answer: "全新答案", title: "新对话自动标题" }));
 
   expect(conversation()).toContain("全新答案");
-  const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+  const sidebarTexts = [...page.container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
   expect(sidebarTexts).toContain("新对话自动标题");
 });
 
 it("does not revert a manual rename when an older session detail request resolves afterwards", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/qa?course=course-one&session=session-one");
   const delayedDetail = pendingResponse();
@@ -450,21 +432,18 @@ it("does not revert a manual rename when an older session detail request resolve
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(CourseQaPage)));
+  await act(async () => page.render(createElement(CourseQaPage)));
 
   // Rename while initial session detail fetch is still pending
-  const renameBtn = container.querySelector<HTMLButtonElement>('button[title="重命名"]')!;
+  const renameBtn = page.container.querySelector<HTMLButtonElement>('button[title="重命名"]')!;
   await act(async () => renameBtn.click());
-  const renameInput = container.querySelector<HTMLInputElement>(".session-modal input")!;
+  const renameInput = page.container.querySelector<HTMLInputElement>(".session-modal input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(renameInput, "教师手动新标题");
     renameInput.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await button("保存");
-  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
+  expect(page.container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
 
   // Resolve the delayed detail request carrying the old title
   await act(async () => delayedDetail.resolve(Response.json({
@@ -475,7 +454,7 @@ it("does not revert a manual rename when an older session detail request resolve
     messages: previousTurn,
   })));
 
-  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
+  expect(page.container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("教师手动新标题");
 });
 
 it("hides stop button immediately on final and applies session_title even if server timestamp precedes client clock", async () => {
@@ -484,18 +463,18 @@ it("hides stop button immediately on final and applies session_title even if ser
   await mount({ getStream: () => stream.response, refreshSessions: () => sidebar.response });
   await typeQuestion("第一轮自动命名测试");
   await button("发送");
-  expect([...container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(true);
+  expect([...page.container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(true);
 
   await act(async () => {
     stream.send("final", { answer: "已完成回答", updatedAt: "2099-01-01T00:00:00Z" });
   });
-  expect([...container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(false);
+  expect([...page.container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "停止生成")).toBe(false);
 
   await act(async () => {
     stream.send("session_title", { sessionId: "session-one", title: "服务端生成标题", updatedAt: "2026-11-30T08:00:00Z" });
     stream.close();
   });
-  expect(container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("服务端生成标题");
+  expect(page.container.querySelector(".chat-sidebar .session-link-text")?.textContent).toBe("服务端生成标题");
   await act(async () => sidebar.resolve(Response.json([])));
 });
 
@@ -525,7 +504,6 @@ it("re-enables the composer immediately after a streamed follow-up turn complete
 });
 
 it("keeps the composer enabled after creating a brand-new conversation and receiving its first final answer", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
   window.history.replaceState(null, "", "/qa?course=course-one");
   const firstStream = sse("run-new-1");
@@ -548,10 +526,7 @@ it("keeps the composer enabled after creating a brand-new conversation and recei
     throw new Error(`Unexpected API request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(CourseQaPage)));
+  await act(async () => page.render(createElement(CourseQaPage)));
 
   await typeQuestion("新对话首轮问题");
   await button("发送");

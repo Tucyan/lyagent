@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import Database from "better-sqlite3";
 import { RubricService } from "../src/services/rubric-service.js";
@@ -11,67 +12,36 @@ import {
   UnsupportedSubmissionTypeError,
 } from "../src/services/grading-session-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function setup() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-session-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const courseId = "11111111-1111-4111-8111-111111111111";
-  const assignment = await rubrics.createAssignment({
-    courseId,
+  const root = await tempDir("grading-session-");
+  const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
     title: "AI 应用报告",
-    totalScore: 100,
     requirements: "按报告完整性扣分",
-    sources: [],
+    name: "缺少内容",
+    condition: "报告缺少核心内容",
   });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, {
-    schemaVersion: "1.0",
-    mode: "deductive",
-    totalScore: 100,
-    overlapGroups: [],
-    rules: [
-      {
-        id: "missing",
-        name: "缺少内容",
-        condition: "报告缺少核心内容",
-        deduction: 20,
-        maxDeduction: 20,
-        occurrence: "once",
-        evidenceRequired: true,
-      },
-    ],
-  });
-  const frozen = await rubrics.freeze(assignment.id, 1, []);
   const service = new GradingSessionService(root, rubrics, {
     now: () => "2026-08-04T10:00:00.000Z",
   });
-  return { root, rubrics, assignment, frozen, service };
+  type Input = Parameters<GradingSessionService["createSession"]>[0];
+  const submit = (originalPath: string, originalFilename: string, options: Partial<Input> = {}) =>
+    service.createSession({
+      assignmentId: assignment.id, rubricVersion: frozen.version,
+      studentName: "张晓明", studentNumber: "20260001", autoStartAfterConversion: false,
+      originalPath, originalFilename, ...options,
+    });
+  return { root, rubrics, assignment, frozen, service, submit };
 }
-
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
 
 describe("GradingSessionService", () => {
   it("binds a frozen rubric, stores the immutable original, and directly imports Markdown", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, assignment, frozen, service, submit } = await setup();
     const source = path.join(root, "upload.md");
     await writeFile(source, "# 报告\n\n第一行内容\n第二行内容\n", "utf8");
 
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "20260001_张晓明_报告.md",
-      autoStartAfterConversion: false,
-      submissionTitle: "AI 与生活融合报告",
-    });
+    const session = await submit(source, "20260001_张晓明_报告.md", { submissionTitle: "AI 与生活融合报告" });
 
     expect(session).toMatchObject({
       courseId: "11111111-1111-4111-8111-111111111111",
@@ -109,30 +79,12 @@ describe("GradingSessionService", () => {
   });
 
   it("stores nested Markdown image assets and includes their content in the submission hash", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "nested-assets.md");
     await writeFile(source, "# 报告\n\n![图表](assets/charts/chart.png)\n", "utf8");
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
-    const first = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "20260001_张晓明_报告.md",
-      autoStartAfterConversion: false,
-      revisionAssets: [{ path: "assets/charts/chart.png", bytes: png }],
-    });
-    const second = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "李华",
-      studentNumber: "20260002",
-      originalPath: source,
-      originalFilename: "20260002_李华_报告.md",
-      autoStartAfterConversion: false,
-      revisionAssets: [{ path: "assets/charts/chart.png", bytes: new Uint8Array([...png, 2]) }],
-    });
+    const first = await submit(source, "20260001_张晓明_报告.md", { revisionAssets: [{ path: "assets/charts/chart.png", bytes: png }] });
+    const second = await submit(source, "20260002_李华_报告.md", { studentName: "李华", studentNumber: "20260002", revisionAssets: [{ path: "assets/charts/chart.png", bytes: new Uint8Array([...png, 2]) }] });
 
     expect(await service.readSubmissionAsset(first.id, "assets/charts/chart.png")).toEqual(png);
     expect(first.submissionHash).not.toBe(second.submissionHash);
@@ -140,19 +92,10 @@ describe("GradingSessionService", () => {
   });
 
   it("rejects missing, duplicate, forged, and SVG Markdown assets with stable codes", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "unsafe-assets.md");
     const create = (markdown: string, assets: Array<{ path: string; bytes: Uint8Array }>) =>
-      writeFile(source, markdown, "utf8").then(() => service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: source,
-        originalFilename: "report.md",
-        autoStartAfterConversion: false,
-        revisionAssets: assets,
-      }));
+      writeFile(source, markdown, "utf8").then(() => submit(source, "report.md", { revisionAssets: assets }));
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
     await expect(create("![缺失](assets/missing.png)", [])).rejects.toMatchObject({ code: "SUBMISSION_ASSET_MISSING" });
@@ -170,19 +113,10 @@ describe("GradingSessionService", () => {
   });
 
   it("enforces Markdown asset count, per-file size, and total size limits", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "asset-limits.md");
     await writeFile(source, "# 报告", "utf8");
-    const create = (assets: Array<{ path: string; bytes: Uint8Array }>) => service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "report.md",
-      autoStartAfterConversion: false,
-      revisionAssets: assets,
-    });
+    const create = (assets: Array<{ path: string; bytes: Uint8Array }>) => submit(source, "report.md", { revisionAssets: assets });
     const tinyPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     await expect(create(Array.from({ length: 101 }, (_, index) => ({
       path: `assets/image-${index}.png`,
@@ -204,28 +138,11 @@ describe("GradingSessionService", () => {
   });
 
   it("persists manual submission titles and marks omitted titles pending", async () => {
-    const { root, rubrics, assignment, frozen, service } = await setup();
+    const { root, rubrics, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# 城市低碳交通研究\n", "utf8");
-    const manual = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      submissionTitle: "城市低碳交通研究",
-      originalPath: source,
-      originalFilename: "topic.md",
-      autoStartAfterConversion: false,
-    });
-    const pending = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "李华",
-      studentNumber: "20260002",
-      originalPath: source,
-      originalFilename: "unknown.md",
-      autoStartAfterConversion: false,
-    });
+    const manual = await submit(source, "topic.md", { submissionTitle: "城市低碳交通研究" });
+    const pending = await submit(source, "unknown.md", { studentName: "李华", studentNumber: "20260002" });
     expect(manual).toMatchObject({
       submissionTitle: "城市低碳交通研究",
       submissionTitleStatus: "provided",
@@ -245,18 +162,10 @@ describe("GradingSessionService", () => {
   });
 
   it("resolves a pending submission title once and exposes the original filename", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# 正文标题\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "文件名标题.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "文件名标题.md");
     expect(await service.getOriginalFilename(session.id)).toBe("文件名标题.md");
     expect(
       await service.resolveSubmissionTitle(session.id, "正文标题"),
@@ -271,29 +180,11 @@ describe("GradingSessionService", () => {
   });
 
   it("filters exact frozen rubrics and supports scoped rename and deletion", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, assignment, frozen, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# Report\n", "utf8");
-    const first = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      submissionTitle: "A",
-      originalPath: source,
-      originalFilename: "a.md",
-      autoStartAfterConversion: false,
-    });
-    const second = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "李华",
-      studentNumber: "20260002",
-      submissionTitle: "B",
-      originalPath: source,
-      originalFilename: "b.md",
-      autoStartAfterConversion: false,
-    });
+    const first = await submit(source, "a.md", { submissionTitle: "A" });
+    const second = await submit(source, "b.md", { studentName: "李华", studentNumber: "20260002", submissionTitle: "B" });
     expect(
       (
         await service.listSessions({
@@ -335,19 +226,10 @@ describe("GradingSessionService", () => {
   });
 
   it("rejects deletion while submission conversion is still active", async () => {
-    const { service, assignment, frozen, root } = await setup();
+    const { service, root, submit } = await setup();
     const source = path.join(root, "active.pdf");
     await writeFile(source, Buffer.from("%PDF-1.7 synthetic"));
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "Active Student",
-      studentNumber: "20269999",
-      submissionTitle: "Active report",
-      originalPath: source,
-      originalFilename: "active.pdf",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "active.pdf", { studentName: "Active Student", studentNumber: "20269999", submissionTitle: "Active report" });
 
     await expect(service.deleteSession(session.id)).rejects.toThrow(/active/i);
     expect(await service.getSession(session.id)).toMatchObject({ id: session.id });
@@ -355,19 +237,10 @@ describe("GradingSessionService", () => {
   });
 
   it("hides deletion tombstones from every ordinary session query", async () => {
-    const { service, assignment, frozen, root } = await setup();
+    const { service, root, submit } = await setup();
     const source = path.join(root, "tombstone.md");
     await writeFile(source, "# Tombstone\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "Deleted Student",
-      studentNumber: "20269998",
-      submissionTitle: "Deleted report",
-      originalPath: source,
-      originalFilename: "tombstone.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "tombstone.md", { studentName: "Deleted Student", studentNumber: "20269998", submissionTitle: "Deleted report" });
     const database = new Database(path.join(root, "grading.sqlite"));
     database
       .prepare("UPDATE grading_sessions SET deletion_pending = 1 WHERE id = ?")
@@ -382,19 +255,10 @@ describe("GradingSessionService", () => {
   });
 
   it("serializes submission file writes with session deletion", async () => {
-    const { service, assignment, frozen, root } = await setup();
+    const { service, assignment, root, submit } = await setup();
     const source = path.join(root, "serialized.md");
     await writeFile(source, "# Original\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "Concurrent Student",
-      studentNumber: "20269997",
-      submissionTitle: "Concurrent report",
-      originalPath: source,
-      originalFilename: "serialized.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "serialized.md", { studentName: "Concurrent Student", studentNumber: "20269997", submissionTitle: "Concurrent report" });
     const filesystem = (
       service as unknown as {
         filesystem: {
@@ -451,48 +315,24 @@ describe("GradingSessionService", () => {
   });
 
   it("rejects legacy .doc and accepts only complete manually supplied identity", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "legacy.doc");
     await writeFile(source, Buffer.from("legacy"));
     await expect(
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: source,
-        originalFilename: "报告.doc",
-        autoStartAfterConversion: false,
-      }),
+      submit(source, "报告.doc"),
     ).rejects.toBeInstanceOf(UnsupportedSubmissionTypeError);
     await expect(
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "",
-        originalPath: source,
-        originalFilename: "报告.docx",
-        autoStartAfterConversion: false,
-      }),
+      submit(source, "报告.docx", { studentNumber: "" }),
     ).rejects.toThrow(/both student name and number/i);
     service.close();
   });
 
   it("rejects spoofed extensions and uncontrolled Markdown images", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const fakePdf = path.join(root, "fake.pdf");
     await writeFile(fakePdf, "not a pdf", "utf8");
     await expect(
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: fakePdf,
-        originalFilename: "report.pdf",
-        autoStartAfterConversion: false,
-      }),
+      submit(fakePdf, "report.pdf"),
     ).rejects.toThrow(/does not match/i);
     const fakeDocx = path.join(root, "fake.docx");
     await writeFile(
@@ -500,15 +340,7 @@ describe("GradingSessionService", () => {
       zipSync({ "payload.txt": strToU8("not office") }),
     );
     await expect(
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: fakeDocx,
-        originalFilename: "report.docx",
-        autoStartAfterConversion: false,
-      }),
+      submit(fakeDocx, "report.docx"),
     ).rejects.toThrow(/does not match/i);
     const remoteMarkdown = path.join(root, "remote.md");
     await writeFile(
@@ -517,33 +349,17 @@ describe("GradingSessionService", () => {
       "utf8",
     );
     await expect(
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: remoteMarkdown,
-        originalFilename: "report.md",
-        autoStartAfterConversion: false,
-      }),
+      submit(remoteMarkdown, "report.md"),
     ).rejects.toMatchObject({ code: "SUBMISSION_ASSET_MISSING" });
     service.close();
   });
 
   it("isolates identical student numbers using generated storage keys", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# Report\n", "utf8");
     const create = () =>
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "同名学生",
-        studentNumber: "20260001",
-        originalPath: source,
-        originalFilename: "report.md",
-        autoStartAfterConversion: false,
-      });
+      submit(source, "report.md", { studentName: "同名学生" });
     const first = await create();
     const second = await create();
     expect(first.studentKey).not.toBe(second.studentKey);
@@ -556,20 +372,11 @@ describe("GradingSessionService", () => {
   });
 
   it("preserves revision assets and includes their hashes after Markdown edits", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "revision.md");
     await writeFile(source, "# Report\n\n![图表](assets/chart.png)\n", "utf8");
     const create = (bytes: Uint8Array) =>
-      service.createSession({
-        assignmentId: assignment.id,
-        rubricVersion: frozen.version,
-        studentName: "张晓明",
-        studentNumber: "20260001",
-        originalPath: source,
-        originalFilename: "revision.md",
-        autoStartAfterConversion: false,
-        revisionAssets: [{ path: "assets/chart.png", bytes }],
-      });
+      submit(source, "revision.md", { revisionAssets: [{ path: "assets/chart.png", bytes }] });
     const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     const firstBytes = new Uint8Array([...signature, 1, 2, 3]);
     const secondBytes = new Uint8Array([...signature, 4, 5, 6]);
@@ -594,18 +401,10 @@ describe("GradingSessionService", () => {
   });
 
   it("uses optimistic versions for Markdown edits and locks the submission when grading starts", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# Report\nOriginal\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "report.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "report.md");
 
     const edited = await service.saveSubmission(
       session.id,
@@ -627,18 +426,10 @@ describe("GradingSessionService", () => {
   });
 
   it("rejects invalid grading state transitions", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.md");
     await writeFile(source, "# Report\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "report.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "report.md");
     await expect(
       service.setGradingStatus(session.id, "confirmed"),
     ).rejects.toThrow(/invalid grading status transition/i);
@@ -658,18 +449,10 @@ describe("GradingSessionService", () => {
   });
 
   it("allows a batch-reserved needs-review session to queue for regrading", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "review-retry.md");
     await writeFile(source, "# Report\n", "utf8");
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "复核学生",
-      studentNumber: "20260099",
-      originalPath: source,
-      originalFilename: "review-retry.md",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "review-retry.md", { studentName: "复核学生", studentNumber: "20260099" });
     await service.lockSubmissionForGrading(session.id);
     await service.setGradingStatus(session.id, "needs_review");
 
@@ -679,18 +462,10 @@ describe("GradingSessionService", () => {
   });
 
   it("restores persisted sessions without recreating them", async () => {
-    const { root, rubrics, assignment, frozen, service } = await setup();
+    const { root, rubrics, service, submit } = await setup();
     const source = path.join(root, "report.pdf");
     await writeFile(source, Buffer.from("%PDF-1.7 synthetic"));
-    const created = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "report.pdf",
-      autoStartAfterConversion: true,
-    });
+    const created = await submit(source, "report.pdf", { autoStartAfterConversion: true });
     expect(created.conversionStatus).toBe("queued");
     service.close();
 
@@ -704,18 +479,10 @@ describe("GradingSessionService", () => {
   });
 
   it("persists structured conversion failures and clears them on a permitted retry", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.pdf");
     await writeFile(source, Buffer.from("%PDF-1.7 synthetic"));
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "Student",
-      studentNumber: "20260009",
-      originalPath: source,
-      originalFilename: "report.pdf",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "report.pdf", { studentName: "Student", studentNumber: "20260009" });
 
     await service.beginConversionAttempt(session.id);
     const waiting = await service.recordConversionFailure(session.id, {
@@ -751,18 +518,10 @@ describe("GradingSessionService", () => {
   });
 
   it("does not permit retrying a locally rejected conversion result", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const source = path.join(root, "report.pdf");
     await writeFile(source, Buffer.from("%PDF-1.7 synthetic"));
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "Student",
-      studentNumber: "20260010",
-      originalPath: source,
-      originalFilename: "report.pdf",
-      autoStartAfterConversion: false,
-    });
+    const session = await submit(source, "report.pdf", { studentName: "Student", studentNumber: "20260010" });
     await service.beginConversionAttempt(session.id);
     await service.recordConversionFailure(session.id, {
       status: "result_rejected",
@@ -778,10 +537,7 @@ describe("GradingSessionService", () => {
   });
 
   it("migrates pre-title session rows without losing existing control state", async () => {
-    const root = await mkdtemp(
-      path.join(os.tmpdir(), "grading-session-migration-"),
-    );
-    roots.push(root);
+    const root = await tempDir("grading-session-migration-");
     const rubrics = new RubricService(root);
     const database = new Database(path.join(root, "grading.sqlite"));
     database.exec(`CREATE TABLE grading_sessions (
@@ -827,21 +583,12 @@ describe("GradingSessionService", () => {
   });
 
   it("imports direct image submissions without a document converter and preserves the original asset", async () => {
-    const { root, assignment, frozen, service } = await setup();
+    const { root, service, submit } = await setup();
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6]);
     const source = path.join(root, "diagram.png");
     await writeFile(source, pngBytes);
 
-    const session = await service.createSession({
-      assignmentId: assignment.id,
-      rubricVersion: frozen.version,
-      studentName: "张晓明",
-      studentNumber: "20260001",
-      originalPath: source,
-      originalFilename: "20260001_张晓明_电路图.png",
-      autoStartAfterConversion: true,
-      converterAvailable: false,
-    });
+    const session = await submit(source, "20260001_张晓明_电路图.png", { autoStartAfterConversion: true, converterAvailable: false });
 
     expect(session).toMatchObject({
       conversionStatus: "ready",

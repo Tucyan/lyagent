@@ -1,14 +1,13 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { useTempDirs } from "./support/workspace.js";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GradingBatchUploadService } from "../src/services/grading-batch-upload-service.js";
 import { StudentIdentityError } from "../src/services/student-identity-service.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 function dependencies() {
   const sessions = new Map<string, any>();
@@ -57,10 +56,30 @@ function dependencies() {
   };
 }
 
+function createDraft(
+  service: GradingBatchUploadService, title: string,
+  filenames = ["20260001_张晓明_原报告.md"], concurrency = 1,
+) {
+  return service.createUpload({
+    title, assignmentId: "11111111-1111-4111-8111-111111111111", rubricVersion: 1, concurrency,
+    items: filenames.map(filename => ({ filename })),
+  });
+}
+
+async function processOriginal(service: GradingBatchUploadService, draft: Awaited<ReturnType<typeof createDraft>>) {
+  const original = draft.items[0]!;
+  await service.storeItemFile(draft.id, original.id, {
+    filename: original.filename,
+    bytes: new TextEncoder().encode("# 原报告\n"),
+    assets: [],
+  });
+  await service.processItem(draft.id, original.id);
+  return original;
+}
+
 describe("GradingBatchUploadService", () => {
   it("applies the replacement cleanup migration to an existing upload database", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-migration-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-migration-");
     const deps = dependencies();
     const initial = new GradingBatchUploadService(root, deps.value);
     initial.close();
@@ -80,9 +99,8 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("refuses traversal identifiers in persisted replacement cleanup records", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-journal-root-"));
-    const outside = await mkdtemp(path.join(os.tmpdir(), "batch-upload-journal-outside-"));
-    roots.push(root, outside);
+    const root = await tempDir("batch-upload-journal-root-");
+    const outside = await tempDir("batch-upload-journal-outside-");
     const deps = dependencies();
     const initial = new GradingBatchUploadService(root, deps.value);
     initial.close();
@@ -109,20 +127,10 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("persists partial progress, filters shared assets, resumes identity, and commits idempotently", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-");
     const deps = dependencies();
     let service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "一班报告",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 2,
-      items: [
-        { filename: "20260001_张晓明_共享图片报告.md" },
-        { filename: "unknown-report.md" },
-      ],
-    });
+    const draft = await createDraft(service, "一班报告", ["20260001_张晓明_共享图片报告.md", "unknown-report.md"], 2);
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     await service.storeItemFile(draft.id, draft.items[0]!.id, {
       filename: draft.items[0]!.filename,
@@ -166,17 +174,10 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("keeps created sessions when an upload draft is cancelled", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-cancel-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-cancel-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "取消草稿",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_报告.md" }, { filename: "pending.md" }],
-    });
+    const draft = await createDraft(service, "取消草稿", ["20260001_张晓明_报告.md", "pending.md"]);
     await service.storeItemFile(draft.id, draft.items[0]!.id, {
       filename: draft.items[0]!.filename,
       bytes: new TextEncoder().encode("# 报告"),
@@ -192,20 +193,10 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("marks only the report with a missing shared asset as failed", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-missing-asset-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-missing-asset-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "共享附件",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [
-        { filename: "20260001_张晓明_报告.md" },
-        { filename: "20260002_李华_报告.md" },
-      ],
-    });
+    const draft = await createDraft(service, "共享附件", ["20260001_张晓明_报告.md", "20260002_李华_报告.md"]);
     const first = await service.storeItemFile(draft.id, draft.items[0]!.id, {
       filename: draft.items[0]!.filename,
       bytes: new TextEncoder().encode("![缺失](assets/missing.png)"),
@@ -226,24 +217,11 @@ describe("GradingBatchUploadService", () => {
     ["20260001_张晓明_新报告.md", "![缺失](assets/missing.png)\n", "SUBMISSION_ASSET_MISSING"],
     ["20260001_张晓明_损坏报告.pdf", "incomplete PDF export", "SUBMISSION_CONTENT_MISMATCH"],
   ])("preserves a ready item when replacement %s is invalid", async (filename, content, code) => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-invalid-replacement-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-invalid-replacement-");
     const deps = dependencies();
     let service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "无效替换",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "无效替换");
+    const original = await processOriginal(service, draft);
     const ready = (await service.getUpload(draft.id)).items[0]!;
     const reportPath = path.join(root, "batch-uploads", draft.id, original.id, "report.md");
 
@@ -264,24 +242,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("replaces a ready item only after the new report and attachments validate", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-valid-replacement-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-valid-replacement-");
     const deps = dependencies();
     let service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "有效替换",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "有效替换");
+    const original = await processOriginal(service, draft);
     const oldSessionId = (await service.getUpload(draft.id)).items[0]!.sessionId!;
     const attachment = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -311,24 +276,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("keeps the committed session snapshot stable when replacement starts during batch creation", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-commit-replacement-race-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-commit-replacement-race-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "提交替换并发",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "提交替换并发");
+    const original = await processOriginal(service, draft);
     const ready = (await service.getUpload(draft.id)).items[0]!;
 
     let releaseBatchCreation!: () => void;
@@ -376,24 +328,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("makes a commit wait for an in-flight replacement and then rejects its pending item", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-replacement-commit-race-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-replacement-commit-race-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "替换提交并发",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "替换提交并发");
+    const original = await processOriginal(service, draft);
 
     const filesystem = (service as any).filesystem;
     const writeBytes = filesystem.writeBytes.bind(filesystem) as (relativePath: string, bytes: Uint8Array) => Promise<void>;
@@ -433,20 +372,10 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("continues processing different upload items concurrently", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-independent-items-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-independent-items-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "独立处理",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 2,
-      items: [
-        { filename: "20260001_张晓明_第一份.md" },
-        { filename: "20260002_李华_第二份.md" },
-      ],
-    });
+    const draft = await createDraft(service, "独立处理", ["20260001_张晓明_第一份.md", "20260002_李华_第二份.md"], 2);
     for (const item of draft.items) {
       await service.storeItemFile(draft.id, item.id, {
         filename: item.filename,
@@ -486,24 +415,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("serializes replacement with an in-flight item processor and processes only the new report", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-replacement-race-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-replacement-race-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "并发替换",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "并发替换");
+    const original = await processOriginal(service, draft);
     const previous = (await service.getUpload(draft.id)).items[0]!;
     const previousSession = deps.sessions.get(previous.sessionId!)!;
     previousSession.conversionStatus = "queued";
@@ -553,24 +469,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("keeps the replacement pending and recovers partial old-session deletion after restart", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-delete-failure-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-delete-failure-");
     const deps = dependencies();
     let service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "删除会话失败",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await service.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await service.processItem(draft.id, original.id);
+    const draft = await createDraft(service, "删除会话失败");
+    const original = await processOriginal(service, draft);
     const ready = (await service.getUpload(draft.id)).items[0]!;
     const oldSessionId = ready.sessionId!;
     let deletionCalls = 0;
@@ -617,24 +520,11 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("persists backup cleanup after a removal failure and clears it on recovery", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-backup-recovery-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-backup-recovery-");
     const deps = dependencies();
     const baseService = new GradingBatchUploadService(root, deps.value);
-    const draft = await baseService.createUpload({
-      title: "备份清理恢复",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_原报告.md" }],
-    });
-    const original = draft.items[0]!;
-    await baseService.storeItemFile(draft.id, original.id, {
-      filename: original.filename,
-      bytes: new TextEncoder().encode("# 原报告\n"),
-      assets: [],
-    });
-    await baseService.processItem(draft.id, original.id);
+    const draft = await createDraft(baseService, "备份清理恢复");
+    const original = await processOriginal(baseService, draft);
     baseService.close();
 
     let failedBackupRemoval = false;
@@ -671,17 +561,10 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("retries a failed title without recreating the session", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-title-retry-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-title-retry-");
     const deps = dependencies();
     const service = new GradingBatchUploadService(root, deps.value);
-    const draft = await service.createUpload({
-      title: "名称重试",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "20260001_张晓明_报告.md" }],
-    });
+    const draft = await createDraft(service, "名称重试", ["20260001_张晓明_报告.md"]);
     await service.storeItemFile(draft.id, draft.items[0]!.id, {
       filename: draft.items[0]!.filename,
       bytes: new TextEncoder().encode("# 报告"),
@@ -702,8 +585,7 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("extracts student identity from report body when filename has no identity", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-body-identity-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-body-identity-");
     const deps = dependencies();
     const resolveIdentity = vi.fn(async (input: { studentName: string; studentNumber: string; filename: string; bodyExcerpt?: string }) => {
       if (input.bodyExcerpt?.includes("20240099")) {
@@ -717,13 +599,7 @@ describe("GradingBatchUploadService", () => {
       resolveIdentity,
       extractBodyText,
     });
-    const draft = await service.createUpload({
-      title: "正文身份识别",
-      assignmentId: "11111111-1111-4111-8111-111111111111",
-      rubricVersion: 1,
-      concurrency: 1,
-      items: [{ filename: "论文终稿.md" }],
-    });
+    const draft = await createDraft(service, "正文身份识别", ["论文终稿.md"]);
     await service.storeItemFile(draft.id, draft.items[0]!.id, {
       filename: "论文终稿.md",
       bytes: new TextEncoder().encode("# 课程论文\n姓名：陈七\n学号：20240099\n"),
@@ -740,22 +616,12 @@ describe("GradingBatchUploadService", () => {
   });
 
   it("rejects duplicate student numbers until a replacement report supplies the correct identity", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "batch-upload-dup-student-"));
-    roots.push(root);
+    const root = await tempDir("batch-upload-dup-student-");
     const deps = dependencies();
     const createBatchSpy = vi.spyOn(deps.value, "createBatch");
     const service = new GradingBatchUploadService(root, deps.value);
     try {
-      const draft = await service.createUpload({
-        title: "重复学号草稿",
-        assignmentId: "11111111-1111-4111-8111-111111111111",
-        rubricVersion: 1,
-        concurrency: 2,
-        items: [
-          { filename: "20260001_张晓明_a.md" },
-          { filename: "20260001_张明_b.md" },
-        ],
-      });
+      const draft = await createDraft(service, "重复学号草稿", ["20260001_张晓明_a.md", "20260001_张明_b.md"], 2);
       for (const item of draft.items) {
         await service.storeItemFile(draft.id, item.id, {
           filename: item.filename,

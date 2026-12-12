@@ -1,29 +1,14 @@
 // @vitest-environment happy-dom
 import { act, createElement, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { describe, expect, it } from "vitest";
 import type { AnyRubricLike } from "../src/schemas/rubric-engine.js";
 import { DecisionEditor } from "../web/src/components/grading/DecisionPanels.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-});
-
-function setupDom() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-}
+const page = useTestPage();
 
 describe("DecisionEditor rubric-aware controls", () => {
   it("syncs selectedLevelId on cross-band score edits and previews live total", async () => {
-    setupDom();
     const rubric: AnyRubricLike = {
       schemaVersion: "1.0",
       mode: "additive",
@@ -68,26 +53,25 @@ describe("DecisionEditor rubric-aware controls", () => {
     }
 
     await act(async () => {
-      root.render(createElement(Harness));
+      page.render(createElement(Harness));
     });
 
-    expect(container.textContent).toContain("预计总分：8 / 20");
+    expect(page.container.textContent).toContain("预计总分：8 / 20");
     // Click high level chip (maxScore 20)
-    const highButton = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent?.includes("10–20"));
+    const highButton = Array.from(page.container.querySelectorAll("button")).find((btn) => btn.textContent?.includes("10–20"));
     expect(highButton).toBeTruthy();
     await act(async () => {
       highButton!.click();
     });
 
-    expect(container.textContent).toContain("预计总分：20 / 20");
-    expect(container.textContent).toContain("+12 分");
+    expect(page.container.textContent).toContain("预计总分：20 / 20");
+    expect(page.container.textContent).toContain("+12 分");
     const updatedCriterion = (latest.criteria as Array<Record<string, unknown>>)[0]!;
     expect(updatedCriterion.score).toBe(20);
     expect(updatedCriterion.selectedLevelId).toBe("high");
   });
 
   it("links fixed and per-occurrence deduction controls with triggered checkbox and occurrence stepper", async () => {
-    setupDom();
     const rubric: AnyRubricLike = {
       schemaVersion: "1.0",
       mode: "deductive",
@@ -125,10 +109,10 @@ describe("DecisionEditor rubric-aware controls", () => {
     }
 
     await act(async () => {
-      root.render(createElement(Harness));
+      page.render(createElement(Harness));
     });
 
-    const checkboxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const checkboxes = page.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(checkboxes).toHaveLength(2);
 
     // Trigger fixed deduction -> auto-fills 5
@@ -136,7 +120,7 @@ describe("DecisionEditor rubric-aware controls", () => {
       checkboxes[0]!.click();
     });
     expect((latest.deductions as Array<Record<string, unknown>>)[0]!.deduction).toBe(5);
-    expect(container.textContent).toContain("预计总分：15 / 20");
+    expect(page.container.textContent).toContain("预计总分：15 / 20");
 
     // Trigger per-occurrence -> auto-fills 1 * 2 = 2, then increment to 2 * 2 = 4
     await act(async () => {
@@ -145,20 +129,20 @@ describe("DecisionEditor rubric-aware controls", () => {
     expect((latest.deductions as Array<Record<string, unknown>>)[1]!.deduction).toBe(2);
     expect((latest.deductions as Array<Record<string, unknown>>)[1]!.occurrences).toBe(1);
 
-    const plusBtn = container.querySelector<HTMLButtonElement>('button[aria-label="增加次数"]');
+    const plusBtn = page.container.querySelector<HTMLButtonElement>('button[aria-label="增加次数"]');
     expect(plusBtn).toBeTruthy();
     await act(async () => {
       plusBtn!.click();
     });
     expect((latest.deductions as Array<Record<string, unknown>>)[1]!.deduction).toBe(4);
     expect((latest.deductions as Array<Record<string, unknown>>)[1]!.occurrences).toBe(2);
-    expect(container.textContent).toContain("预计总分：11 / 20");
+    expect(page.container.textContent).toContain("预计总分：11 / 20");
 
     // Untrigger fixed deduction -> resets to 0
     await act(async () => {
       checkboxes[0]!.click();
     });
     expect((latest.deductions as Array<Record<string, unknown>>)[0]!.deduction).toBe(0);
-    expect(container.textContent).toContain("预计总分：16 / 20");
+    expect(page.container.textContent).toContain("预计总分：16 / 20");
   });
 });

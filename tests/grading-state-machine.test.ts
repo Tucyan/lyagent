@@ -1,15 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   GradingBatchConflictError,
   GradingBatchService,
   type BatchSessionSummary,
 } from "../src/services/grading-batch-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 function sessions(count = 30): BatchSessionSummary[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -33,8 +32,7 @@ async function setup(
     updatedAt: string;
   } | undefined> = async () => undefined,
 ) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-state-"));
-  roots.push(root);
+  const root = await tempDir("grading-batch-state-");
   let current = now;
   const known = new Map(sessions().map((session) => [session.id, session]));
   const database = new Database(path.join(root, "grading.sqlite"));
@@ -58,10 +56,6 @@ async function setup(
     setNow(value: string) { current = value; },
   };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("GradingBatchService state machine", () => {
   it("enriches batch jobs with the current score, confidence, and review reasons", async () => {

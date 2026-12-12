@@ -1,8 +1,8 @@
+import { useTempDirs } from "./support/workspace.js";
 import net from "node:net";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   APP_RESTART_EXIT_CODE,
   PortReservation,
@@ -12,8 +12,7 @@ import {
   type LauncherChild,
 } from "../src/launcher/supervisor.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 describe("launcher ports and runtime descriptor", () => {
   it("reserves the first actually bindable loopback port until released", async () => {
@@ -29,8 +28,7 @@ describe("launcher ports and runtime descriptor", () => {
   });
 
   it("accepts only current-owner, healthy, loopback descriptors", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "launcher-descriptor-"));
-    roots.push(root);
+    const root = await tempDir("launcher-descriptor-");
     const file = path.join(root, "runtime.json");
     const owner = "11111111-1111-4111-8111-111111111111";
     const valid = descriptorFor({ workspaceHash: "a".repeat(64), ownerToken: owner, pid: 123, appPort: 3002, startedAt: new Date().toISOString() });

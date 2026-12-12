@@ -1,17 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { useTempDirs } from "./support/workspace.js";
+import { expect, it, vi } from "vitest";
 import { createServer } from "../src/api/server.js";
 import { ModelConfigService } from "../src/services/model-config-service.js";
 import { loadAppConfig } from "../src/config/app-config.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 async function fixture(fetchImpl = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: "configuration_ok", arguments: "{}" } }] } }] }), { status: 200 }))) {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-model-api-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-model-api-");
   const keys = new Map<string, string>();
   const service = new ModelConfigService({
     workspaceRoot,
@@ -175,8 +171,7 @@ it("tests vision endpoints with an image while keeping tool calls broadly OpenAI
 });
 
 it("rolls back credential changes when non-secret config persistence fails", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-model-api-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-model-api-");
   const keys = new Map([["existing", "old-secret"]]);
   const service = new ModelConfigService({
     workspaceRoot,
@@ -248,8 +243,7 @@ it("acknowledges a saved configuration before requesting a supervised restart", 
 });
 
 it("restores earlier provider keys when a later credential write fails", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-model-api-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-model-api-");
   const keys = new Map([["primary", "old-primary"], ["vision", "old-vision"]]);
   let failVisionOnce = true;
   const service = new ModelConfigService({
@@ -276,8 +270,7 @@ it("restores earlier provider keys when a later credential write fails", async (
 });
 
 it("serializes concurrent saves across validation, credentials, and config commit", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-model-api-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-model-api-");
   const keys = new Map<string, string>();
   let active = 0;
   let maxActive = 0;

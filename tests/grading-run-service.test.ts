@@ -1,27 +1,22 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PiAssignmentGrader } from "../src/agents/assignment-grader/agent.js";
 import { GradingResultService } from "../src/services/grading-result-service.js";
 import { GradingRunService } from "../src/services/grading-run-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
-import { RubricService } from "../src/services/rubric-service.js";
 import { KnowledgeAccessError } from "../src/services/knowledge-service.js";
 import { GradingResultValidationError } from "../src/schemas/grading.js";
 import { AgentExecutionLimitError } from "../src/core/agent-execution-budget.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function setup() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-run-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const assignment = await rubrics.createAssignment({ courseId: "11111111-1111-4111-8111-111111111111", title: "报告", totalScore: 100, requirements: "评分", sources: [] });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, { schemaVersion: "1.0", mode: "deductive", totalScore: 100, overlapGroups: [], rules: [{ id: "missing", name: "缺失", condition: "缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true }] });
-  await rubrics.freeze(assignment.id, 1, []);
+  const root = await tempDir("grading-run-");
+  const { rubrics, assignment } = await freezeDeductiveRubric(root);
   const sessions = new GradingSessionService(root, rubrics);
   async function createSession(studentNumber: string, lock = true) {
     const source = path.join(root, `${studentNumber}.md`);
@@ -32,10 +27,6 @@ async function setup() {
   }
   return { root, sessions, results: new GradingResultService(root, sessions, rubrics), createSession };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("GradingRunService", () => {
   it("explains how to proceed when a teacher question is requested before grading starts", async () => {

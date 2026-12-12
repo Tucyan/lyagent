@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ConversionTaskFailedError,
   ConversionTaskMissingError,
@@ -12,43 +13,17 @@ import {
   type DocumentConversionClient,
 } from "../src/services/document-conversion-client.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
-import { RubricService } from "../src/services/rubric-service.js";
 import {
   SubmissionConversionService,
 } from "../src/services/submission-conversion-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function setup(autoStart = false) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "submission-conversion-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const assignment = await rubrics.createAssignment({
-    courseId: "11111111-1111-4111-8111-111111111111",
-    title: "报告",
-    totalScore: 100,
-    requirements: "评分",
-    sources: [],
+  const root = await tempDir("submission-conversion-");
+  const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
+    deduction: 10,
   });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, {
-    schemaVersion: "1.0",
-    mode: "deductive",
-    totalScore: 100,
-    overlapGroups: [],
-    rules: [
-      {
-        id: "missing",
-        name: "缺失",
-        condition: "缺失",
-        deduction: 10,
-        maxDeduction: 10,
-        occurrence: "once",
-        evidenceRequired: true,
-      },
-    ],
-  });
-  const frozen = await rubrics.freeze(assignment.id, 1, []);
   const source = path.join(root, "report.pdf");
   await writeFile(source, Buffer.from("%PDF-1.7 synthetic"));
   const sessions = new GradingSessionService(root, rubrics);
@@ -63,12 +38,6 @@ async function setup(autoStart = false) {
   });
   return { root, rubrics, sessions, session };
 }
-
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
 
 function resultZip() {
   return {

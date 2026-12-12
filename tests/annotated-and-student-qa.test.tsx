@@ -2,25 +2,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { describe, expect, it, vi } from "vitest";
 import { AnnotatedSubmissionViewer } from "../web/src/components/grading/AnnotatedSubmissionViewer.js";
 import { StudentQaPage } from "../web-student/src/pages/StudentQaPage.js";
 
-let root: Root | undefined;
-let container: HTMLDivElement | undefined;
-
-afterEach(async () => {
-  if (root) await act(async () => root!.unmount());
-  root = undefined;
-  container?.remove();
-  container = undefined;
-  vi.unstubAllGlobals();
-});
+const page = useTestPage();
 
 describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
   it("renders headings, lists, code blocks, blockquotes, tables, and evidence highlights without grid collapse", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const markdown = [
       "# 实验一报告",
       "",
@@ -42,11 +32,8 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       "- 第二项分析",
     ].join("\n");
 
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     await act(async () => {
-      root!.render(
+      page.render(
         createElement(AnnotatedSubmissionViewer, {
           sessionId: "s-1",
           markdown,
@@ -64,7 +51,7 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       );
     });
 
-    const doc = container.querySelector(".annotated-markdown-body")!;
+    const doc = page.container.querySelector(".annotated-markdown-body")!;
     expect(doc.querySelector("h1.annotated-md-block")?.textContent).toBe("实验一报告");
     const pre = doc.querySelector("pre.annotated-md-block")!;
     expect(pre).not.toBeNull();
@@ -80,7 +67,6 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
   });
 
   it("keeps student search unavailable until confirmed by the current course", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let confirm!: (response: Response) => void;
     const quota = new Promise<Response>((resolve) => { confirm = resolve; });
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -88,21 +74,17 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       if (String(input).endsWith("/tree")) return Response.json({ documents: [] });
       return Response.json({ sessions: [] });
     });
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root!.render(createElement(StudentQaPage, { courseId: "c-1", courseName: "合成课程" })));
-    const toggle = container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
+    await act(async () => page.render(createElement(StudentQaPage, { courseId: "c-1", courseName: "合成课程" })));
+    const toggle = page.container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
     expect(toggle.disabled).toBe(true);
     expect(toggle.checked).toBe(false);
-    expect(container.textContent).not.toContain("可使用网络补充");
+    expect(page.container.textContent).not.toContain("可使用网络补充");
     await act(async () => confirm(Response.json({ role: "teacher", modelConfigured: true, webSearchAvailable: true, quota: {} })));
     expect(toggle.disabled).toBe(false);
     expect(toggle.checked).toBe(true);
   });
 
   it("upserts a brand-new student QA session into the sidebar on final and session_title even if list refresh returns 500", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let streamController!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({ start: (controller) => { streamController = controller; } });
     let listCalls = 0;
@@ -144,20 +126,17 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       }),
     );
 
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     await act(async () => {
-      root!.render(createElement(StudentQaPage, { courseId: "c-1", courseName: "操作系统" }));
+      page.render(createElement(StudentQaPage, { courseId: "c-1", courseName: "操作系统" }));
     });
 
-    const textarea = container.querySelector<HTMLTextAreaElement>("textarea")!;
-    expect(container.querySelector(".web-search-toggle")?.textContent).toContain("联网不可用");
+    const textarea = page.container.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(page.container.querySelector(".web-search-toggle")?.textContent).toContain("联网不可用");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "请解释进程和线程的区别");
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const sendBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "发送")!;
+    const sendBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "发送")!;
     await act(async () => sendBtn.click());
 
     await act(async () => {
@@ -182,34 +161,26 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       streamController.close();
     });
 
-    const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+    const sidebarTexts = [...page.container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
     expect(sidebarTexts).toContain("进程与线程对比");
   });
 
   it("renders inline and block LaTeX formulas via KaTeX in AnnotatedSubmissionViewer", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     await act(async () => {
-      root!.render(
+      page.render(
         createElement(AnnotatedSubmissionViewer, {
           sessionId: "s-latex",
           markdown: "内联公式 $x^2 + y^2 = z^2$ 与块级公式：\n\n$$\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n$$\n",
         }),
       );
     });
-    expect(container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(2);
-    expect(container.querySelector(".katex-display")).not.toBeNull();
+    expect(page.container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(2);
+    expect(page.container.querySelector(".katex-display")).not.toBeNull();
   });
 
   it("preserves line numbers and highlights standalone display equations as grading evidence", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     await act(async () => {
-      root!.render(
+      page.render(
         createElement(AnnotatedSubmissionViewer, {
           sessionId: "s-latex-jump",
           markdown: [
@@ -234,7 +205,7 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
         }),
       );
     });
-    const highlighted = container.querySelector<HTMLElement>(".math-block-wrapper.annotated-md-block.is-highlighted");
+    const highlighted = page.container.querySelector<HTMLElement>(".math-block-wrapper.annotated-md-block.is-highlighted");
     expect(highlighted).not.toBeNull();
     expect(highlighted?.getAttribute("data-line")).toBe("3");
     expect(highlighted?.getAttribute("data-end-line")).toBe("5");
@@ -242,7 +213,6 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
   });
 
   it("ignores stale course session refreshes when switching courses in StudentQaPage", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let resolveCourseASessions!: (res: Response) => void;
     const courseASessionsPending = new Promise<Response>((resolve) => { resolveCourseASessions = resolve; });
 
@@ -269,26 +239,22 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       }),
     );
 
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     await act(async () => {
-      root!.render(createElement(StudentQaPage, { courseId: "c-a", courseName: "课程A" }));
+      page.render(createElement(StudentQaPage, { courseId: "c-a", courseName: "课程A" }));
     });
     await act(async () => {
-      root!.render(createElement(StudentQaPage, { courseId: "c-b", courseName: "课程B" }));
+      page.render(createElement(StudentQaPage, { courseId: "c-b", courseName: "课程B" }));
     });
     await act(async () => {
       resolveCourseASessions(Response.json({ sessions: [{ id: "sa-stale", releaseId: "ra-1", summary: "课程A陈旧会话", updatedAt: "2026-11-30T12:00:00Z" }] }));
     });
 
-    const sidebarTexts = [...container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
+    const sidebarTexts = [...page.container.querySelectorAll(".chat-sidebar .session-link-text")].map((el) => el.textContent);
     expect(sidebarTexts).toContain("课程B专属会话");
     expect(sidebarTexts).not.toContain("课程A陈旧会话");
   });
 
   it("scopes student citations to saved evidence, rejects legacy preview and drops a switched session's response", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let resolveSource!: (response: Response) => void;
     const pendingSource = new Promise<Response>((resolve) => { resolveSource = resolve; });
     const base = "/api/student/courses/citations";
@@ -311,19 +277,16 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       throw new Error(`Unexpected student API call: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root!.render(createElement(StudentQaPage, { courseId: "citations", courseName: "课程" })));
-    await act(async () => container!.querySelector<HTMLButtonElement>(".citation")!.click());
+    await act(async () => page.render(createElement(StudentQaPage, { courseId: "citations", courseName: "课程" })));
+    await act(async () => page.container.querySelector<HTMLButtonElement>(".citation")!.click());
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining("citationSourceId=source-123"));
-    await act(async () => container!.querySelector<HTMLButtonElement>('button[title="旧会话"]')!.click());
+    await act(async () => page.container.querySelector<HTMLButtonElement>('button[title="旧会话"]')!.click());
     await act(async () => resolveSource(Response.json({ content: "晚到旧会话原文" })));
-    expect(container.querySelector(".source-drawer")).toBeNull();
-    await act(async () => container!.querySelector<HTMLButtonElement>('button[title="已删除会话"]')!.click());
-    expect(container.querySelector(".student-error-banner")?.textContent).toBe("答疑会话不存在");
-    await act(async () => container!.querySelector<HTMLButtonElement>(".citation")!.click());
-    expect(container.querySelector('.student-error-banner[role="status"]')?.textContent).toBe("旧引用的资料版本无法核实");
-    expect(container.querySelector(".source-drawer")).toBeNull();
+    expect(page.container.querySelector(".source-drawer")).toBeNull();
+    await act(async () => page.container.querySelector<HTMLButtonElement>('button[title="已删除会话"]')!.click());
+    expect(page.container.querySelector(".student-error-banner")?.textContent).toBe("答疑会话不存在");
+    await act(async () => page.container.querySelector<HTMLButtonElement>(".citation")!.click());
+    expect(page.container.querySelector('.student-error-banner[role="status"]')?.textContent).toBe("旧引用的资料版本无法核实");
+    expect(page.container.querySelector(".source-drawer")).toBeNull();
   });
 });

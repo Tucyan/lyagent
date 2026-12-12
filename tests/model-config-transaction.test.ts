@@ -1,20 +1,18 @@
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { loadAppConfig, saveAppConfig, type AppConfig } from "../src/config/app-config.js";
 import { defaultSecretRoot, FileCredentialStore, type SecretProtector } from "../src/config/credential-store.js";
 import { ModelConfigService } from "../src/services/model-config-service.js";
 import { modelConfigMutexName, withModelConfigLock } from "../src/config/model-config-lock.js";
 import { resolveWorkspaceIdentity } from "../src/config/workspace-identity.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 const protector: SecretProtector = {
   protect: async (value) => Buffer.concat([Buffer.from("encrypted:"), value]),
   unprotect: async (value) => value.subarray("encrypted:".length),
 };
-
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
 function config(modelId: string): AppConfig {
   return {
@@ -25,9 +23,8 @@ function config(modelId: string): AppConfig {
 }
 
 async function setup() {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-transaction-"));
-  const secretRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-transaction-secrets-"));
-  roots.push(workspaceRoot, secretRoot);
+  const workspaceRoot = await tempDir("course-agent-transaction-");
+  const secretRoot = await tempDir("course-agent-transaction-secrets-");
   const credentials = new FileCredentialStore(secretRoot, protector);
   await saveAppConfig(workspaceRoot, config("old-model"));
   await credentials.setApiKey("shared", "old-key");
@@ -64,9 +61,8 @@ describe("model configuration transaction recovery", () => {
   });
 
   it("preserves a legacy DeepSeek credential when changing provider fails", async () => {
-    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-transaction-"));
-    const secretRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-transaction-secrets-"));
-    roots.push(workspaceRoot, secretRoot);
+    const workspaceRoot = await tempDir("course-agent-transaction-");
+    const secretRoot = await tempDir("course-agent-transaction-secrets-");
     await mkdir(path.join(workspaceRoot, "config"), { recursive: true });
     await writeFile(path.join(workspaceRoot, "config", "app.json"), JSON.stringify({ deepseekApiKey: "legacy-key" }), "utf8");
     const credentials = new FileCredentialStore(secretRoot, protector);
@@ -105,10 +101,9 @@ it("serializes model transactions across two service instances", async () => {
 });
 
 it("keeps endpoint and key snapshots paired across different workspaces", async () => {
-  const localAppData = await mkdtemp(path.join(os.tmpdir(), "course-agent-local-app-data-"));
-  const workspaceA = await mkdtemp(path.join(os.tmpdir(), "course-agent-workspace-a-"));
-  const workspaceB = await mkdtemp(path.join(os.tmpdir(), "course-agent-workspace-b-"));
-  roots.push(localAppData, workspaceA, workspaceB);
+  const localAppData = await tempDir("course-agent-local-app-data-");
+  const workspaceA = await tempDir("course-agent-workspace-a-");
+  const workspaceB = await tempDir("course-agent-workspace-b-");
   const create = async (workspaceRoot: string) => {
     const identity = await resolveWorkspaceIdentity(workspaceRoot);
     const credentials = new FileCredentialStore(defaultSecretRoot(identity.hash, localAppData), protector);
@@ -125,8 +120,7 @@ it("keeps endpoint and key snapshots paired across different workspaces", async 
 });
 
 it("derives a machine-global mutex name from the canonical workspace identity", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-lock-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-lock-");
   const identity = await resolveWorkspaceIdentity(workspaceRoot);
   await expect(modelConfigMutexName(workspaceRoot)).resolves.toBe(`Global\\CourseAgent.ModelConfig.${identity.hash}`);
   await expect(modelConfigMutexName(workspaceRoot)).resolves.toMatch(/^Global\\CourseAgent\.ModelConfig\.[a-f0-9]{64}$/u);
@@ -190,8 +184,7 @@ it("tests an endpoint with the credential snapshot taken before a concurrent sav
 });
 
 it("serializes long operations through independent OS lock helpers", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-lock-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-lock-");
   let active = 0;
   let maxActive = 0;
   const completed: string[] = [];
@@ -217,8 +210,7 @@ it("serializes long operations through independent OS lock helpers", async () =>
 });
 
 it("bounds the wait for an OS lock held by another helper", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-lock-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-lock-");
   let release!: () => void;
   let started!: () => void;
   const entered = new Promise<void>((resolve) => { started = resolve; });
@@ -231,8 +223,7 @@ it("bounds the wait for an OS lock held by another helper", async () => {
 });
 
 it.runIf(process.platform === "win32")("invokes the fatal guard if the OS lock helper exits inside the critical section", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-lock-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-lock-");
   const fatal = new Error("fatal lock loss");
   await expect(withModelConfigLock(workspaceRoot, () => new Promise<never>(() => undefined), {
     helperAcquired: (pid) => { process.kill(pid); },
@@ -241,8 +232,7 @@ it.runIf(process.platform === "win32")("invokes the fatal guard if the OS lock h
 });
 
 it.runIf(process.platform === "win32")("acquires the model configuration mutex without inheriting PATH", async () => {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-lock-no-path-"));
-  roots.push(workspaceRoot);
+  const workspaceRoot = await tempDir("course-agent-lock-no-path-");
   const previousPath = process.env.Path;
   const previousUpperPath = process.env.PATH;
   delete process.env.Path;

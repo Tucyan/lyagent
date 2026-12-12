@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { describe, expect, it, vi } from "vitest";
 import { GradingBatchReviewPage } from "../web/src/pages/GradingBatchReviewPage.js";
 
 function makeBatch() {
@@ -131,18 +131,9 @@ function makeSession2() {
   };
 }
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
-});
+const page = useTestPage();
 
 async function mountBatchReview(saveFirst?: Promise<Response>) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.history.replaceState(null, "", "/grading/batches/review?batch=batch-1&session=session-1");
   const batch = makeBatch();
   const s1 = makeSession1();
@@ -160,30 +151,27 @@ async function mountBatchReview(saveFirst?: Promise<Response>) {
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(GradingBatchReviewPage)));
+  await act(async () => page.render(createElement(GradingBatchReviewPage)));
   return { fetchMock };
 }
 
 async function enterFullscreenReview() {
-  const enterBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "进入复核");
+  const enterBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "进入复核");
   expect(enterBtn).toBeDefined();
   await act(async () => enterBtn!.click());
-  expect(container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(true);
+  expect(page.container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(true);
 }
 
 describe("GradingBatchReviewPage progressive disclosure", () => {
   it("routes the batch navigation shortcut through the unsaved edit confirmation", async () => {
     await mountBatchReview();
     await enterFullscreenReview();
-    const edit = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "修改评分结果")!;
+    const edit = [...page.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "修改评分结果")!;
     await act(async () => edit.click());
     const shortcut = new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, cancelable: true });
     await act(async () => window.dispatchEvent(shortcut));
     expect(shortcut.defaultPrevented).toBe(true);
-    expect(container.querySelector('[role="dialog"]')?.textContent).toContain("放弃并切换");
+    expect(page.container.querySelector('[role="dialog"]')?.textContent).toContain("放弃并切换");
     expect(new URLSearchParams(window.location.search).get("session")).toBe("session-1");
   });
 
@@ -192,9 +180,9 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     const saveFirst = new Promise<Response>((resolve) => { finishSave = resolve; });
     const { fetchMock } = await mountBatchReview(saveFirst);
     await enterFullscreenReview();
-    const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
+    const button = (label: string) => [...page.container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
     await act(async () => button("修改评分结果").click());
-    const note = container.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")!;
+    const note = page.container.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "人工修订备注");
       note.dispatchEvent(new Event("input", { bubbles: true }));
@@ -204,30 +192,30 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
       expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/grading/sessions/session-1/draft" && init?.method === "PUT")).toBe(true);
       expect(button("退出全屏").disabled).toBe(true);
       expect(button("下一份").disabled).toBe(true);
-      expect(container.querySelector<HTMLFieldSetElement>(".grading-edit-section fieldset")?.disabled).toBe(true);
+      expect(page.container.querySelector<HTMLFieldSetElement>(".grading-edit-section fieldset")?.disabled).toBe(true);
       await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-      expect(container.querySelector('[role="dialog"]')).toBeNull();
+      expect(page.container.querySelector('[role="dialog"]')).toBeNull();
     } finally {
       await act(async () => finishSave(Response.json({})));
     }
-    expect(container.querySelector(".decision-editor")).toBeNull();
+    expect(page.container.querySelector(".decision-editor")).toBeNull();
     expect(button("退出全屏").disabled).toBe(false);
   });
 
   it("shows overview strip and full-width report before entering fullscreen review", async () => {
     await mountBatchReview();
 
-    expect(container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(false);
-    expect(container.querySelector(".batch-review-result")).toBeNull();
+    expect(page.container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(false);
+    expect(page.container.querySelector(".batch-review-result")).toBeNull();
 
-    const overview = container.querySelector(".grading-overview-strip");
+    const overview = page.container.querySelector(".grading-overview-strip");
     expect(overview).toBeTruthy();
     expect(overview!.textContent).toContain("16/20");
     expect(overview!.textContent).toContain("得分率 80%");
     expect(overview!.textContent).toContain("82%");
     expect(overview!.textContent).toContain("进入复核");
 
-    const originalLink = container.querySelector<HTMLAnchorElement>('.batch-review-report a[href="/api/grading/sessions/session-1/original"]');
+    const originalLink = page.container.querySelector<HTMLAnchorElement>('.batch-review-report a[href="/api/grading/sessions/session-1/original"]');
     expect(originalLink?.textContent).toContain("下载原始文件");
   });
 
@@ -235,7 +223,7 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await mountBatchReview();
     await enterFullscreenReview();
 
-    const resultPane = container.querySelector(".batch-review-result");
+    const resultPane = page.container.querySelector(".batch-review-result");
     expect(resultPane).toBeTruthy();
     expect(resultPane!.textContent).toContain("16/20");
     expect(resultPane!.textContent).toContain("82%");
@@ -293,29 +281,29 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await mountBatchReview();
     await enterFullscreenReview();
 
-    const breakdown = container.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure")!;
+    const breakdown = page.container.querySelector<HTMLDetailsElement>("details.grading-breakdown-disclosure")!;
     expect(breakdown.open).toBe(true);
-    const collapseBtn = container.querySelector<HTMLButtonElement>(".batch-review-result button.grading-breakdown-toggle-btn")!;
+    const collapseBtn = page.container.querySelector<HTMLButtonElement>(".batch-review-result button.grading-breakdown-toggle-btn")!;
     await act(async () => collapseBtn.click());
     expect(breakdown.querySelector<HTMLDetailsElement>("details.decision-item-details")!.open).toBe(false);
 
     // Click 修改评分结果 -> enters edit mode with DecisionEditor visible
-    const editBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果");
+    const editBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果");
     expect(editBtn).toBeDefined();
     await act(async () => editBtn!.click());
-    expect(container.querySelector(".decision-editor")).toBeTruthy();
+    expect(page.container.querySelector(".decision-editor")).toBeTruthy();
 
     // Cancel edit -> returns cleanly
-    const cancelBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "取消修改");
+    const cancelBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "取消修改");
     await act(async () => cancelBtn!.click());
-    expect(container.querySelector(".decision-editor")).toBeNull();
+    expect(page.container.querySelector(".decision-editor")).toBeNull();
 
     // Switch to session-2 (requiresReview: false) -> optional note collapsed, breakdown reset to expanded by default
-    const secondStudentBtn = [...container.querySelectorAll<HTMLButtonElement>(".batch-review-sidebar nav button")].find((btn) => btn.textContent?.includes("李四"));
+    const secondStudentBtn = [...page.container.querySelectorAll<HTMLButtonElement>(".batch-review-sidebar nav button")].find((btn) => btn.textContent?.includes("李四"));
     expect(secondStudentBtn).toBeDefined();
     await act(async () => secondStudentBtn!.click());
 
-    const resultPane = container.querySelector(".batch-review-result")!;
+    const resultPane = page.container.querySelector(".batch-review-result")!;
     expect(resultPane.textContent).toContain("19/20");
     expect(resultPane.textContent).toContain("96%");
     expect(resultPane.querySelector(".batch-review-note textarea")).toBeNull();
@@ -331,11 +319,11 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await mountBatchReview();
     await enterFullscreenReview();
 
-    const modeBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "批注模式");
+    const modeBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "批注模式");
     expect(modeBtn).toBeDefined();
     await act(async () => modeBtn!.click());
 
-    const viewer = container.querySelector(".annotated-submission");
+    const viewer = page.container.querySelector(".annotated-submission");
     expect(viewer).toBeTruthy();
     expect(viewer!.querySelector("h1")?.textContent).toBe("张三报告正文");
     const targetLine = viewer!.querySelector<HTMLElement>("[data-line='2']");
@@ -343,7 +331,7 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     const scrollSpy = vi.fn();
     targetLine!.scrollIntoView = scrollSpy;
 
-    const evidenceBtn = container.querySelector<HTMLButtonElement>("button.grading-evidence.is-clickable");
+    const evidenceBtn = page.container.querySelector<HTMLButtonElement>("button.grading-evidence.is-clickable");
     expect(evidenceBtn).toBeTruthy();
     await act(async () => evidenceBtn!.click());
 
@@ -352,22 +340,21 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     expect(scrollSpy).toHaveBeenCalled();
 
     // Stepping control is visible in annotation banner
-    expect(container.querySelector(".annotated-jump-banner")?.textContent).toContain("1/1");
+    expect(page.container.querySelector(".annotated-jump-banner")?.textContent).toContain("1/1");
   });
 
   it("shows batch review progress summary and supports quick-fill review note chips", async () => {
     await mountBatchReview();
     await enterFullscreenReview();
 
-    expect(container.querySelector(".batch-review-progress")?.textContent).toContain("已确认 0/2");
-    const chip = container.querySelector<HTMLButtonElement>(".grading-quick-note-chips button");
+    expect(page.container.querySelector(".batch-review-progress")?.textContent).toContain("已确认 0/2");
+    const chip = page.container.querySelector<HTMLButtonElement>(".grading-quick-note-chips button");
     expect(chip).toBeTruthy();
     await act(async () => chip!.click());
-    expect(container.querySelector<HTMLTextAreaElement>(".batch-review-note textarea")?.value.trim().length).toBeGreaterThan(0);
+    expect(page.container.querySelector<HTMLTextAreaElement>(".batch-review-note textarea")?.value.trim().length).toBeGreaterThan(0);
   });
 
   it("displays distinct auto-confirmed pill, compact confirmed row, and collapsed review checklist for auto-confirmed batch jobs", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     window.history.replaceState(null, "", "/grading/batches/review?batch=batch-1&session=session-2");
     const baseBatch = makeBatch();
     const batch = {
@@ -401,47 +388,44 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root.render(createElement(GradingBatchReviewPage)));
+    await act(async () => page.render(createElement(GradingBatchReviewPage)));
 
-    const sidebarAutoBadge = container.querySelector(".batch-review-mini-badge.is-auto-confirmed");
+    const sidebarAutoBadge = page.container.querySelector(".batch-review-mini-badge.is-auto-confirmed");
     expect(sidebarAutoBadge?.textContent).toBe("已自动确认");
-    expect(container.querySelector(".grading-overview-strip .grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
-    expect(container.querySelector<HTMLAnchorElement>('.grading-overview-strip a[href="/api/grading/sessions/session-2/export.json"]')?.textContent).toContain("导出 JSON");
+    expect(page.container.querySelector(".grading-overview-strip .grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
+    expect(page.container.querySelector<HTMLAnchorElement>('.grading-overview-strip a[href="/api/grading/sessions/session-2/export.json"]')?.textContent).toContain("导出 JSON");
 
     await enterFullscreenReview();
-    expect(container.querySelector(".grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
-    expect(container.querySelector(".confirmed-badge.is-auto-confirmed")?.textContent).toContain("成绩已自动确认");
-    expect(container.querySelector<HTMLAnchorElement>('.batch-review-result a[href="/api/grading/sessions/session-2/export.json"]')?.textContent).toContain("导出 JSON");
-    expect(container.querySelector<HTMLAnchorElement>('.batch-review-result a[href="/api/grading/sessions/session-2/export.md"]')?.textContent).toContain("导出 Markdown");
-    expect(container.querySelector(".confirmed-badge p")?.getAttribute("title")).toContain("auto-hash-123");
+    expect(page.container.querySelector(".grading-status-pill.is-auto-confirmed")?.textContent).toBe("已自动确认");
+    expect(page.container.querySelector(".confirmed-badge.is-auto-confirmed")?.textContent).toContain("成绩已自动确认");
+    expect(page.container.querySelector<HTMLAnchorElement>('.batch-review-result a[href="/api/grading/sessions/session-2/export.json"]')?.textContent).toContain("导出 JSON");
+    expect(page.container.querySelector<HTMLAnchorElement>('.batch-review-result a[href="/api/grading/sessions/session-2/export.md"]')?.textContent).toContain("导出 Markdown");
+    expect(page.container.querySelector(".confirmed-badge p")?.getAttribute("title")).toContain("auto-hash-123");
     // Confirmed state omits the duplicate green next-step banner
-    expect(container.querySelector(".grading-next-step.is-confirmed")).toBeNull();
+    expect(page.container.querySelector(".grading-next-step.is-confirmed")).toBeNull();
   });
 
   it("supports collapsible sidebar, Escape exit from fullscreen, and safe edit state", async () => {
     await mountBatchReview();
 
     // Header has export grades link and compact layout
-    const exportLink = container.querySelector<HTMLAnchorElement>("header.batch-review-header a.grading-export-header-button");
+    const exportLink = page.container.querySelector<HTMLAnchorElement>("header.batch-review-header a.grading-export-header-button");
     expect(exportLink?.getAttribute("href")).toContain("/grading/exports?");
     expect(exportLink?.getAttribute("href")).toContain("batch=batch-1");
 
     // Sidebar can collapse and re-expand like single grading
-    const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="收起本批次会话列表"]');
+    const collapseBtn = page.container.querySelector<HTMLButtonElement>('button[aria-label="收起本批次会话列表"]');
     expect(collapseBtn).toBeTruthy();
     await act(async () => collapseBtn!.click());
-    expect(container.querySelector(".batch-review-layout")?.classList.contains("sidebar-collapsed")).toBe(true);
-    const expandBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "展开会话");
+    expect(page.container.querySelector(".batch-review-layout")?.classList.contains("sidebar-collapsed")).toBe(true);
+    const expandBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "展开会话");
     expect(expandBtn).toBeTruthy();
     await act(async () => expandBtn!.click());
-    expect(container.querySelector(".batch-review-layout")?.classList.contains("sidebar-collapsed")).toBe(false);
+    expect(page.container.querySelector(".batch-review-layout")?.classList.contains("sidebar-collapsed")).toBe(false);
 
     // Enter fullscreen review and exit with Escape
     await enterFullscreenReview();
-    const resultPane = container.querySelector(".batch-review-result")!;
+    const resultPane = page.container.querySelector(".batch-review-result")!;
     expect(resultPane.querySelector(".grading-overview-header")).toBeTruthy();
     expect(resultPane.textContent).toContain("得分率 80%");
     expect(resultPane.textContent).toContain("评分标准 v1");
@@ -449,12 +433,12 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
-    expect(container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(false);
+    expect(page.container.querySelector(".batch-review-main")?.classList.contains("is-fullscreen")).toBe(false);
 
     // Re-enter fullscreen, start editing -> hides confirm footer, cancelling resets unsaved edits
     await enterFullscreenReview();
-    const resultPane2 = container.querySelector(".batch-review-result")!;
-    const editBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果");
+    const resultPane2 = page.container.querySelector(".batch-review-result")!;
+    const editBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果");
     await act(async () => editBtn!.click());
     expect(resultPane2.querySelector("footer")).toBeNull();
     const noteInput = resultPane2.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")!;
@@ -463,11 +447,11 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
       setter.call(noteInput, "临时草稿备注");
       noteInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const cancelBtn = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "取消修改")!;
+    const cancelBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "取消修改")!;
     await act(async () => cancelBtn.click());
     expect(resultPane2.querySelector("footer")).toBeTruthy();
     await act(async () => {
-      const editBtnAgain = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果")!;
+      const editBtnAgain = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === "修改评分结果")!;
       editBtnAgain.click();
     });
     expect(resultPane2.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")?.value).toBe("");

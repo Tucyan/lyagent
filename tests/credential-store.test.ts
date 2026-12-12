@@ -1,21 +1,18 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { defaultSecretRoot, FileCredentialStore, WindowsDpapiProtector, type SecretProtector } from "../src/config/credential-store.js";
 import { resolveWorkspaceIdentity } from "../src/config/workspace-identity.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 const fakeProtector: SecretProtector = {
   protect: async (plaintext) => Buffer.from(`protected:${plaintext.toString("base64")}`),
   unprotect: async (ciphertext) => Buffer.from(ciphertext.toString().slice("protected:".length), "base64"),
 };
 
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
-
 it("stores provider keys outside the workspace without plaintext", async () => {
-  const secretRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-secrets-"));
-  roots.push(secretRoot);
+  const secretRoot = await tempDir("course-agent-secrets-");
   const store = new FileCredentialStore(secretRoot, fakeProtector);
   await store.setApiKey("primary/provider", "top-secret-key");
 
@@ -27,8 +24,7 @@ it("stores provider keys outside the workspace without plaintext", async () => {
 });
 
 it("supports deleting a provider key", async () => {
-  const secretRoot = await mkdtemp(path.join(os.tmpdir(), "course-agent-secrets-"));
-  roots.push(secretRoot);
+  const secretRoot = await tempDir("course-agent-secrets-");
   const store = new FileCredentialStore(secretRoot, fakeProtector);
   await store.setApiKey("vision", "vision-secret");
   await store.deleteApiKey("vision");
@@ -36,10 +32,9 @@ it("supports deleting a provider key", async () => {
 });
 
 it("isolates credential directories by canonical workspace identity", async () => {
-  const localAppData = await mkdtemp(path.join(os.tmpdir(), "course-agent-local-app-data-"));
-  const workspaceA = await mkdtemp(path.join(os.tmpdir(), "course-agent-workspace-a-"));
-  const workspaceB = await mkdtemp(path.join(os.tmpdir(), "course-agent-workspace-b-"));
-  roots.push(localAppData, workspaceA, workspaceB);
+  const localAppData = await tempDir("course-agent-local-app-data-");
+  const workspaceA = await tempDir("course-agent-workspace-a-");
+  const workspaceB = await tempDir("course-agent-workspace-b-");
   const identityA = await resolveWorkspaceIdentity(workspaceA);
   const identityB = await resolveWorkspaceIdentity(workspaceB);
   const storeA = new FileCredentialStore(defaultSecretRoot(identityA.hash, localAppData), fakeProtector);

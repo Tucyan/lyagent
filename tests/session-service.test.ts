@@ -1,18 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { useTempDirs } from "./support/workspace.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionService, type CourseQaSession } from "../src/services/session-service.js";
 
-const roots: string[] = [];
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+const tempDir = useTempDirs();
+afterEach(() => { vi.restoreAllMocks(); });
 
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "qa-session-lock-"));
-  roots.push(root);
+  const root = await tempDir("qa-session-lock-");
   const service = new SessionService(root);
   const session = await service.create("course", "release");
   return { service, session };

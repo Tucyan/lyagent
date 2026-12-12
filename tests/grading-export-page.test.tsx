@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { describe, expect, it, vi } from "vitest";
 import { GradingExportPage } from "../web/src/pages/GradingExportPage.js";
 
 function jsonResponse(value: unknown, status = 200): Response {
@@ -14,17 +14,7 @@ function jsonResponse(value: unknown, status = 200): Response {
 }
 
 describe("GradingExportPage", () => {
-  let root: Root | undefined;
-  let container: HTMLDivElement | undefined;
-
-  afterEach(async () => {
-    if (root) await act(async () => root!.unmount());
-    container?.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
-    root = undefined;
-    container = undefined;
-  });
+  const page = useTestPage();
 
   function setupDom(url: string, options: {
     batches?: unknown[];
@@ -32,7 +22,6 @@ describe("GradingExportPage", () => {
     students?: unknown[];
     onPreview?: (body: any, callIndex: number) => Promise<Response> | Response;
   } = {}) {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => store.get(key) ?? null,
@@ -141,9 +130,6 @@ describe("GradingExportPage", () => {
       throw new Error(`Unexpected API request: ${requestUrl}`);
     });
     vi.stubGlobal("fetch", fetchMock);
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
     return { fetchMock, previewPayloads };
   }
 
@@ -155,15 +141,15 @@ describe("GradingExportPage", () => {
 
   it("omits quick-return links on direct sidebar entry and supports stats, filtering, and scope switching", async () => {
     const { previewPayloads } = setupDom("/grading/exports?course=course-1");
-    await act(async () => root!.render(createElement(GradingExportPage)));
+    await act(async () => page.render(createElement(GradingExportPage)));
     await flush();
 
-    expect(container!.textContent).not.toContain("返回单份批改");
-    expect(container!.textContent).not.toContain("返回批量批改");
-    expect(container!.querySelector(".export-stats-bar")).toBeNull();
-    expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 1 条记录 · 已勾选 1 条");
+    expect(page.container.textContent).not.toContain("返回单份批改");
+    expect(page.container.textContent).not.toContain("返回批量批改");
+    expect(page.container.querySelector(".export-stats-bar")).toBeNull();
+    expect(page.container.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 1 条记录 · 已勾选 1 条");
 
-    const studentTab = Array.from(container!.querySelectorAll(".export-scope-tab"))
+    const studentTab = Array.from(page.container.querySelectorAll(".export-scope-tab"))
       .find((el) => el.textContent?.includes("按学生"));
     expect(studentTab).toBeDefined();
     await act(async () => {
@@ -172,14 +158,14 @@ describe("GradingExportPage", () => {
     await flush();
     expect(previewPayloads.some((p) => p.scope.kind === "student" && p.scope.studentNumber === "20260001")).toBe(true);
 
-    const studentSearch = container!.querySelector<HTMLInputElement>("input[aria-label='检索学生']");
+    const studentSearch = page.container.querySelector<HTMLInputElement>("input[aria-label='检索学生']");
     expect(studentSearch).not.toBeNull();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(studentSearch!, "李华");
       studentSearch!.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await flush();
-    const studentSelect = container!.querySelector<HTMLSelectElement>("select[aria-label='选择导出学生']");
+    const studentSelect = page.container.querySelector<HTMLSelectElement>("select[aria-label='选择导出学生']");
     expect(Array.from(studentSelect!.options).map((o) => o.value)).toEqual(["20260002"]);
     expect(previewPayloads.at(-1)?.scope).toEqual({
       kind: "student",
@@ -190,13 +176,13 @@ describe("GradingExportPage", () => {
 
   it("shows ONLY quick return to single grading when entered from single grading", async () => {
     setupDom("/grading/exports?from=grading&course=course-1&rubric=a1%3A1&session=s1&student=20260001");
-    await act(async () => root!.render(createElement(GradingExportPage)));
+    await act(async () => page.render(createElement(GradingExportPage)));
     await flush();
 
-    const returnLink = container!.querySelector<HTMLAnchorElement>(".export-page-header a");
+    const returnLink = page.container.querySelector<HTMLAnchorElement>(".export-page-header a");
     expect(returnLink?.textContent).toBe("返回单份批改");
     expect(returnLink?.getAttribute("href")).toBe("/grading?session=s1&course=course-1");
-    expect(container!.textContent).not.toContain("返回批量批改");
+    expect(page.container.textContent).not.toContain("返回批量批改");
   });
 
   it("defaults all table rows selected, updates stats and downloaded CSV when rows are unchecked, and supports header select-all toggle", async () => {
@@ -204,7 +190,7 @@ describe("GradingExportPage", () => {
     let capturedBlobText = "";
     const origCreateObjectURL = URL.createObjectURL;
     const origRevokeObjectURL = URL.revokeObjectURL;
-    const origBlob = globalThis.Blob;
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     class MockBlob {
       constructor(parts: BlobPart[]) {
         capturedBlobText = parts.map((p) => String(p)).join("");
@@ -215,14 +201,14 @@ describe("GradingExportPage", () => {
     URL.revokeObjectURL = vi.fn();
 
     try {
-      await act(async () => root!.render(createElement(GradingExportPage)));
+      await act(async () => page.render(createElement(GradingExportPage)));
       await flush();
 
       expect(previewPayloads.at(-1)?.columns.rubricName).toBe(true);
-      const returnLink = container!.querySelector<HTMLAnchorElement>(".export-page-header a");
+      const returnLink = page.container.querySelector<HTMLAnchorElement>(".export-page-header a");
       expect(returnLink?.textContent).toBe("返回批量批改");
       expect(returnLink?.getAttribute("href")).toBe("/grading/batches?batch=batch-review&rubric=a1%3A1&course=course-1");
-      expect(container!.textContent).not.toContain("返回单份批改");
+      expect(page.container.textContent).not.toContain("返回单份批改");
 
       expect(previewPayloads.at(-1)?.scope).toEqual({
         kind: "batch",
@@ -230,16 +216,16 @@ describe("GradingExportPage", () => {
         includeUnconfirmed: true,
       });
       // Inline needs_review badge appears on pending row even when reviewStatus column isn't selected
-      expect(container!.querySelectorAll(".export-row-review-tag")).toHaveLength(1);
-      expect(container!.querySelector("tr.is-needs-review")?.textContent).toContain("李华");
+      expect(page.container.querySelectorAll(".export-row-review-tag")).toHaveLength(1);
+      expect(page.container.querySelector("tr.is-needs-review")?.textContent).toContain("李华");
 
-      const selectAllBox = container!.querySelector<HTMLInputElement>("thead input[aria-label='全选或取消全选当前记录']");
-      const rowCheckboxes = Array.from(container!.querySelectorAll<HTMLInputElement>("tbody .export-select-col input[type='checkbox']"));
+      const selectAllBox = page.container.querySelector<HTMLInputElement>("thead input[aria-label='全选或取消全选当前记录']");
+      const rowCheckboxes = Array.from(page.container.querySelectorAll<HTMLInputElement>("tbody .export-select-col input[type='checkbox']"));
       expect(selectAllBox?.checked).toBe(true);
       expect(rowCheckboxes).toHaveLength(2);
       expect(rowCheckboxes.every((box) => box.checked)).toBe(true);
-      expect(container!.querySelector(".export-stats-bar")).toBeNull();
-      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 2 条");
+      expect(page.container.querySelector(".export-stats-bar")).toBeNull();
+      expect(page.container.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 2 条");
 
       // Uncheck first student (张晓明, 90分), leaving 李华 (70分)
       await act(async () => {
@@ -248,8 +234,8 @@ describe("GradingExportPage", () => {
       await flush();
       expect(selectAllBox?.checked).toBe(false);
       expect(selectAllBox?.indeterminate).toBe(true);
-      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 1 条");
-      const downloadBtn = Array.from(container!.querySelectorAll("button"))
+      expect(page.container.querySelector(".export-preview-bar-meta")?.textContent).toContain("共 2 条记录 · 已勾选 1 条");
+      const downloadBtn = Array.from(page.container.querySelectorAll("button"))
         .find((btn) => btn.textContent?.includes("确认下载 CSV")) as HTMLButtonElement;
       expect(downloadBtn.textContent).toContain("1 条");
       expect(downloadBtn.disabled).toBe(false);
@@ -257,6 +243,7 @@ describe("GradingExportPage", () => {
       await act(async () => {
         downloadBtn.click();
       });
+      expect(download).toHaveBeenCalledOnce();
       expect(capturedBlobText).toContain("李华");
       expect(capturedBlobText).not.toContain("张晓明");
 
@@ -281,18 +268,18 @@ describe("GradingExportPage", () => {
         selectAllBox!.click();
       });
       await flush();
-      const searchInput = container!.querySelector<HTMLInputElement>("input[aria-label='关键词筛选']");
+      const searchInput = page.container.querySelector<HTMLInputElement>("input[aria-label='关键词筛选']");
       expect(searchInput).not.toBeNull();
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(searchInput!, "李华");
         searchInput!.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await flush();
-      expect(container!.querySelector(".export-preview-bar-meta")?.textContent).toContain("显示 1 / 共 2 条记录 · 已勾选 1 条");
+      expect(page.container.querySelector(".export-preview-bar-meta")?.textContent).toContain("显示 1 / 共 2 条记录 · 已勾选 1 条");
     } finally {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
-      vi.stubGlobal("Blob", origBlob);
+      download.mockRestore();
     }
   });
 
@@ -326,24 +313,24 @@ describe("GradingExportPage", () => {
         });
       },
     });
-    await act(async () => root!.render(createElement(GradingExportPage)));
+    await act(async () => page.render(createElement(GradingExportPage)));
     await flush();
 
     // Column settings must be directly expanded in the top preview panel, not inside aside.export-config-pane or popover
-    expect(container!.querySelector(".export-config-pane")?.textContent).not.toContain("导出列设置");
-    expect(container!.querySelector(".export-page-header .export-column-trigger")).toBeNull();
-    const inlinePanel = container!.querySelector(".export-preview-pane .export-column-inline-panel");
+    expect(page.container.querySelector(".export-config-pane")?.textContent).not.toContain("导出列设置");
+    expect(page.container.querySelector(".export-page-header .export-column-trigger")).toBeNull();
+    const inlinePanel = page.container.querySelector(".export-preview-pane .export-column-inline-panel");
     expect(inlinePanel).not.toBeNull();
     expect(inlinePanel!.textContent).toContain("评分标准");
 
     // Trigger a newer request (summary preset) while first request is still pending
-    const summaryPresetBtn = Array.from(container!.querySelectorAll(".export-presets-row button"))
+    const summaryPresetBtn = Array.from(page.container.querySelectorAll(".export-presets-row button"))
       .find((btn) => btn.textContent === "仅成绩汇总") as HTMLButtonElement;
     await act(async () => {
       summaryPresetBtn.click();
     });
     await flush();
-    expect(container!.textContent).toContain("最新学生");
+    expect(page.container.textContent).toContain("最新学生");
 
     // Resolve older slow request: it must NOT overwrite newer "最新学生" result
     await act(async () => {
@@ -367,11 +354,11 @@ describe("GradingExportPage", () => {
       await Promise.resolve();
     });
     await flush();
-    expect(container!.textContent).toContain("最新学生");
-    expect(container!.textContent).not.toContain("过期旧学生");
+    expect(page.container.textContent).toContain("最新学生");
+    expect(page.container.textContent).not.toContain("过期旧学生");
 
     // Uncheck all remaining checked columns inside the top-bar popover
-    const checkboxes = Array.from(container!.querySelectorAll<HTMLInputElement>(".export-column-chips input[type='checkbox']"));
+    const checkboxes = Array.from(page.container.querySelectorAll<HTMLInputElement>(".export-column-chips input[type='checkbox']"));
     for (const checkbox of checkboxes) {
       if (checkbox.checked && !checkbox.disabled) {
         await act(async () => {
@@ -380,8 +367,8 @@ describe("GradingExportPage", () => {
       }
     }
     await flush();
-    expect(container!.textContent).toContain("请至少选择 1 列导出字段");
-    const downloadBtn = Array.from(container!.querySelectorAll("button"))
+    expect(page.container.textContent).toContain("请至少选择 1 列导出字段");
+    const downloadBtn = Array.from(page.container.querySelectorAll("button"))
       .find((btn) => btn.textContent?.includes("确认下载 CSV")) as HTMLButtonElement;
     expect(downloadBtn.disabled).toBe(true);
   });
@@ -437,7 +424,7 @@ describe("GradingExportPage", () => {
         });
       },
     });
-    await act(async () => root!.render(createElement(GradingExportPage)));
+    await act(async () => page.render(createElement(GradingExportPage)));
     await flush();
 
     // Default rubric skipped empty v2 (0) and picked v1 (10)
@@ -447,7 +434,7 @@ describe("GradingExportPage", () => {
       rubricVersion: 1,
     });
 
-    const studentTab = Array.from(container!.querySelectorAll(".export-scope-tab"))
+    const studentTab = Array.from(page.container.querySelectorAll(".export-scope-tab"))
       .find((el) => el.textContent?.includes("按学生")) as HTMLButtonElement;
     await act(async () => {
       studentTab.click();
@@ -460,9 +447,9 @@ describe("GradingExportPage", () => {
       possibleScore: true,
       scoreRate: true,
     });
-    expect(container!.querySelector(".export-stats-bar")).toBeNull();
+    expect(page.container.querySelector(".export-stats-bar")).toBeNull();
 
-    const expandBtn = Array.from(container!.querySelectorAll("button"))
+    const expandBtn = Array.from(page.container.querySelectorAll("button"))
       .find((btn) => btn.textContent?.includes("展开全部明细列")) as HTMLButtonElement;
     expect(expandBtn).toBeDefined();
     await act(async () => {
@@ -479,10 +466,10 @@ describe("GradingExportPage", () => {
         { assignmentId: "a2", courseId: "course-1", title: "实验二：时序预测", version: 1, sessionCount: 5, confirmedCount: 4 },
       ],
     });
-    await act(async () => root!.render(createElement(GradingExportPage)));
+    await act(async () => page.render(createElement(GradingExportPage)));
     await flush();
 
-    const trigger = container!.querySelector<HTMLButtonElement>(".searchable-picker-trigger")!;
+    const trigger = page.container.querySelector<HTMLButtonElement>(".searchable-picker-trigger")!;
     vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
       x: 80,
       y: 620,
@@ -500,7 +487,7 @@ describe("GradingExportPage", () => {
     });
     await flush();
 
-    const popover = container!.querySelector<HTMLDivElement>(".searchable-picker-popover")!;
+    const popover = page.container.querySelector<HTMLDivElement>(".searchable-picker-popover")!;
     expect(popover).not.toBeNull();
     // Near bottom (654 / 768 window height), popover flips upward via fixed bottom coordinate
     expect(popover.style.bottom).toBeTruthy();

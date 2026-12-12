@@ -1,15 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GradingBatchService, type BatchSessionSummary } from "../src/services/grading-batch-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function fixture(execute: ConstructorParameters<typeof GradingBatchService>[1]["execute"]) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-concurrency-"));
-  roots.push(root);
+  const root = await tempDir("grading-batch-concurrency-");
   const members: BatchSessionSummary[] = Array.from({ length: 30 }, (_, index) => ({
     id: `session-${index + 1}`,
     assignmentId: "assignment-1",
@@ -44,10 +42,6 @@ async function fixture(execute: ConstructorParameters<typeof GradingBatchService
   });
   return { service, batch };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("GradingBatchService scheduling", () => {
   it("runs at configured concurrency and pause lets running jobs finish without new claims", async () => {

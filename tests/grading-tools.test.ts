@@ -1,22 +1,17 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GradingResultService } from "../src/services/grading-result-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
-import { RubricService } from "../src/services/rubric-service.js";
 import { createAssignmentGraderTools, gradingToolActivity } from "../src/tools/grading/index.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-tools-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const assignment = await rubrics.createAssignment({ courseId: "11111111-1111-4111-8111-111111111111", title: "报告", totalScore: 100, requirements: "评分", sources: [] });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, { schemaVersion: "1.0", mode: "deductive", totalScore: 100, overlapGroups: [], rules: [{ id: "missing", name: "缺失", condition: "缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true }] });
-  const frozen = await rubrics.freeze(assignment.id, 1, []);
+  const root = await tempDir("grading-tools-");
+  const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root);
   const source = path.join(root, "report.md");
   await writeFile(source, "# 报告\n\n课程概念与实现过程\n\n![图表](assets/chart.png)\n", "utf8");
   const sessions = new GradingSessionService(root, rubrics);
@@ -35,10 +30,6 @@ async function fixture() {
   };
   return { sessions, results, rubrics, frozen, session, knowledge, web };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 const draft = {
   schemaVersion: "1.0", mode: "deductive",

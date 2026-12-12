@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { freezeDeductiveRubric } from "./support/rubric.js";
+import { useTempDirs } from "./support/workspace.js";
+import { mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Fastify from "fastify";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { registerGradingApi } from "../src/api/grading-routes.js";
 import {
   AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
@@ -15,36 +16,16 @@ import { GradingResultService, GradingReviewRequiredError } from "../src/service
 import { GradingBatchService } from "../src/services/grading-batch-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { GradingRunService } from "../src/services/grading-run-service.js";
-import { RubricService } from "../src/services/rubric-service.js";
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined)));
-});
+const tempDir = useTempDirs();
 
 async function setupEnv(options: { autoConfirmHighConfidence?: boolean; lockSubmission?: boolean } = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "grading-auto-confirm-"));
-  roots.push(root);
-  const rubrics = new RubricService(root);
-  const assignment = await rubrics.createAssignment({
-    courseId: "11111111-1111-4111-8111-111111111111",
+  const root = await tempDir("grading-auto-confirm-");
+  const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
     title: "实验报告",
-    totalScore: 100,
-    requirements: "评分",
-    sources: [],
+    name: "缺失内容",
+    condition: "内容缺失",
   });
-  await rubrics.selectMode(assignment.id, "deductive");
-  await rubrics.createDraft(assignment.id, {
-    schemaVersion: "1.0",
-    mode: "deductive",
-    totalScore: 100,
-    overlapGroups: [],
-    rules: [
-      { id: "missing", name: "缺失内容", condition: "内容缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true },
-    ],
-  });
-  const frozen = await rubrics.freeze(assignment.id, 1, []);
   const source = path.join(root, "report.md");
   await writeFile(source, "# 报告\n\n背景内容\n\n实现过程\n", "utf8");
   const sessions = new GradingSessionService(root, rubrics, { now: () => "2026-08-04T11:00:00.000Z" });
@@ -335,27 +316,12 @@ describe("High-confidence auto-confirm", () => {
   });
 
   it("propagates autoConfirmHighConfidence in batch grading and marks auto vs manual review status", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-auto-confirm-batch-"));
-    roots.push(root);
-    const rubrics = new RubricService(root);
-    const assignment = await rubrics.createAssignment({
-      courseId: "11111111-1111-4111-8111-111111111111",
+    const root = await tempDir("grading-auto-confirm-batch-");
+    const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
       title: "批量实验报告",
-      totalScore: 100,
-      requirements: "评分",
-      sources: [],
+      name: "缺失内容",
+      condition: "内容缺失",
     });
-    await rubrics.selectMode(assignment.id, "deductive");
-    await rubrics.createDraft(assignment.id, {
-      schemaVersion: "1.0",
-      mode: "deductive",
-      totalScore: 100,
-      overlapGroups: [],
-      rules: [
-        { id: "missing", name: "缺失内容", condition: "内容缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true },
-      ],
-    });
-    const frozen = await rubrics.freeze(assignment.id, 1, []);
     const sourceA = path.join(root, "report-a.md");
     const sourceB = path.join(root, "report-b.md");
     await writeFile(sourceA, "# 报告A\n\n内容完整\n", "utf8");
@@ -485,27 +451,12 @@ describe("High-confidence auto-confirm", () => {
     expect(isHighConfidenceAutoConfirmEligible(baseResult, { threshold: 0.92, minimumThreshold: 0.7 })).toBe(false);
     expect(isHighConfidenceAutoConfirmEligible(baseResult, { threshold: 0.85, minimumThreshold: 0.8 })).toBe(false);
 
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-auto-confirm-custom-"));
-    roots.push(root);
-    const rubrics = new RubricService(root);
-    const assignment = await rubrics.createAssignment({
-      courseId: "11111111-1111-4111-8111-111111111111",
+    const root = await tempDir("grading-auto-confirm-custom-");
+    const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
       title: "自定义阈值报告",
-      totalScore: 100,
-      requirements: "评分",
-      sources: [],
+      name: "缺失内容",
+      condition: "内容缺失",
     });
-    await rubrics.selectMode(assignment.id, "deductive");
-    await rubrics.createDraft(assignment.id, {
-      schemaVersion: "1.0",
-      mode: "deductive",
-      totalScore: 100,
-      overlapGroups: [],
-      rules: [
-        { id: "missing", name: "缺失内容", condition: "内容缺失", deduction: 20, maxDeduction: 20, occurrence: "once", evidenceRequired: true },
-      ],
-    });
-    const frozen = await rubrics.freeze(assignment.id, 1, []);
     const source = path.join(root, "report.md");
     await writeFile(source, "# 报告\n\n内容完整\n", "utf8");
 

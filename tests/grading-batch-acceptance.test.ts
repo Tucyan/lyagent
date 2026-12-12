@@ -1,17 +1,15 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GradingBatchService, type BatchSessionSummary } from "../src/services/grading-batch-service.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 describe("M5 deterministic batch acceptance", () => {
   it("produces exactly 120 JSON, 120 Markdown, and 120 CSV data rows at concurrency four", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-120-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-120-");
     const members: BatchSessionSummary[] = Array.from({ length: 120 }, (_, index) => ({
       id: `session-${String(index + 1).padStart(3, "0")}`,
       assignmentId: "assignment-120",
@@ -71,8 +69,7 @@ describe("M5 deterministic batch acceptance", () => {
   }, 30_000);
 
   it("returns an atomic SQLite snapshot from getBatch even when a job settles during async result reads", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-snapshot-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-snapshot-");
     const database = new Database(path.join(root, "grading.sqlite"));
     database.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY)");
     database.prepare("INSERT INTO grading_sessions (id) VALUES (?)").run("s-snap-1");
@@ -148,8 +145,7 @@ describe("M5 deterministic batch acceptance", () => {
   });
 
   it("does not double-count confirmed jobs in batch summary counts when SQL already reflects confirmation", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-double-count-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-double-count-");
     const batchDatabase = new Database(path.join(root, "grading.sqlite"));
     batchDatabase.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY, grading_status TEXT, deletion_pending INTEGER NOT NULL DEFAULT 0)");
     batchDatabase.prepare("INSERT INTO grading_sessions (id, grading_status) VALUES (?, ?)").run("s-confirmed", "not_started");
@@ -207,8 +203,7 @@ describe("M5 deterministic batch acceptance", () => {
   });
 
   it("reports duplicate studentNumber within a batch with GRADING_BATCH_DUPLICATE_STUDENT instead of session ownership conflict", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-batch-dup-student-"));
-    roots.push(root);
+    const root = await tempDir("grading-batch-dup-student-");
     const db = new Database(path.join(root, "grading.sqlite"));
     db.exec("CREATE TABLE grading_sessions (id TEXT PRIMARY KEY, grading_status TEXT, deletion_pending INTEGER NOT NULL DEFAULT 0)");
     for (const id of ["s1", "s2", "s3"]) {
@@ -266,4 +261,3 @@ describe("M5 deterministic batch acceptance", () => {
     }
   });
 });
-

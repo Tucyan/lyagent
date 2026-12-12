@@ -1,16 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createServer } from "../src/api/server.js";
 
-const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+const tempDir = useTempDirs();
 
 describe("API Host and Origin boundary", () => {
   it("serves local course content but blocks DNS-rebinding Host and foreign Origin reads", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-host-security-"));
-    roots.push(root);
+    const root = await tempDir("course-agent-host-security-");
     const app = await createServer({
       workspaceRoot: root,
       modelStatus: { provider: "deepseek", model: "test", configured: true },

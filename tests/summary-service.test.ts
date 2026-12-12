@@ -1,19 +1,14 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GradingSummaryService } from "../src/services/grading-summary-service.js";
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+const tempDir = useTempDirs();
 
 describe("GradingSummaryService", () => {
   it("writes hashed JSON and Markdown snapshots and deterministically rebuilds escaped CSV", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "grading-summary-"));
-    roots.push(root);
+    const root = await tempDir("grading-summary-");
     const service = new GradingSummaryService(root);
     const first = await service.writeSnapshot({
       batchId: "batch-1",

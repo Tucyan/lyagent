@@ -1,20 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { useTestPage } from "./support/react-page.js";
+import { expect, it, vi } from "vitest";
 import { GradingPage } from "../web/src/pages/GradingPage.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  vi.unstubAllGlobals();
-});
+const page = useTestPage();
 
 it("toggles hiding batch grading sessions in the sidebar and persists the preference", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -69,15 +61,12 @@ it("toggles hiding batch grading sessions in the sidebar and persists the prefer
     }),
   );
 
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root.render(createElement(GradingPage)));
+  await act(async () => page.render(createElement(GradingPage)));
 
-  expect(container.querySelectorAll(".grading-sessions-list article")).toHaveLength(2);
-  expect(container.textContent).toContain("批量学生");
+  expect(page.container.querySelectorAll(".grading-sessions-list article")).toHaveLength(2);
+  expect(page.container.textContent).toContain("批量学生");
 
-  const checkbox = container.querySelector<HTMLInputElement>('input[aria-label="隐藏批量批改会话"]');
+  const checkbox = page.container.querySelector<HTMLInputElement>('input[aria-label="隐藏批量批改会话"]');
   expect(checkbox).toBeTruthy();
   expect(checkbox!.checked).toBe(false);
 
@@ -87,8 +76,8 @@ it("toggles hiding batch grading sessions in the sidebar and persists the prefer
 
   expect(checkbox!.checked).toBe(true);
   expect(storage.get("grading-hide-batch-sessions")).toBe("true");
-  expect(container.querySelectorAll(".grading-sessions-list article")).toHaveLength(1);
-  expect(container.textContent).toContain("单份学生");
-  expect(container.textContent).not.toContain("批量学生");
-  expect(container.querySelector(".grading-sidebar-heading span")?.textContent).toBe("1");
+  expect(page.container.querySelectorAll(".grading-sessions-list article")).toHaveLength(1);
+  expect(page.container.textContent).toContain("单份学生");
+  expect(page.container.textContent).not.toContain("批量学生");
+  expect(page.container.querySelector(".grading-sidebar-heading span")?.textContent).toBe("1");
 });

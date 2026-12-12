@@ -1,14 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { useTempDirs } from "./support/workspace.js";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createPiRubricDesigner, formatRubricRecommendationSources } from "../src/agents/rubric-designer/agent.js";
 import { RubricService } from "../src/services/rubric-service.js";
 import { createRubricDesignerTools } from "../src/tools/rubric/index.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 const additiveRubric = {
   schemaVersion: "2.0" as const,
@@ -26,8 +24,7 @@ const additiveRubric = {
 };
 
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "rubric-agent-"));
-  roots.push(root);
+  const root = await tempDir("rubric-agent-");
   const service = new RubricService(root);
   const assignment = await service.createAssignment({
     title: "AI and life report rubric",
@@ -38,10 +35,6 @@ async function fixture() {
   await service.selectMode(assignment.id, "additive");
   return { service, assignment };
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe("rubric designer tools", () => {
   it("binds every tool to its constructor assignment and does not expose freezing", async () => {
@@ -115,8 +108,7 @@ describe("rubric designer tools", () => {
   });
 
   it("returns a bounded labelled untrusted excerpt for a malicious rubric source", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "rubric-source-"));
-    roots.push(root);
+    const root = await tempDir("rubric-source-");
     const service = new RubricService(root);
     const assignment = await service.createAssignment({
       title: "Source test",

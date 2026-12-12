@@ -1,17 +1,16 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GradingBatchService } from "../src/services/grading-batch-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { MaterialService } from "../src/services/material-service.js";
 import { RubricService } from "../src/services/rubric-service.js";
 
-const roots: string[] = [];
+const tempDir = useTempDirs();
 
 async function makeWorkspace() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-naming-"));
-  roots.push(root);
+  const root = await tempDir("course-agent-naming-");
   const materials = new MaterialService(root);
   const course = await materials.createCourse("人工智能导论");
   const rubrics = new RubricService(root);
@@ -46,13 +45,6 @@ async function makeWorkspace() {
   };
   return { root, rubrics, assignment, frozen, sessions, makeReport };
 }
-
-afterEach(async () => {
-  while (roots.length) {
-    const dir = roots.pop()!;
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
 describe("unified automatic naming and manual rename across single and batch grading", () => {
   it("auto-names a session from studentName + submissionTitle on creation and upon title resolution without overriding manual renames", async () => {

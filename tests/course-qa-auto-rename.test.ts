@@ -1,8 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { useTempDirs } from "./support/workspace.js";
 import path from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPiCourseQaTitleGenerator, sanitizeGeneratedQaTitle } from "../src/agents/course-qa/title-generator.js";
 import { createServer, type CourseQaAgentFactory } from "../src/api/server.js";
 import { MaterialService } from "../src/services/material-service.js";
@@ -11,17 +10,7 @@ import { loadStudentServerConfig } from "../src/student/config.js";
 import { createStudentServer } from "../src/student/server.js";
 import { StudentSessionService } from "../src/student/services/student-session-service.js";
 
-const roots: string[] = [];
-
-async function makeTempDir(prefix: string): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
-  roots.push(dir);
-  return dir;
-}
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeTempDir = useTempDirs();
 
 const fakeQaAgent: CourseQaAgentFactory = () => ({
   answer: async (_question, _onEvent, _signal, onUsage) => {
