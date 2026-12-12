@@ -35,3 +35,5 @@
 - 新页面和独立组件使用 `web/src/styles/<module>.css` 或 `*.module.css`。颜色、圆角和动效优先复用 [tokens.css](../web/src/styles/tokens.css) 的语义变量，避免硬编码。
 - 修改既有模块时定位原定义，或将整个模块迁到独立文件。禁止新增 `!important` 或在末尾重复选择器覆盖旧样式。
 - 按业务域分批迁出，核对并清理无引用的 class。每次拆分同步完成构建和对应页面的视觉验收。
+
+`npm run architecture:check` 用 [PostCSS](../scripts/architecture.ts)核对两份历史样式表的规则数、声明数及 `!important` 上限，其他样式表禁止 `!important`。拆出模块后同步下调上限，评审时仍需核对选择器重复和覆盖顺序。

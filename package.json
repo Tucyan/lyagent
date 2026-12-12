@@ -5,19 +5,32 @@
   "type": "module",
   "description": "课程辅助智能体 MVP",
   "scripts": {
-    "dev": "concurrently -k --restart-tries -1 --restart-after 250 \"tsx src/dev.ts\" \"vite --config web/vite.config.ts\"",
-    "dev:student": "concurrently -k --restart-tries -1 --restart-after 250 \"tsx src/student-main.ts\" \"vite --config web-student/vite.config.ts\"",
+    "dev": "node scripts/node.mjs node_modules/concurrently/dist/bin/index.js -k --restart-tries -1 --restart-after 250 \"tsx src/dev.ts\" \"vite --config web/vite.config.ts\"",
+    "dev:student": "node scripts/node.mjs node_modules/concurrently/dist/bin/index.js -k --restart-tries -1 --restart-after 250 \"tsx src/student-main.ts\" \"vite --config web-student/vite.config.ts\"",
     "build": "npm run build:server && npm run build:web && npm run build:web-student",
     "build:server": "tsc -p tsconfig.json",
     "build:web": "vite build --config web/vite.config.ts",
     "build:web-student": "vite build --config web-student/vite.config.ts",
-    "start": "node dist/src/main.js",
-    "start:student": "node dist/src/student-main.js",
-    "test": "vitest",
-    "test:watch": "vitest --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p web-student/tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
-    "check": "npm run typecheck && npm test -- --run",
-    "release:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
+    "start": "node scripts/node.mjs dist/src/main.js",
+    "start:student": "node scripts/node.mjs dist/src/student-main.js",
+    "test": "node scripts/node.mjs node_modules/vitest/vitest.mjs",
+    "test:watch": "node scripts/node.mjs node_modules/vitest/vitest.mjs --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p web-student/tsconfig.json && tsc --noEmit -p tsconfig.tests.json && tsc -p tsconfig.tools.json",
+    "check": "npm run guard && npm run config:check && npm run format:check && npm run lint && npm run typecheck && npm test -- --run",
+    "release:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "env:check": "node scripts/node.mjs --import tsx scripts/env-check.ts",
+    "dev:all": "node scripts/node.mjs --import tsx scripts/dev-all.ts",
+    "config:generate": "tsx scripts/generate-config-example.ts",
+    "config:check": "tsx scripts/generate-config-example.ts --check",
+    "guard": "node scripts/check-index.mjs",
+    "test:quick": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/core.test.ts tests/app-config.test.ts tests/rubric-schema.test.ts tests/grading-result.test.ts tests/path-security.test.ts tests/engineering.test.ts",
+    "test:integration": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/knowledge-release.test.ts tests/course-qa-api.test.ts tests/grading-api.test.ts tests/grading-recovery.test.ts tests/grading-batch-acceptance.test.ts tests/student-auth-and-accounts.test.ts tests/student-quota-and-qa.test.ts tests/student-knowledge-sync.test.ts",
+    "test:e2e": "node scripts/node.mjs node_modules/@playwright/test/cli.js test",
+    "docs:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/documentation.test.ts",
+    "lint": "eslint src web/src web-student/src tests scripts e2e playwright.config.ts && npm run architecture:check",
+    "architecture:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/architecture.test.ts",
+    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/check-index.mjs scripts/architecture.ts scripts/dev-*.ts scripts/env-check.ts scripts/generate-config-example.ts scripts/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/architecture.test.ts tests/engineering.test.ts tests/repository-guard.test.ts tests/dev-environment.test.ts",
+    "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.83.0",
@@ -45,17 +58,26 @@
     "zod": "^4.1.12"
   },
   "devDependencies": {
+    "@playwright/test": "1.57.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^5.2.0",
     "concurrently": "^10.0.4",
+    "eslint": "9.39.1",
     "happy-dom": "^20.14.5",
+    "postcss": "8.5.25",
+    "prettier": "3.7.4",
     "selfsigned": "^5.5.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
+    "typescript-eslint": "8.48.1",
     "vite": "^7.3.6",
     "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": "24.x",
+    "npm": "11.x"
   }
 }

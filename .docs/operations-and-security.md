@@ -27,6 +27,17 @@
 - `POST /api/system/models/test` 仅测试，`PUT /api/system/models` 验证后保存。两者要求环回连接、精确 Origin 和 CSRF Token。错误只返回安全摘要。关闭独立视觉模型时同步删除不再使用的凭据。
 - [模型地址](../src/config/model-base-url.ts)必须为 HTTPS，环回主机可用 HTTP。禁止用户名、密码、查询参数和片段。保留合法路径，协议选择见[模型与工具](architecture.md#模型与工具)。
 
+### 提交前保护
+
+[忽略规则](../.gitignore)默认排除工作区运行数据、验收工作区和浏览器测试产物。`npm run guard` 用 [Git 索引检查](../scripts/check-index.mjs)拦截强制暂存的受限路径、含内容的 Workspace 占位文件及部分常见令牌和私钥特征。检查失败只报告类别或数量。暂存前仍须人工核对合成资料、导出文件和日志，自动检查不能识别任意学生正文或全部凭据。
+
+确认没有其他钩子需要保留后，可在当前仓库启用[提交钩子](../.githooks/pre-commit)。在类 Unix 系统上需保证脚本可执行。
+
+```powershell
+git config --local core.hooksPath .githooks
+git hook run pre-commit
+```
+
 ### 配置事务与重启
 
 [配置服务](../src/services/model-config-service.ts)用规范 Workspace 身份隔离 Windows 全局互斥锁 `Global\CourseAgent.ModelConfig.<workspace-sha256>`、事务日志和凭据。独立辅助进程跨登录会话持锁，父进程退出或管道关闭时释放。临界区失锁则中止主进程，防止交错写入。
@@ -64,7 +75,7 @@
 
 ## 公开网页读取
 
-- 网络搜索默认走本机 DDGS helper，外部网页只能通过本会话的搜索结果 ID 读取，不能由模型提供任意 URL。
+- 网络搜索须先通过[本机 DDGS 可用性检查](development.md#联网搜索)。标准 Windows 包不含搜索脚本或 Python。外部网页只能通过本会话的搜索结果 ID 读取，不能由模型提供任意 URL。
 - 读取仅允许 HTTPS；解析域名和每次重定向都会拒绝环回、私网、链路本地和云元数据地址，IP literal 也执行相同检查。实际 HTTPS 连接固定到已校验的公有 IP，同时保留 URL 主机名用于 Host、SNI 和证书校验，不能在连接时再次解析目标域名。
 - 仅处理 HTML/纯文本，整个抓取（包括 DNS 解析、重定向和读取响应体）共用 15 秒截止时间，并设置流式字节上限；超限或拒绝的响应会及时取消读取。非法 HTTP 状态和 205 响应会拒绝并关闭响应流。网页内容是不可信参考资料，不执行其中指令，也不写入普通日志或会话文件。
 

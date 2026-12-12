@@ -6,10 +6,7 @@ import { registerWebAssets } from "./api/web-assets.js";
 import { defaultSecretRoot, FileCredentialStore, WindowsDpapiProtector } from "./config/credential-store.js";
 import { createConfiguredModels } from "./models/openai-compatible.js";
 import { createPrimaryModelRuntime } from "./models/runtime.js";
-import { createDdgsRunner } from "./services/ddgs-process-runner.js";
-import { DdgsSearchService } from "./services/ddgs-search-service.js";
-import { SafeWebFetcher } from "./services/safe-web-fetcher.js";
-import { WebEvidenceService } from "./services/web-evidence-service.js";
+import { createWebEvidenceFactory } from "./services/web-evidence-factory.js";
 import { OpenAICompatibleStudentIdentityClient } from "./services/student-identity-service.js";
 import { LocalDocumentConversionClient } from "./services/local-conversion-client.js";
 import { ModelConfigService } from "./services/model-config-service.js";
@@ -28,9 +25,7 @@ const converterHealth = await conversionClient.health();
 const primaryApiKey = apiKeys[config.models.primary.providerId];
 const visionApiKey = config.models.vision ? apiKeys[config.models.vision.providerId] : undefined;
 const configuredModels = createConfiguredModels({ config: config.models, getApiKey: async (providerId) => apiKeys[providerId] });
-const ddgs = new DdgsSearchService(createDdgsRunner(undefined, config.webSearch.pythonCommand), { maxResults: config.webSearch.maxResults });
-const webFetcher = new SafeWebFetcher();
-const webFactory = config.webSearch.enabled ? () => new WebEvidenceService(ddgs, (url) => webFetcher.fetch(url)) : undefined;
+const webFactory = await createWebEvidenceFactory(config.webSearch);
 const runtime = createPrimaryModelRuntime({ workspaceRoot, configured: configuredModels, ...(primaryApiKey ? { apiKey: primaryApiKey } : {}), ...(visionApiKey ? { visionApiKey } : {}), ...(webFactory ? { webFactory } : {}) });
 const app = await createServer({
   workspaceRoot,

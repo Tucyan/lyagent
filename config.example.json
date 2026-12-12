@@ -6,26 +6,14 @@
       "baseUrl": "https://api.deepseek.com"
     }
   },
-  "webSearch": {
-    "enabled": true,
-    "provider": "ddgs",
-    "maxResults": 5
-  },
   "converter": {
-    "baseUrl": "http://127.0.0.1:5001",
     "pollIntervalMs": 1000,
     "taskTimeoutSeconds": 3600,
     "maxAttempts": 3
   },
-  "knowledgeReadMaxLines": 100,
-  "sourceReadMaxLines": 200,
-  "searchDefaultResults": 5,
-  "searchMaxResults": 10,
-  "gradingConcurrency": 1,
-  "highConfidenceThreshold": 0.8,
-  "lowConfidenceThreshold": 0.6,
-  "overallReviewThreshold": 0.7,
-  "passingScoreReviewRange": 3,
-  "sessionHistoryMessages": 20,
-  "logLevel": "info"
+  "webSearch": {
+    "enabled": true,
+    "provider": "ddgs",
+    "maxResults": 5
+  }
 }

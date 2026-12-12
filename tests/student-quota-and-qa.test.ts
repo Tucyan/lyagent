@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MaterialService } from "../src/services/material-service.js";
+import { createWebEvidenceFactory } from "../src/services/web-evidence-factory.js";
 import { loadStudentServerConfig } from "../src/student/config.js";
 import { createStudentServer } from "../src/student/server.js";
 import { QuotaExceededError } from "../src/student/services/quota-service.js";
@@ -128,11 +129,15 @@ describe("Student QuotaService & QA Server API", () => {
     const dir = makeTempDir("lyagent-student-api-");
     const c1 = await seedCourse(dir, "计算机网络");
     const c2 = await seedCourse(dir, "数据库系统");
+    const config = loadStudentServerConfig({ STUDENT_WORKSPACE_ROOT: dir, STUDENT_WEB_SEARCH_PYTHON: path.join(dir, "missing-python") });
+    const webEvidenceFactory = await createWebEvidenceFactory(config.webSearch);
 
     const server = await createStudentServer({
-      config: loadStudentServerConfig({ STUDENT_WORKSPACE_ROOT: dir }),
-      courseQaAgentFactory: () => ({
+      config,
+      ...(webEvidenceFactory ? { webEvidenceFactory } : {}),
+      courseQaAgentFactory: (_knowledge, web) => ({
         async answer(_question, onEvent, _signal, onUsage) {
+          expect(web).toBeUndefined();
           onEvent?.({ type: "status", phase: "thinking" });
           onEvent?.({ type: "answer_delta", delta: "进程是资源分配的基本单位。" });
           onUsage?.({ promptTokens: 100, completionTokens: 40, totalTokens: 140 });
@@ -211,7 +216,7 @@ describe("Student QuotaService & QA Server API", () => {
       method: "POST",
       url: `/api/student/courses/${c1.id}/sessions/${sessionId}/ask`,
       headers: { cookie: cookie1 },
-      payload: { question: "什么是进程？" },
+      payload: { question: "什么是进程？", allowWebSearch: true },
     });
     expect(askRes.statusCode).toBe(200);
     expect(askRes.body).toContain("event: final");
@@ -232,6 +237,7 @@ describe("Student QuotaService & QA Server API", () => {
       headers: { cookie: cookie1 },
     });
     expect(quotaRes.json().quota.dailyUsed).toBe(1);
+    expect(quotaRes.json().webSearchAvailable).toBe(false);
 
     await server.close();
   });

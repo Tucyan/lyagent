@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,6 +21,34 @@ afterEach(async () => {
 });
 
 describe("local app configuration", () => {
+  it("ships only current, non-secret defaults in the generated example", async () => {
+    const defaults = await loadAppConfig(await temporaryWorkspace());
+    const raw = await readFile("config.example.json", "utf8");
+    const { pollIntervalMs, taskTimeoutSeconds, maxAttempts } = defaults.converter;
+    expect(JSON.parse(raw)).toEqual({
+      models: defaults.models,
+      converter: { pollIntervalMs, taskTimeoutSeconds, maxAttempts },
+      webSearch: defaults.webSearch,
+    });
+    await expect(loadAppConfig(await temporaryWorkspace(raw))).resolves.toEqual(defaults);
+  });
+
+  it("keeps legacy workspaces readable without reviving unused example fields", async () => {
+    const root = await temporaryWorkspace(JSON.stringify({
+      gradingConcurrency: 8,
+      logLevel: "trace",
+      mineru: { pollIntervalMs: 500 },
+      webSearch: { pythonCommand: "python3", enabled: false },
+    }));
+    const config = await loadAppConfig(root);
+    expect(config).toMatchObject({
+      converter: { pollIntervalMs: 500, maxAttempts: 3 },
+      webSearch: { pythonCommand: "python3", enabled: false, maxResults: 5 },
+    });
+    expect(config).not.toHaveProperty("gradingConcurrency");
+    expect(config).not.toHaveProperty("logLevel");
+  });
+
   it("loads the DeepSeek key only from workspace/config/app.json", async () => {
     const root = await temporaryWorkspace('{"deepseekApiKey":"test-key"}');
 

@@ -48,6 +48,7 @@ function pendingResponse() {
 
 async function mount(options: {
   getStream(): Promise<Response> | Response;
+  modelStatus?: Promise<Response>;
   onCancel?: (init: RequestInit) => Promise<Response> | Response;
   refreshSessions?: () => Promise<Response>;
   readFirstSession?: () => Promise<Response> | Response;
@@ -62,7 +63,7 @@ async function mount(options: {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/courses") return Response.json(options.courses ?? [{ id: "course-one", name: "合成课程" }]);
-    if (url === "/api/system/model") return Response.json({ configured: true });
+    if (url === "/api/system/model") return options.modelStatus ?? Response.json({ configured: true });
     if (url === "/api/courses/course-one/qa/active") return Response.json({ releaseId: "active", documents: [] });
     if (url.startsWith("/api/courses/course-one/qa/active/content?")) return options.readSource?.() ?? Response.json({ content: options.sourceText });
     if (url === "/api/courses/course-one/qa/sessions") {
@@ -86,6 +87,18 @@ async function mount(options: {
 const input = () => container.querySelector<HTMLTextAreaElement>("textarea[aria-label='课程问题']")!;
 const notice = () => container.querySelector(".qa-header small")?.textContent;
 const conversation = () => container.querySelector(".message-list")?.textContent;
+
+it.each([false, true])("waits for confirmed search capability before showing it to teachers (available=%s)", async (available) => {
+  const model = pendingResponse();
+  await mount({ modelStatus: model.response, getStream: () => { throw new Error("No new turn requested"); } });
+  const toggle = container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
+  expect(toggle.parentElement?.textContent).toContain("联网不可用");
+  await act(async () => model.resolve(Response.json({ configured: true, webSearchEnabled: available })));
+  expect(toggle.disabled).toBe(!available);
+  expect(toggle.checked).toBe(false);
+  expect(toggle.parentElement?.textContent).toContain(available ? "联网搜索" : "联网不可用");
+  expect(input().disabled).toBe(false);
+});
 
 it("clears a bookmarked course and session when no active courses are listed", async () => {
   await mount({ courses: [], getStream: () => { throw new Error("No course available"); } });

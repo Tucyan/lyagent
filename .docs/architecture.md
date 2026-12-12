@@ -14,6 +14,8 @@
 
 ## 依赖方向
 
+`npm run architecture:check` 用 [TypeScript 语法树检查](../scripts/architecture.ts)扫描两端和后端的运行时导入、再导出与字面量动态加载，检查相对导入的循环依赖，以及 Agent 与 Service 的直接依赖限制。纯类型引用不构成运行时依赖。动态拼接的模块名和运行时行为仍需代码审查。
+
 ```text
 浏览器 → Fastify 路由 → 领域 Service → 受控文件 / SQLite
                      → Agent → 白名单 Tool → 领域 Service

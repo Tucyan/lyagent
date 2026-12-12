@@ -2,14 +2,43 @@
 
 ## 环境
 
-教师端使用 Windows 11、PowerShell、Node.js 24.x 和 npm。以下命令均在仓库根目录执行。发布包的运行时与校验值以 [release-lock.json](../release-lock.json) 为准。
+教师端使用 Windows 11、PowerShell、[.node-version](../.node-version) 指定的 Node.js 24.11.1 和 npm 11.x。以下命令均在仓库根目录执行。发布包的运行时与校验值以 [release-lock.json](../release-lock.json) 为准。
 
 遇到 `ERR_DLOPEN_FAILED` 或 `NODE_MODULE_VERSION` 时先运行 `node -p "process.version + ' ABI ' + process.versions.modules"`，比对报错中模块编译使用的 ABI。已有匹配的 Node 可执行文件时，可在当前 PowerShell 将其目录放到 `PATH` 前面，确保 npm 和子进程使用同一版本。否则先关闭占用原生模块的进程，再在目标 Node 版本下运行 `npm rebuild better-sqlite3`。本地生成的二进制文件不提交。
+
+## 首次安装和双端联调
+
+```powershell
+npm ci
+npm run env:check
+npm run dev:all
+```
+
+[环境检查](../scripts/env-check.ts)核对 Node、npm、SQLite 内存查询、MuPDF WASM、目录隔离和端口可用性。任一必需项失败会以非零状态退出。它还用默认 Python 检查可选搜索依赖。若 npm 脚本找到了上级目录 `node_modules/.bin` 中的另一个 Node，请先排除该版本干扰再安装原生模块。测试与开发入口通过[启动脚本](../scripts/node.mjs)沿用启动 npm 的 Node。
+
+[双端入口](../scripts/dev-all.ts)只绑定本机环回地址。默认数据根为 `%LOCALAPPDATA%\CourseAgent\dev`，未设 `LOCALAPPDATA` 时使用 `~/.local/share/CourseAgent/dev`。开发数据跨重启保留。
+
+| 端 | 页面 | API | 默认子目录 | 自定义目录 |
+|---|---|---|---|---|
+| 教师 | <http://127.0.0.1:5173/> | 3010 | `teacher` | `COURSE_AGENT_WORKSPACE` |
+| 学生 | <http://127.0.0.1:5174/> | 3011 | `student` | `STUDENT_WORKSPACE_ROOT` |
+
+两个目录都必须在仓库外，彼此及与仓库不能相互包含。勿指向正式数据。四个端口不能重复，冲突时先按下文的单端环境变量换端口，再复跑检查。Ctrl+C 退出双端。教师请求重启时只重启教师 API，其余进程异常退出会停止整组。
+
+例如默认页面端口被占用时，可以只在当前 PowerShell 会话指定其他端口。以下示例会让两个页面分别使用 15373 和 15374，API 端口保持不变。
+
+```powershell
+$env:COURSE_AGENT_WEB_PORT = '15373'
+$env:STUDENT_WEB_PORT = '15374'
+npm run env:check
+npm run dev:all
+```
+
+[默认配置示例](../config.example.json)从[配置定义](../src/config/app-config.ts)的空输入生成。修改默认值后运行 `npm run config:generate`，用 `npm run config:check` 核对。旧工作区的 `mineru` 和 `converter.baseUrl` 仍可读。示例不读取工作区或密钥。
 
 ## 启动教师工作台
 
 ```powershell
-npm ci
 npm run dev
 ```
 
@@ -17,7 +46,7 @@ npm run dev
 
 运行构建产物时先执行 `npm run build`，再执行 `npm start`，打开 API 端口的首页。普通 `npm start` 启动后，保存模型配置需要手动重启进程。Windows 发布包使用 `start-course-agent.bat`。构建与验收见[运行与安全](operations-and-security.md#验证-windows-发布包)。
 
-源码模式默认使用仓库下的 `workspace/`。Windows 发布默认使用 `%LOCALAPPDATA%\CourseAgent\workspace`。教师端可用 `COURSE_AGENT_WORKSPACE` 指定其他根目录。首次访问按设置页完成模型配置。
+单独启动教师端时，源码模式默认使用仓库下的 `workspace/`。Windows 发布默认使用 `%LOCALAPPDATA%\CourseAgent\workspace`。教师端可用 `COURSE_AGENT_WORKSPACE` 指定其他根目录。首次访问按设置页完成模型配置。
 
 ### 联网搜索
 
@@ -27,7 +56,7 @@ npm run dev
 python -m pip install -r requirements.txt
 ```
 
-[DDGS 运行器](../src/services/ddgs-process-runner.ts)调用 [Python 脚本](../scripts/ddgs_search.py)，默认命令为 `python`。源码运行时可用 `webSearch.pythonCommand` 指定解释器。当前 [Windows 打包脚本](../scripts/build-release.ps1)没有复制 `scripts/ddgs_search.py`，也没有捆绑 Python。按此脚本生成的包无法独立运行 DDGS。验证搜索时使用配齐上述依赖的源码环境。
+[DDGS 运行器](../src/services/ddgs-process-runner.ts)调用 [Python 脚本](../scripts/ddgs_search.py)，默认命令为 `python`。源码运行时可用 `webSearch.pythonCommand` 指定解释器。当前 [Windows 打包脚本](../scripts/build-release.ps1)没有复制 `scripts/ddgs_search.py`，也没有捆绑 Python。按此脚本生成的包无法独立运行 DDGS。服务启动时先检查脚本和依赖能否导入，不发送搜索请求。关闭搜索、缺少依赖或探测失败时，两端显示「联网不可用」，仍可解析文档和基于课程资料答疑。补齐依赖后重启对应 API。探测成功不保证外网可达。
 
 ## 文档格式支持
 
@@ -40,7 +69,7 @@ python -m pip install -r requirements.txt
 
 ## 独立学生端
 
-在同一仓库运行时，源码模式的学生端和教师端默认都使用 `workspace/` 和 API 端口 `3010`。需并行开发时，在另一个 PowerShell 窗口按下例为学生端指定独立的 Workspace 和 API 端口。学生前端默认端口 `5174`。Vite 使用 `STUDENT_PORT` 代理 API，用 `STUDENT_WEB_PORT` 调整页面端口。
+在同一仓库运行时，单独启动的学生端和教师端默认都使用 `workspace/` 和 API 端口 `3010`。需并行开发时，在另一个 PowerShell 窗口按下例为学生端指定独立的 Workspace 和 API 端口。学生前端默认端口 `5174`。Vite 使用 `STUDENT_PORT` 代理 API，用 `STUDENT_WEB_PORT` 调整页面端口。
 
 ```powershell
 $env:STUDENT_WORKSPACE_ROOT = Join-Path $env:LOCALAPPDATA 'CourseAgent\student-dev-workspace'

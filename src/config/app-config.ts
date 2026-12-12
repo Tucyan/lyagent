@@ -13,6 +13,7 @@ const modelConfigSchema = z.object({
 }).strict();
 
 const converterConfigSchema = z.object({
+  // Compatibility with old workspaces. Conversion now runs in process.
   baseUrl: z.string().url().refine(isSafeConverterBaseUrl).default("http://127.0.0.1:5001"),
   pollIntervalMs: z.number().int().min(100).max(60_000).default(1_000),
   taskTimeoutSeconds: z.number().int().min(10).max(86_400).default(3_600),
@@ -24,7 +25,7 @@ const appConfigSchema = z.object({
   models: z.object({
     primary: modelConfigSchema.default({ providerId: "deepseek", modelId: "deepseek-v4-flash", baseUrl: "https://api.deepseek.com" }),
     vision: modelConfigSchema.optional(),
-  }).optional(),
+  }).prefault({}),
   converter: converterConfigSchema.optional(),
   /** Read-only compatibility. Saving always writes converter instead. */
   mineru: converterConfigSchema.optional(),
@@ -33,7 +34,7 @@ const appConfigSchema = z.object({
     provider: z.literal("ddgs").default("ddgs"),
     maxResults: z.number().int().min(1).max(10).default(5),
     pythonCommand: z.string().trim().min(1).optional(),
-  }).optional(),
+  }).prefault({}),
   studentSync: z.object({
     serverUrl: modelBaseUrlSchema,
   }).optional(),
@@ -72,7 +73,7 @@ export async function loadAppConfig(workspaceRoot: string): Promise<AppConfig> {
   try {
     raw = await readFile(filename, "utf8");
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { models: defaultModels(), converter: defaultConverter(), webSearch: { enabled: true, provider: "ddgs", maxResults: 5 } };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return parseAppConfigValue({});
     throw error;
   }
   try {
@@ -86,14 +87,14 @@ export function parseAppConfigValue(value: unknown): AppConfig {
   const parsed = appConfigSchema.parse(value);
   return {
     ...(parsed.deepseekApiKey ? { deepseekApiKey: parsed.deepseekApiKey } : {}),
-    models: parsed.models ?? defaultModels(),
-    converter: parsed.converter ?? parsed.mineru ?? defaultConverter(),
-    webSearch: parsed.webSearch ? {
+    models: parsed.models,
+    converter: parsed.converter ?? parsed.mineru ?? converterConfigSchema.parse({}),
+    webSearch: {
       enabled: parsed.webSearch.enabled,
       provider: parsed.webSearch.provider,
       maxResults: parsed.webSearch.maxResults,
       ...(parsed.webSearch.pythonCommand ? { pythonCommand: parsed.webSearch.pythonCommand } : {}),
-    } : { enabled: true, provider: "ddgs", maxResults: 5 },
+    },
     ...(parsed.studentSync ? { studentSync: { serverUrl: parsed.studentSync.serverUrl.replace(/\/+$/u, "") } } : {}),
   };
 }
@@ -112,14 +113,6 @@ export async function saveAppConfig(workspaceRoot: string, config: AppConfig): P
   };
   await writeFile(temporary, `${JSON.stringify(safe, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
   await rename(temporary, filename);
-}
-
-function defaultConverter(): AppConfig["converter"] {
-  return { baseUrl: "http://127.0.0.1:5001", pollIntervalMs: 1_000, taskTimeoutSeconds: 3_600, maxAttempts: 3 };
-}
-
-function defaultModels(): ModelSettings {
-  return { primary: { providerId: "deepseek", modelId: "deepseek-v4-flash", baseUrl: "https://api.deepseek.com" } };
 }
 
 function isSafeConverterBaseUrl(value: string): boolean {

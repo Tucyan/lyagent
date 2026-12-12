@@ -1,0 +1,37 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  RUN_REAL_AI: "0"
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run verify
+
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run env:check
+      - run: npm run guard
+      - run: npm run test:quick
+      - run: npm run docs:check
+      - run: npm run test:integration

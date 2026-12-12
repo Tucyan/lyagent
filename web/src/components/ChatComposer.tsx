@@ -53,7 +53,7 @@ export function ChatComposer({
       title={
         webSearchEnabled
           ? "仅在课程资料未覆盖且需要外部或最新公开信息时由模型按需检索网页；课程内部规定与讲义仍以已发布资料为准"
-          : "系统配置已关闭联网搜索（需在 workspace/config/app.json 开启 webSearch.enabled）"
+          : "联网搜索未启用或依赖不可用，仍可根据已发布的课程资料答疑"
       }
     >
       <input
@@ -62,7 +62,7 @@ export function ChatComposer({
         onChange={(event) => onAllowWebSearchChange(event.target.checked)}
         disabled={disabled || streaming || !webSearchEnabled}
       />
-      {webSearchEnabled ? "联网搜索" : "联网已关闭"}
+      {webSearchEnabled ? "联网搜索" : "联网不可用"}
     </label>
     {streaming ? <button type="button" className="stop-button" onClick={onStop}>停止生成</button> : <button type="submit" disabled={disabled || !value.trim()}>发送</button>}
   </form>;

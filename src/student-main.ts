@@ -3,21 +3,15 @@ import pino from "pino";
 import { createPiCourseQaAgent } from "./agents/course-qa/agent.js";
 import { createPiCourseQaTitleGenerator, type CourseQaTitleGenerator } from "./agents/course-qa/title-generator.js";
 import { createConfiguredModels } from "./models/openai-compatible.js";
-import { createDdgsRunner } from "./services/ddgs-process-runner.js";
-import { DdgsSearchService } from "./services/ddgs-search-service.js";
-import { SafeWebFetcher } from "./services/safe-web-fetcher.js";
-import { WebEvidenceService } from "./services/web-evidence-service.js";
+import type { WebEvidenceService } from "./services/web-evidence-service.js";
+import { createWebEvidenceFactory } from "./services/web-evidence-factory.js";
 import { loadStudentServerConfig } from "./student/config.js";
 import { createStudentServer, registerStudentWebAssets } from "./student/server.js";
 
 const logger = pino({ name: "course-agent-student", level: process.env.LOG_LEVEL ?? "info" });
 const config = loadStudentServerConfig(process.env);
 
-const ddgs = new DdgsSearchService(createDdgsRunner(undefined, config.webSearch.pythonCommand), {
-  maxResults: config.webSearch.maxResults,
-});
-const webFetcher = new SafeWebFetcher();
-const webEvidenceFactory = config.webSearch.enabled ? () => new WebEvidenceService(ddgs, (url) => webFetcher.fetch(url)) : undefined;
+const webEvidenceFactory = await createWebEvidenceFactory(config.webSearch);
 
 let courseQaAgentFactory;
 let qaSessionTitleGenerator: CourseQaTitleGenerator | undefined;

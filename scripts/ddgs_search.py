@@ -5,6 +5,9 @@ from ddgs import DDGS
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--probe"]:
+        print("ddgs-ready")
+        return
     request = json.load(sys.stdin)
     query = str(request["query"]).strip()
     count = min(max(int(request["count"]), 1), 10)

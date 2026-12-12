@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type CourseQaAgentFactory } from "../src/api/server.js";
 import { WebEvidenceService } from "../src/services/web-evidence-service.js";
+import { createWebEvidenceFactory } from "../src/services/web-evidence-factory.js";
 import { AgentExecutionLimitError } from "../src/core/agent-execution-budget.js";
 import { SessionService } from "../src/services/session-service.js";
 
@@ -257,6 +258,30 @@ describe("course QA API", () => {
     expect(created.statusCode).toBe(400);
     expect(created.json()).toMatchObject({ code: "FST_ERR_CTP_EMPTY_JSON_BODY" });
     await app.close();
+  });
+
+  it("still imports material and answers from the published course when DDGS is unavailable", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "course-agent-offline-"));
+    roots.push(root);
+    const webEvidenceFactory = await createWebEvidenceFactory({ enabled: true, maxResults: 5 }, async () => {
+      throw new Error("No module named ddgs");
+    });
+    const factory = vi.fn(fakeQaAgent);
+    const app = await createServer({
+      workspaceRoot: root,
+      materialPlanner: async (sections) => ({ documents: [{ path: "第一章/进程.md", title: "进程", sectionIds: sections.map((section) => section.id) }] }),
+      courseQaAgentFactory: factory,
+      ...(webEvidenceFactory ? { webEvidenceFactory } : {}),
+    });
+    try {
+      expect((await app.inject("/api/system/model")).json().webSearchEnabled).toBe(false);
+      const course = await publishedCourse(app);
+      const url = `/api/courses/${course.id}/qa/sessions`;
+      const session = (await app.inject({ method: "POST", url })).json() as { id: string };
+      const answer = await app.inject({ method: "POST", url: `${url}/${session.id}/messages/stream`, payload: { question: "什么是进程？", allowWebSearch: true } });
+      expect(answer.body).toContain("event: final");
+      expect(factory).toHaveBeenCalledWith(expect.anything(), undefined);
+    } finally { await app.close(); }
   });
 
   it("passes a fresh web evidence context only when network search is requested", async () => {

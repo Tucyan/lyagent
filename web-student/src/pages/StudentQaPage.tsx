@@ -71,7 +71,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   const [quota, setQuota] = useState<QuotaSummary | null>(null);
   const [role, setRole] = useState<"teacher" | "student">("student");
   const [modelConfigured, setModelConfigured] = useState(true);
-  const [webSearchAvailable, setWebSearchAvailable] = useState(true);
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false);
   const [allowWebSearch, setAllowWebSearch] = useState(true);
   const [input, setInput] = useState("");
   const [streamingMessageId, setStreamingMessageId] = useState<string>();
@@ -111,6 +111,7 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
   }, [input, courseId]);
 
   const loadCourseState = async (cid: string) => {
+    setWebSearchAvailable(false);
     if (!cid) return;
     const expectedCourseEpoch = courseEpochRef.current;
     setError("");
@@ -681,14 +682,14 @@ export function StudentQaPage({ courseId, courseName }: { courseId: string; cour
               if (!composerDisabled && !streaming && input.trim()) void sendQuestion();
             }}
           />
-          <label className="web-search-toggle" title={webSearchAvailable ? "开启后可联网检索补充最新资料" : "管理员未启用联网搜索"}>
+          <label className="web-search-toggle" title={webSearchAvailable ? "开启后可联网检索补充最新资料" : "当前无法使用联网搜索"}>
             <input
               type="checkbox"
               checked={webSearchAvailable && allowWebSearch}
               onChange={(event) => setAllowWebSearch(event.target.checked)}
               disabled={composerDisabled || streaming || !webSearchAvailable}
             />
-            联网搜索
+            {webSearchAvailable ? "联网搜索" : "联网不可用"}
           </label>
           {streaming ? (
             <button type="button" className="stop-button" onClick={() => void stopCurrentRun()}>

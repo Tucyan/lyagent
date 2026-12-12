@@ -56,7 +56,7 @@ export function CourseQaPage() {
   const [messages, setMessages] = useState<QaMessage[]>([]);
   const [input, setInput] = useState("");
   const [allowWebSearch, setAllowWebSearch] = useState(false);
-  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [notice, setNotice] = useState("正在加载课程…");
   const [runNotice, setRunNotice] = useState<string>();
@@ -133,10 +133,8 @@ export function CourseQaPage() {
       .then(([nextCourses, model]) => {
         setCourses(nextCourses);
         setModelReady(model.configured);
-        if (model.webSearchEnabled === false) {
-          setWebSearchEnabled(false);
-          setAllowWebSearch(false);
-        }
+        setWebSearchEnabled(model.webSearchEnabled === true);
+        if (!model.webSearchEnabled) setAllowWebSearch(false);
         const selected = resolveActiveCourseId(nextCourses, courseIdRef.current || readCourseFromUrl());
         if (selected !== courseIdRef.current) navigateWithinApp(selected ? `/qa?course=${encodeURIComponent(selected)}` : "/qa", true);
       })

@@ -8,19 +8,38 @@
 npm test -- --run tests/knowledge-release.test.ts
 ```
 
-上例只跑知识发布。可把测试文件替换为下表中的路径，或一次指定多个文件。完整交付运行两条命令，分别核对退出码。
+上例只跑知识发布。可把测试文件替换为下表中的路径，或一次指定多个文件。按改动范围选择以下入口。
+
+| 命令 | 检查范围 |
+|---|---|
+| `npm run test:quick` | 核心、配置、评分表、计分、路径和工程脚本契约 |
+| `npm run test:integration` | 知识发布、答疑、批改、恢复、批量验收、学生鉴权、额度与同步 |
+| `npm run docs:check` | [文档检查](#文档检查) |
+| `npm run lint` | ESLint 和 [架构检查](architecture.md#依赖方向)，含两端 CSS |
+| `npm run format:check` | Prettier 检查本轮工具脚本、端到端测试与工程测试，文件范围见 [package.json](../package.json) |
+| `npm run verify` | 环境检查、完整检查、构建和浏览器回归，任一失败即停止 |
+
+每次交付至少运行以下两条命令，分别核对退出码。
 
 ```powershell
 npm run check
 npm run build
 ```
 
-[完整检查](../package.json)依次执行 TypeScript 检查和 Vitest 单次运行。构建另生成 `dist/src/`、`dist/web/` 和 `dist/web-student/`。Windows 的 [Vitest 配置](../vitest.config.ts)限制最多两个 worker，避免 SQLite、磁盘和 DPAPI 子进程争用。原生模块加载失败先排查 [Node ABI](development.md#环境)。
+[完整检查](../package.json)依次执行 [Git 索引检查](operations-and-security.md#提交前保护)、配置示例比对、格式、静态规则、TypeScript 检查和全量 Vitest。构建另生成 `dist/src/`、`dist/web/` 和 `dist/web-student/`。Windows 的 [Vitest 配置](../vitest.config.ts)限制最多两个 worker，避免 SQLite、磁盘和 DPAPI 子进程争用。原生模块加载失败先排查 [Node ABI](development.md#环境)。
+
+## 浏览器与持续集成
+
+运行 `npm run verify` 前先停止占用[开发端口](development.md#首次安装和双端联调)的服务，或临时改用空闲端口。首次使用可运行 `npx playwright install chromium`。本机 Windows 没有 Playwright Chromium 时会尝试已安装的 Chrome 或 Edge。单独复跑 `npm run test:e2e` 前先运行 `npm run build` 更新前端产物。
+
+[真实浏览器测试](../e2e/batch-grading.spec.ts)在临时工作区启动环回服务，只允许页面访问该来源。用合成作业和固定批改结果检查上传、刷新恢复、批改、复核改分、再次进入、确认和 CSV 下载，验证未确认成绩不会导出。失败跟踪文件留在本地 `test-results/`，勿加入仓库。
+
+[GitHub Actions](../.github/workflows/verify.yml)在 push 和 pull request 后使用锁定 Node 与 `npm ci`。Windows 安装 Chromium 后执行 `npm run verify`。Linux 执行环境、索引、快速、文档和集成检查。两条任务均关闭真实模型调用。远端结果以对应提交的运行记录为准，本地测试不代替 Windows 发布包实机验证或用户验收。
 
 ## 文档检查
 
 ```powershell
-npm test -- --run tests/documentation.test.ts
+npm run docs:check
 ```
 
 [文档回归](../tests/documentation.test.ts)随完整检查运行。扫描根入口、工程页、说明书、计划、验收记录、归档及测试资料 README，跳过验收输入和样例正文。检查本地链接、图片、Markdown 标题锚点、围栏闭合，以及工程页能否从工程入口到达。当前示例另查 JSON 语法、`npm run` 脚本名和个人目录路径。历史报告保留当时的命令。

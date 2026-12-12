@@ -79,6 +79,28 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     expect(polishCss).toMatch(/\.annotated-markdown-body pre\.annotated-md-block\s*\{[^}]*overflow-x:\s*auto;\s*overflow-y:\s*hidden/s);
   });
 
+  it("keeps student search unavailable until confirmed by the current course", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let confirm!: (response: Response) => void;
+    const quota = new Promise<Response>((resolve) => { confirm = resolve; });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/quota")) return quota;
+      if (String(input).endsWith("/tree")) return Response.json({ documents: [] });
+      return Response.json({ sessions: [] });
+    });
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(StudentQaPage, { courseId: "c-1", courseName: "合成课程" })));
+    const toggle = container.querySelector<HTMLInputElement>(".web-search-toggle input")!;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    expect(container.textContent).not.toContain("可使用网络补充");
+    await act(async () => confirm(Response.json({ role: "teacher", modelConfigured: true, webSearchAvailable: true, quota: {} })));
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+  });
+
   it("upserts a brand-new student QA session into the sidebar on final and session_title even if list refresh returns 500", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let streamController!: ReadableStreamDefaultController<Uint8Array>;
@@ -130,6 +152,7 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     });
 
     const textarea = container.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(container.querySelector(".web-search-toggle")?.textContent).toContain("联网不可用");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "请解释进程和线程的区别");
       textarea.dispatchEvent(new Event("input", { bubbles: true }));

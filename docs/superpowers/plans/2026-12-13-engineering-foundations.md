@@ -1,7 +1,5 @@
 # Course Agent 工程治理四阶段实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **目标**　让开发者在干净环境中复现应用、验证关键流程，并能在模型或架构变化后比较结果。
 
 **架构**　沿用教师端、学生端和本地 Workspace 的现有边界。工程检查与测试在开发工具链运行，真实模型、发布实机与用户验收分别记录。工程阶段不改变[产品里程碑](2026-08-02-course-agent-milestones.md#里程碑总览)或推进 M6。
@@ -16,18 +14,27 @@
 
 ## 第一阶段　环境、数据和配置
 
-- [ ] 用 `git check-ignore --no-index` 覆盖学生会话、配置事务、数据库副文件、日志及新目录。修改 `.gitignore` 保留占位文件，增加待提交文件检查，验证敏感样例被拦截且输出不含正文。
-- [ ] 对齐 `release-lock.json`、`.node-version` 和 `package.json`。在 `scripts/` 增加 env:check，核对 Node、npm、SQLite ABI、MuPDF、端口与可选 DDGS。必需项失败时返回非零，缺少可选依赖时指出影响。
-- [ ] 增加 dev:all，教师与学生使用隔离的开发目录、API 和页面端口。验证端口冲突、目录重叠和退出清理。保留原有单端入口。消除合成资料生成器对个人路径的依赖。
-- [ ] 对照 `src/config/app-config.ts` 清理 `config.example.json`，从配置定义生成示例并验证一致性。保持旧工作区可读。核对 `src/main.ts`、学生入口和 Windows 发布脚本，验证搜索依赖缺失时不误报联网可用，解析、离线答疑仍可工作。
-- [ ] 更新[开发指南](../../../.docs/development.md)与[运行指南](../../../.docs/operations-and-security.md)，记录开箱检查、隔离边界与发布能力。
+- [x] 用 `git check-ignore --no-index` 覆盖学生会话、配置事务、数据库副文件、日志及新目录。修改 `.gitignore` 保留占位文件，增加待提交文件检查，验证敏感样例被拦截且输出不含正文。
+- [x] 对齐 `release-lock.json`、`.node-version` 和 `package.json`。在 `scripts/` 增加 env:check，核对 Node、npm、SQLite ABI、MuPDF、端口与可选 DDGS。必需项失败时返回非零，缺少可选依赖时指出影响。
+- [x] 增加 dev:all，教师与学生使用隔离的开发目录、API 和页面端口。验证端口冲突、目录重叠和退出清理。保留原有单端入口。消除合成资料生成器对个人路径的依赖。
+- [x] 对照 `src/config/app-config.ts` 清理 `config.example.json`，从配置定义生成示例并验证一致性。保持旧工作区可读。核对 `src/main.ts`、学生入口和 Windows 发布脚本，验证搜索依赖缺失时不误报联网可用，解析、离线答疑仍可工作。
+- [x] 更新[开发指南](../../../.docs/development.md)与[运行指南](../../../.docs/operations-and-security.md)，记录开箱检查、隔离边界与发布能力。
 
 ## 第二阶段　代码规范与持续验证
 
-- [ ] 配置 ESLint、TypeScript ESLint 和 Prettier。对已有代码分步接入，避免无关格式化。用非法导入、循环依赖与 CSS 样例验证 Agent、Service 以及[历史样式边界](../../../.docs/frontend.md#前端样式约定)。
-- [ ] 在 `package.json` 提供 test:quick、test:integration、docs:check 和 verify。快速测试覆盖核心契约，集成覆盖临时工作区、恢复与学生端权限，完整检查保留所有 Vitest 用例。
-- [ ] 在 `e2e/` 使用 Playwright 驱动真实浏览器，以隔离的临时目录和确定性替身验证批改工作台，包含关键操作、状态保存与再次进入。禁止真实密钥、学生数据和外部模型调用。
-- [ ] 在 `.github/workflows/` 接入 Windows 主线与 Linux 可移植子集。用锁定依赖验证环境、规范、文档、类型、测试、构建和浏览器流程。更新[测试指南](../../../.docs/testing.md)，区分本地结果和远端 CI 证据。
+- [x] 配置 ESLint、TypeScript ESLint 和 Prettier。对已有代码分步接入，避免无关格式化。用非法导入、循环依赖与 CSS 样例验证 Agent、Service 以及[历史样式边界](../../../.docs/frontend.md#前端样式约定)。
+- [x] 在 `package.json` 提供 test:quick、test:integration、docs:check 和 verify。快速测试覆盖核心契约，集成覆盖临时工作区、恢复与学生端权限，完整检查保留所有 Vitest 用例。
+- [x] 在 `e2e/` 使用 Playwright 驱动真实浏览器，以隔离的临时目录和确定性替身验证批改工作台，包含关键操作、状态保存与再次进入。禁止真实密钥、学生数据和外部模型调用。
+- [x] 在 `.github/workflows/` 接入 Windows 主线与 Linux 可移植子集。用锁定依赖验证环境、规范、文档、类型、测试、构建和浏览器流程。更新[测试指南](../../../.docs/testing.md)，区分本地结果和远端 CI 证据。
+
+### 2026-12-13 本地验证记录
+
+规划与上下文整理已先提交为 `33ead24`。本轮在 Windows 使用 Node.js 24.11.1、npm 11.6.2 和本机 Chrome 验证第一、二阶段。
+
+- `npm run verify` 通过。Vitest 通过 881 项，跳过 2 项真实模型测试。服务端和两个前端构建通过，Playwright 批改流程通过 1 项。双前端的分块体积警告留给第三阶段。
+- 快速测试 57 项、集成测试 92 项单独运行通过，均为全量测试的子集。提交钩子已临时指定路径试跑，启用方法见[提交前保护](../../../.docs/operations-and-security.md#提交前保护)。
+- 本机默认端口 5173 不可用。完整验证临时使用 15373 和 15374 作为页面端口。另在临时目录启动双端，两个 API、两个代理健康检查和两个页面均返回 200，退出后四个端口可重新绑定。
+- [工作流](../../../.github/workflows/verify.yml)已配置。未推送，远端 Windows 和 Linux 运行尚无证据。本轮未制作发布包、调用真实模型或变更产品里程碑验收状态。
 
 ## 第三阶段　可维护性和性能
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 from shutil import copyfile
@@ -22,7 +23,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "tests" / "fixtures" / "single-grading" / "ai-life-report"
-SOURCE_RUBRIC = Path(r"D:\Users\almerb\Downloads\export.json")
+SOURCE_RUBRIC = OUT / "rubric-v1.json"
 TITLE = "生成式 AI 生活助手的设计与实现报告"
 STUDENT = "张晓明（20260001）"
 REPORT_MD = """# 生成式 AI 生活助手的设计与实现报告
@@ -166,12 +167,18 @@ def build_pdf(path: Path):
     SimpleDocTemplate(str(path),pagesize=letter,rightMargin=inch,leftMargin=inch,topMargin=.75*inch,bottomMargin=.7*inch,title=TITLE,author=STUDENT).build(story,onFirstPage=furniture,onLaterPages=furniture)
 
 def main():
-    OUT.mkdir(parents=True,exist_ok=True)
-    copyfile(SOURCE_RUBRIC,OUT/"rubric-v1.json")
-    (OUT/"20260001_张晓明_生成式AI生活助手报告.md").write_text(REPORT_MD,encoding="utf-8")
-    build_docx(OUT/"20260001_张晓明_生成式AI生活助手报告.docx")
-    build_pdf(OUT/"20260001_张晓明_生成式AI生活助手报告.pdf")
-    parsed=json.loads((OUT/"rubric-v1.json").read_text(encoding="utf-8"))
-    assert parsed["hash"]=="949736269815dc30601a22a1fb1af84aee4752b11166685eb278e40becec4ae7"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=OUT)
+    out = parser.parse_args().output.resolve()
+    parsed = json.loads(SOURCE_RUBRIC.read_text(encoding="utf-8"))
+    if parsed["hash"] != "949736269815dc30601a22a1fb1af84aee4752b11166685eb278e40becec4ae7":
+        parser.error("Unexpected frozen rubric hash")
+    out.mkdir(parents=True, exist_ok=True)
+    if out != OUT.resolve():
+        copyfile(SOURCE_RUBRIC, out / "rubric-v1.json")
+    stem = out / "20260001_张晓明_生成式AI生活助手报告"
+    stem.with_suffix(".md").write_text(REPORT_MD, encoding="utf-8")
+    build_docx(stem.with_suffix(".docx"))
+    build_pdf(stem.with_suffix(".pdf"))
 
 if __name__ == "__main__": main()
