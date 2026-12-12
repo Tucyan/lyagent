@@ -177,7 +177,10 @@ function Build-Package([string]$NodeRuntime) {
   $abi = Test-BetterSqliteAbi $stage
   Test-LocalDocumentEngine $stage
   Assert-PackageIsClean $stage
+  $build = Get-Content -LiteralPath (Join-Path $stage "app\dist\src\build-info.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($build.version -ne $version) { throw "Application and build versions differ" }
   $manifest = [ordered]@{
+    build = $build
     schemaVersion = 1
     name = "course-agent"
     version = $version

@@ -8,6 +8,10 @@
 
 同源页面使用 [History 导航](../web/src/lib/app-navigation.ts)并响应浏览器前进后退，避免切换会话时重新挂载设置检查。API 下载、外部链接及保存设置后重启保留原生导航。新增教师路由时同时检查 [SPA 直接访问](../src/api/web-assets.ts)、[路由测试](../tests/web-assets.test.ts)及[侧栏导航](../tests/teacher-sidebar-navigation.test.tsx)。
 
+教师总览和模型设置、学生身份页面随入口加载，其余业务页通过 `React.lazy` 加载。DOCX 原件获取后才导入 [docx-preview](../web/src/components/grading/OriginalDocumentPreview.tsx)。调整路由后按[性能测量方法](testing.md#性能测量)比较首屏实际加载量。
+
+[批改对话](../web/src/components/grading/GradingConversation.tsx)维护历史消息、实时消息、步骤时间线和评分摘要，配套[独立样式](../web/src/styles/grading-conversation.css)。会话切换、请求归属和是否允许回答由主页面控制。
+
 ## 教师页面与状态
 
 | 路由和实现 | 修改后优先核对 |

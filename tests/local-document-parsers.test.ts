@@ -36,6 +36,12 @@ function buildBlankPdfBytes(): Uint8Array {
 }
 
 describe("local-document-parsers", () => {
+  it("visits paragraphs and tables in order across XML whitespace and similarly named tags", () => {
+    const xml = "<w:body><w:p\nw:id=\"1\"><w:pPr/><w:r><w:t>before</w:t></w:r></w:p><w:tbl\tw:id=\"2\"><w:tr><w:tc><w:p><w:r><w:t>middle</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>after</w:t></w:r></w:p></w:body>";
+    const parsed = parseDocxDocument(zipSync({"word/document.xml": strToU8(xml)}));
+    expect(parsed.markdown).toMatch(/before[\s\S]*\| middle \|[\s\S]*after/);
+  });
+
   it("parses the real DOCX fixture with headings, tables, and Chinese body text", async () => {
     const bytes = new Uint8Array(await readFile(path.join(FIXTURE_DIR, "20260001_张晓明_生成式AI生活助手报告.docx")));
     const result = parseDocxDocument(bytes);

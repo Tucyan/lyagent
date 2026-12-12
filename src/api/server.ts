@@ -1,3 +1,4 @@
+import { appVersion } from "../core/versions.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import multipart from "@fastify/multipart";
 import { randomUUID } from "node:crypto";
@@ -304,7 +305,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
   });
 
   const defaultRuntimeStatus = {
-    appVersion: "0.1.0",
+    appVersion,
     appPort: 0,
     converter: { provider: "local" as const, status: "unavailable" as const, version: "local-mupdf-fflate", device: "in-process" as const, port: 0 },
     workspaceConfigured: false,

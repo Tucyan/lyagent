@@ -174,22 +174,15 @@ export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
   const bodyXml = bodyMatch?.[1] ?? xml;
 
   const lines: string[] = [];
-  let cursor = 0;
-  while (cursor < bodyXml.length) {
-    const nextP = bodyXml.indexOf("<w:p", cursor);
-    const nextTbl = bodyXml.indexOf("<w:tbl", cursor);
-    if (nextP === -1 && nextTbl === -1) break;
-
-    const isTable = nextTbl !== -1 && (nextP === -1 || nextTbl < nextP);
-    if (isTable) {
-      const boundary = bodyXml[nextTbl + 6];
-      if (boundary !== ">" && boundary !== " ") {
-        cursor = nextTbl + 6;
-        continue;
-      }
-      const endTbl = bodyXml.indexOf("</w:tbl>", nextTbl);
+  // A single cursor avoids scanning the entire remaining document for a missing table on each paragraph.
+  const block = /<w:(p|tbl)(?=[\s>])/g;
+  let match: RegExpExecArray | null;
+  while ((match = block.exec(bodyXml))) {
+    const start = match.index;
+    if (match[1] === "tbl") {
+      const endTbl = bodyXml.indexOf("</w:tbl>", start);
       if (endTbl === -1) break;
-      const tblXml = bodyXml.slice(nextTbl, endTbl + 8);
+      const tblXml = bodyXml.slice(start, endTbl + 8);
       const rows: string[][] = [];
       for (const rowMatch of tblXml.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)) {
         const cells: string[] = [];
@@ -216,16 +209,11 @@ export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
       if (tableLines.length > 0) {
         lines.push(...tableLines, "");
       }
-      cursor = endTbl + 8;
+      block.lastIndex = endTbl + 8;
     } else {
-      const boundary = bodyXml[nextP + 4];
-      if (boundary !== ">" && boundary !== " ") {
-        cursor = nextP + 4;
-        continue;
-      }
-      const endP = bodyXml.indexOf("</w:p>", nextP);
+      const endP = bodyXml.indexOf("</w:p>", start);
       if (endP === -1) break;
-      const pXml = bodyXml.slice(nextP, endP + 6);
+      const pXml = bodyXml.slice(start, endP + 6);
       const { text, images } = extractParagraphContent(pXml, rels, entries, collector, "w:t");
       if (text) {
         const style = /<w:pStyle\b[^>]*w:val="([^"]+)"/.exec(pXml)?.[1] ?? "";
@@ -234,7 +222,7 @@ export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
       for (const imagePath of images) {
         lines.push(`![附图](${imagePath})`, "");
       }
-      cursor = endP + 6;
+      block.lastIndex = endP + 6;
     }
   }
 

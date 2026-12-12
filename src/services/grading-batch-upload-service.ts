@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { openGradingDatabase } from "./grading-schema.js";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import { findDuplicateStudentNumbers } from "./grading-batch-service.js";
 import {
@@ -167,17 +168,14 @@ export class GradingBatchUploadService {
     private readonly now: () => string = () => new Date().toISOString(),
     fileOperations: GradingBatchUploadFileOperations = {},
   ) {
-    this.database = new Database(path.join(path.resolve(root), "grading.sqlite"));
-    this.database.pragma("journal_mode = WAL");
-    this.database.pragma("foreign_keys = ON");
-        this.filesystem = new SafeFilesystem(root, {
+    this.filesystem = new SafeFilesystem(root, {
       allowedExtensions: new Set([".md", ".txt", ".pdf", ".docx", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".json"]),
     });
     this.removeDirectory = fileOperations.removeDirectory ?? (async (relativePath) => {
       try { await this.filesystem.removeDirectory(relativePath); }
       catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     });
-    this.migrate();
+    this.database = openGradingDatabase(root, "uploads", this.now);
   }
 
   async createUpload(input: {
@@ -765,98 +763,6 @@ export class GradingBatchUploadService {
     catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
 
-  private migrate(): void {
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS grading_batch_uploads (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        assignment_id TEXT NOT NULL,
-        rubric_version INTEGER NOT NULL,
-        concurrency INTEGER NOT NULL CHECK (concurrency BETWEEN 1 AND 8),
-        status TEXT NOT NULL,
-        committed_batch_id TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS grading_batch_upload_items (
-        id TEXT PRIMARY KEY,
-        upload_id TEXT NOT NULL REFERENCES grading_batch_uploads(id) ON DELETE CASCADE,
-        filename TEXT NOT NULL,
-        report_path TEXT,
-        asset_manifest_json TEXT NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL,
-        student_name TEXT,
-        student_number TEXT,
-        session_id TEXT,
-        error_code TEXT,
-        error_message TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS grading_batch_upload_items_status_idx
-        ON grading_batch_upload_items(upload_id, status, created_at);
-      CREATE TABLE IF NOT EXISTS grading_batch_upload_schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      );
-    `);
-    const migration = this.database.prepare(
-      "SELECT 1 FROM grading_batch_upload_schema_migrations WHERE version = 1",
-    ).get();
-    if (!migration) this.database.transaction(() => {
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS grading_batch_upload_replacements (
-          id TEXT PRIMARY KEY,
-          upload_id TEXT NOT NULL,
-          item_id TEXT NOT NULL,
-          state TEXT NOT NULL CHECK (state IN ('prepared', 'cleanup')),
-          staged_base TEXT NOT NULL,
-          backup_base TEXT NOT NULL,
-          had_original INTEGER NOT NULL CHECK (had_original IN (0, 1)),
-          old_session_id TEXT,
-          created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS grading_batch_upload_replacements_order_idx
-          ON grading_batch_upload_replacements(created_at, id);
-      `);
-      this.database.prepare(
-        "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (1, ?)",
-      ).run(this.now());
-    }).immediate();
-    const migration2 = this.database.prepare(
-      "SELECT 1 FROM grading_batch_upload_schema_migrations WHERE version = 2",
-    ).get();
-    if (!migration2) this.database.transaction(() => {
-      const cols = new Set((this.database.prepare("PRAGMA table_info(grading_batch_uploads)").all() as Array<{ name: string }>).map(({ name }) => name));
-      if (!cols.has("auto_confirm_high_confidence")) {
-        this.database.exec(
-          "ALTER TABLE grading_batch_uploads ADD COLUMN auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1))",
-        );
-      }
-      this.database.prepare(
-        "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (2, ?)",
-      ).run(this.now());
-    }).immediate();
-    const migration3 = this.database.prepare(
-      "SELECT 1 FROM grading_batch_upload_schema_migrations WHERE version = 3",
-    ).get();
-    if (!migration3) this.database.transaction(() => {
-      const cols = new Set((this.database.prepare("PRAGMA table_info(grading_batch_uploads)").all() as Array<{ name: string }>).map(({ name }) => name));
-      if (!cols.has("auto_confirm_overall_threshold")) {
-        this.database.exec(
-          "ALTER TABLE grading_batch_uploads ADD COLUMN auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85",
-        );
-      }
-      if (!cols.has("auto_confirm_minimum_threshold")) {
-        this.database.exec(
-          "ALTER TABLE grading_batch_uploads ADD COLUMN auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7",
-        );
-      }
-      this.database.prepare(
-        "INSERT INTO grading_batch_upload_schema_migrations(version, applied_at) VALUES (3, ?)",
-      ).run(this.now());
-    }).immediate();
-  }
 }
 
 function validateFilename(filename: string): string {

@@ -1,17 +1,18 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { AdminShell } from "./components/AdminShell";
 import { ToastProvider } from "./components/ToastProvider";
-import { CourseQaPage } from "./pages/CourseQaPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { KnowledgeLibraryPage } from "./pages/KnowledgeLibraryPage";
-import { RubricPage } from "./pages/RubricPage";
-import { GradingPage } from "./pages/GradingPage";
-import { GradingBatchPage } from "./pages/GradingBatchPage";
-import { GradingBatchReviewPage } from "./pages/GradingBatchReviewPage";
-import { GradingExportPage } from "./pages/GradingExportPage";
 import { ModelSettingsPage } from "./pages/ModelSettingsPage";
 import { resolveAppRoute } from "./pages/model-settings-page-model";
 import { navigateWithinApp } from "./lib/app-navigation";
+
+const CourseQaPage = lazy(() => import("./pages/CourseQaPage.js").then(module => ({ default: module.CourseQaPage })));
+const KnowledgeLibraryPage = lazy(() => import("./pages/KnowledgeLibraryPage.js").then(module => ({ default: module.KnowledgeLibraryPage })));
+const RubricPage = lazy(() => import("./pages/RubricPage.js").then(module => ({ default: module.RubricPage })));
+const GradingPage = lazy(() => import("./pages/GradingPage.js").then(module => ({ default: module.GradingPage })));
+const GradingBatchPage = lazy(() => import("./pages/GradingBatchPage.js").then(module => ({ default: module.GradingBatchPage })));
+const GradingBatchReviewPage = lazy(() => import("./pages/GradingBatchReviewPage.js").then(module => ({ default: module.GradingBatchReviewPage })));
+const GradingExportPage = lazy(() => import("./pages/GradingExportPage.js").then(module => ({ default: module.GradingExportPage })));
 
 export function App() {
   const [location, setLocation] = useState(() => ({ path: window.location.pathname, search: window.location.search }));
@@ -57,7 +58,7 @@ export function App() {
     }
   }, [path]);
   if (path === "/setup") return <ToastProvider><ModelSettingsPage mode="setup" /></ToastProvider>;
-  return <ToastProvider><SetupGuard path={path}><ApplicationPage path={path} /></SetupGuard></ToastProvider>;
+  return <ToastProvider><SetupGuard path={path}><Suspense fallback={<p role="status">正在加载页面…</p>}><ApplicationPage path={path} /></Suspense></SetupGuard></ToastProvider>;
 }
 
 function SetupGuard({ path, children }: { path: string; children: ReactNode }) {

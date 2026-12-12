@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import path from "node:path";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { openGradingDatabase } from "./grading-schema.js";
 import PQueue from "p-queue";
 import {
   AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
@@ -202,14 +202,11 @@ export class GradingBatchService {
       leaseMs?: number;
     } = {},
   ) {
-    this.database = new Database(path.join(path.resolve(root), "grading.sqlite"));
-    this.database.pragma("journal_mode = WAL");
-    this.database.pragma("foreign_keys = ON");
     this.now = options.now ?? (() => new Date().toISOString());
     this.workerId = options.workerId ?? randomUUID();
     this.leaseMs = options.leaseMs ?? 30_000;
     this.summaries = new GradingSummaryService(root);
-    this.migrate();
+    this.database = openGradingDatabase(root, "batches");
   }
 
   async createBatch(input: {
@@ -894,89 +891,6 @@ export class GradingBatchService {
     return this.database.prepare("UPDATE grading_batches SET status = 'completed', updated_at = ? WHERE id = ? AND status IN ('running', 'paused')").run(this.now(), batchId).changes === 1;
   }
 
-  private migrate(): void {
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS grading_batches (
-        id TEXT PRIMARY KEY,
-        course_id TEXT,
-        title TEXT NOT NULL,
-        assignment_id TEXT NOT NULL,
-        rubric_version INTEGER NOT NULL,
-        status TEXT NOT NULL,
-        concurrency INTEGER NOT NULL CHECK (concurrency BETWEEN 1 AND 8),
-        auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1)),
-        auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85,
-        auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS grading_batch_jobs (
-        id TEXT PRIMARY KEY,
-        batch_id TEXT NOT NULL REFERENCES grading_batches(id) ON DELETE CASCADE,
-        session_id TEXT NOT NULL REFERENCES grading_sessions(id) ON DELETE RESTRICT,
-        student_name TEXT NOT NULL,
-        student_number TEXT NOT NULL,
-        submission_title TEXT NOT NULL,
-        status TEXT NOT NULL,
-        attempt_count INTEGER NOT NULL DEFAULT 0,
-        max_attempts INTEGER NOT NULL DEFAULT 3,
-        run_id TEXT,
-        lease_owner TEXT,
-        lease_expires_at TEXT,
-        last_error_code TEXT,
-        question TEXT,
-        next_kind TEXT NOT NULL DEFAULT 'grade',
-        next_message TEXT NOT NULL DEFAULT '请开始批改当前作业。',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE (batch_id, session_id),
-        UNIQUE (batch_id, student_number)
-      );
-      CREATE INDEX IF NOT EXISTS grading_batch_jobs_claim_idx
-        ON grading_batch_jobs(batch_id, status, created_at);
-      CREATE UNIQUE INDEX IF NOT EXISTS grading_batch_jobs_session_unique_idx
-        ON grading_batch_jobs(session_id);
-    `);
-    const columns = new Set((this.database.prepare("PRAGMA table_info(grading_batch_jobs)").all() as Array<{ name: string }>).map(({ name }) => name));
-    if (!columns.has("next_kind")) this.database.exec("ALTER TABLE grading_batch_jobs ADD COLUMN next_kind TEXT NOT NULL DEFAULT 'grade'");
-    if (!columns.has("next_message")) this.database.exec("ALTER TABLE grading_batch_jobs ADD COLUMN next_message TEXT NOT NULL DEFAULT '请开始批改当前作业。'");
-    const batchColumns = new Set((this.database.prepare("PRAGMA table_info(grading_batches)").all() as Array<{ name: string }>).map(({ name }) => name));
-    if (!batchColumns.has("course_id")) {
-      this.database.exec("ALTER TABLE grading_batches ADD COLUMN course_id TEXT");
-    }
-    if (!batchColumns.has("auto_confirm_high_confidence")) {
-      this.database.exec(
-        "ALTER TABLE grading_batches ADD COLUMN auto_confirm_high_confidence INTEGER NOT NULL DEFAULT 0 CHECK (auto_confirm_high_confidence IN (0, 1))",
-      );
-    }
-    if (!batchColumns.has("auto_confirm_overall_threshold")) {
-      this.database.exec(
-        "ALTER TABLE grading_batches ADD COLUMN auto_confirm_overall_threshold REAL NOT NULL DEFAULT 0.85",
-      );
-    }
-    if (!batchColumns.has("auto_confirm_minimum_threshold")) {
-      this.database.exec(
-        "ALTER TABLE grading_batches ADD COLUMN auto_confirm_minimum_threshold REAL NOT NULL DEFAULT 0.7",
-      );
-    }
-    if (this.database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grading_sessions'").get()) {
-      const sessionColumns = new Set((this.database.prepare("PRAGMA table_info(grading_sessions)").all() as Array<{ name: string }>).map(({ name }) => name));
-      if (sessionColumns.has("course_id")) {
-        this.database.exec(`
-          UPDATE grading_batches
-          SET course_id = (
-            SELECT s.course_id
-            FROM grading_batch_jobs j
-            JOIN grading_sessions s ON s.id = j.session_id
-            WHERE j.batch_id = grading_batches.id
-            LIMIT 1
-          )
-          WHERE course_id IS NULL
-        `);
-      }
-    }
-    this.database.pragma("user_version = 7");
-  }
 }
 
 function jobFromRow(row: JobRow): GradingBatchJob {

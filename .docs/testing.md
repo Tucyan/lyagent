@@ -36,6 +36,15 @@ npm run build
 
 [GitHub Actions](../.github/workflows/verify.yml)在 push 和 pull request 后使用锁定 Node 与 `npm ci`。Windows 安装 Chromium 后执行 `npm run verify`。Linux 执行环境、索引、快速、文档和集成检查。两条任务均关闭真实模型调用。远端结果以对应提交的运行记录为准，本地测试不代替 Windows 发布包实机验证或用户验收。
 
+## 性能测量
+
+先执行 `npm run build`，再执行 `npm run benchmark`。使用与[浏览器测试](#浏览器与持续集成)相同的 Chromium 选择策略。[测量脚本](../scripts/benchmark.mjs)只使用临时 Workspace、合成 DOCX 和本机服务。
+
+- 入口测试用固定的设置和登录响应，分别新建 3 个独立浏览器上下文，报告首个输入框可见时的页面时钟、实际加载 JS 字节和产物 JS/CSS 总量。比较中位数时保留原始值。
+- 解析测试先预热健康接口，发起一次 HTTP 请求，随即提交 1 份或 4 份合成报告。记录整组解析耗时、并发请求耗时、事件循环最大延迟和进程累计 RSS 峰值。大文件按实际解析器执行，结果不能外推至所有格式。
+
+性能数据受硬件和后台负载影响，按同机、同版本浏览器和相同输入比较。[第三阶段记录](../docs/acceptance/2026-12-13-engineering.md)给出本次数据和取舍。
+
 ## 文档检查
 
 ```powershell

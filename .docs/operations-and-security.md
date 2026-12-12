@@ -89,6 +89,12 @@ git hook run pre-commit
 
 企业微信的适配与技术验证见 [M7](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md#m7企业微信课程答疑)。
 
+## 构建追踪
+
+[package.json](../package.json) 的 `version` 是应用版本来源。`npm run build` 最后运行[构建记录脚本](../scripts/build-info.mjs)，生成 `dist/src/build-info.json`。生成记录前会[清理旧编译输出](../scripts/prune-build.mjs)，仅处理 `dist/src` 下源码已删除且源码映射、生成标记和配套文件均匹配的 JS、声明和映射。Windows 包把同一记录写入 `release-manifest.json` 的 `build`，便于定位版本、提交、未提交状态、[数据库版本](domain-and-storage.md#sqlite-升级与启动恢复)和构建指纹。无法读取 Git 时，提交与改动状态为 `null`。`dirty=true` 时不能只凭提交号复现构建。
+
+`buildId` 来自服务器 JS 与依赖清单、两端静态产物的 SHA-256 指纹。学生前端只计入构建记录，教师发布包不提供学生站点。`promptSha256` 对编译后的 Agent 模块整体取指纹，涵盖提示词和相关代码，不采集会话或运行时输入。相同应用版本下也能区分实现快照。该指纹不能替代发布 ZIP 的外部校验。变更汇总见[更新日志](../CHANGELOG.md)。
+
 ## 验证 Windows 发布包
 
 1. 从当前源码构建教师端发布包时运行 `npm run release:win`，输出单一纯 Node 轻量包 `release/course-agent-v<version>-win-x64.zip`（内置 Node 运行时、`better-sqlite3` 与 `mupdf` WASM，文档解析随应用运行）。运行时版本和下载校验见 [release-lock.json](../release-lock.json)。

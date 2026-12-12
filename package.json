@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node scripts/node.mjs node_modules/concurrently/dist/bin/index.js -k --restart-tries -1 --restart-after 250 \"tsx src/dev.ts\" \"vite --config web/vite.config.ts\"",
     "dev:student": "node scripts/node.mjs node_modules/concurrently/dist/bin/index.js -k --restart-tries -1 --restart-after 250 \"tsx src/student-main.ts\" \"vite --config web-student/vite.config.ts\"",
-    "build": "npm run build:server && npm run build:web && npm run build:web-student",
+    "build": "npm run build:server && npm run build:web && npm run build:web-student && npm run build:info",
     "build:server": "tsc -p tsconfig.json",
     "build:web": "vite build --config web/vite.config.ts",
     "build:web-student": "vite build --config web-student/vite.config.ts",
@@ -29,8 +29,10 @@
     "docs:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/documentation.test.ts",
     "lint": "eslint src web/src web-student/src tests scripts e2e playwright.config.ts && npm run architecture:check",
     "architecture:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/architecture.test.ts",
-    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/check-index.mjs scripts/architecture.ts scripts/dev-*.ts scripts/env-check.ts scripts/generate-config-example.ts scripts/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/architecture.test.ts tests/engineering.test.ts tests/repository-guard.test.ts tests/dev-environment.test.ts",
-    "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e"
+    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/check-index.mjs scripts/architecture.ts scripts/dev-*.ts scripts/env-check.ts scripts/generate-config-example.ts scripts/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/architecture.test.ts tests/engineering.test.ts tests/repository-guard.test.ts tests/dev-environment.test.ts scripts/build-info.mjs scripts/benchmark.mjs tests/phase-three.test.ts tests/schema-migrations.test.ts tests/grading-conversation.test.tsx",
+    "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e",
+    "build:info": "node scripts/node.mjs scripts/build-info.mjs",
+    "benchmark": "node scripts/node.mjs --import tsx scripts/benchmark.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.83.0",

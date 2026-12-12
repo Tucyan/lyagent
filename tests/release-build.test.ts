@@ -92,14 +92,15 @@ describe("Windows release builder", () => {
       await writeFile(archive, bytes);
       const sums = path.join(directory, "SHA256SUMS.txt");
       await writeFile(sums, `${createHash("sha256").update(bytes).digest("hex")}  ${path.basename(archive)}\n`);
-      const verify = () => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "scripts/verify-release.ps1"), "-ReleaseRoot", directory, "-PackagePath", archive], { stdio: "pipe", timeout: 15_000 }).toString();
+      const verify = (explicit = true) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "scripts/verify-release.ps1"), "-ReleaseRoot", directory, ...(explicit ? ["-PackagePath", archive] : [])], { stdio: "pipe", timeout: 15_000 }).toString();
       expect(verify()).toContain("Archive SHA-256 verified");
+      expect(verify(false)).toContain("Archive SHA-256 verified");
       await writeFile(archive, "changed archive");
       expect(verify).toThrow();
       await rm(sums);
       expect(verify).toThrow();
     } finally { await rm(directory, { recursive: true, force: true }); }
-  });
+  }, 25_000); // Four separate Windows PowerShell launches can exceed Vitest’s default budget.
 });
 
 describe("release launcher", () => {

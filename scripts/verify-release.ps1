@@ -28,7 +28,8 @@ foreach ($line in [IO.File]::ReadAllLines($checksumPath)) {
   $expected[$name] = $Matches[1].ToLowerInvariant()
 }
 if ($PackagePath.Count -eq 0) {
-  $PackagePath = @([IO.Directory]::GetFiles($ReleaseRoot, 'course-agent-v*-win-x64-*.zip', [IO.SearchOption]::TopDirectoryOnly))
+  $PackagePath = @([IO.Directory]::GetFiles($ReleaseRoot, 'course-agent-v*-win-x64*.zip', [IO.SearchOption]::TopDirectoryOnly) |
+    Where-Object { [IO.Path]::GetFileName($_) -match '-win-x64(?:-.+)?\.zip$' })
 }
 if ($PackagePath.Count -eq 0) { throw "No Windows release archives were found." }
 foreach ($archive in $PackagePath) {

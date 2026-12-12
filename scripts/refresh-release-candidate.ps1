@@ -39,10 +39,11 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\archive\2026-10-trial\2026-10-
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\archive\2026-10-trial\2026-10-07-storage-release-baseline.md') -Destination (Join-Path $stage 'docs\acceptance')
 [IO.Directory]::CreateDirectory((Join-Path $stage 'docs\acceptance\screenshots')) | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\archive\2026-10-trial\screenshots\2026-10-08') -Destination (Join-Path $stage 'docs\acceptance\screenshots') -Recurse
+$package = [IO.File]::ReadAllText((Join-Path $repoRoot 'package.json')) | ConvertFrom-Json
 $head = (& git -C $repoRoot rev-parse HEAD).Trim()
 $lock = [IO.File]::ReadAllText((Join-Path $repoRoot 'release-lock.json')) | ConvertFrom-Json
 $manifest = [ordered]@{
-  schemaVersion = 1; name = 'course-agent'; version = '0.1.0'; platform = 'win32'; architecture = 'x64'
+  schemaVersion = 1; name = 'course-agent'; version = $package.version; platform = 'win32'; architecture = 'x64'
   packageMode = 'full'; modelsIncluded = $true
   node = @{ version = $lock.node.version; abi = '137'; archiveSha256 = $lock.node.sha256 }
   python = @{ version = $lock.python.version; installerSha256 = $lock.python.sha256 }

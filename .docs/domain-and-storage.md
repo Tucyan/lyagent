@@ -37,6 +37,14 @@ workspace/
 
 学生答疑以 `userId + courseId` 隔离，历史以 JSON 存在 `student-sessions/{userId}/{courseId}/{sessionId}.json`。`state/student-portal.sqlite` 保存账号、登录会话、课程访问许可、邀请码、同步令牌记录、额度策略和用量账本。学生端按课程从 `knowledge/` 读取当前 active release。两个入口从同一仓库使用默认 Workspace 时，学生端直接读取教师端发布的 `knowledge/`。学生端使用独立 Workspace 时，由教师端主动推送已发布知识版本。并行开发的独立目录设置见[本地开发](development.md#独立学生端)。
 
+## SQLite 升级与启动恢复
+
+[版本定义](../src/core/versions.ts)列出支持的上限。[教师库迁移](../src/services/grading-schema.ts)保留同一个 `grading.sqlite` 的三组入口。会话和批次共用 `PRAGMA user_version`，历史上任一组都能将它写成 7，不能凭该数字跳过另一组的建表和缺列检查。批量上传单独使用 `grading_batch_upload_schema_migrations`。[学生库](../src/student/db/student-db.ts)使用独立的 `schema_migrations`。
+
+每个入口在一个 SQLite 立即事务内检查版本、补表或列并写入本组记录。失败回滚并关闭该连接，已完成的其他入口保持原状。版本高于程序支持范围时停止，先核对应用版本和备份，禁止手工调低版本号。每次启动仍需恢复上次中断的作业命名和旧版失败状态。该事务不覆盖文件系统，跨文件恢复仍遵守下文的协调规则。
+
+[迁移回归](../tests/schema-migrations.test.ts)覆盖空库、旧库缺列、不同入口顺序、重复运行、中断回滚与高版本拒绝。新增升级时同步核对历史数据和迁移标记。
+
 ## 事实来源
 
 | 要回答的问题 | 首先读取 | 可重建或派生 |

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { renderAsync } from "docx-preview";
 import { apiFetch } from "../../lib/api";
 
 const PREVIEWABLE_ORIGINAL_EXTENSIONS = new Set([".pdf", ".docx", ".png", ".jpg", ".jpeg"]);
@@ -38,6 +37,8 @@ export function OriginalDocumentPreview({
         return response.arrayBuffer();
       })
       .then(async (buffer) => {
+        if (cancelled) return;
+        const { renderAsync } = await import("docx-preview");
         if (cancelled || !docxHostRef.current) return;
         docxHostRef.current.innerHTML = "";
         await renderAsync(buffer, docxHostRef.current, undefined, {

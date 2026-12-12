@@ -98,8 +98,8 @@ export function checkImports(files: Record<string, string>) {
 }
 
 const legacy: Record<string, number[]> = {
-  "web/src/styles.css": [764, 2481, 19],
-  "web/src/styles/ux-polish.css": [1166, 4716, 191],
+  "web/src/styles.css": [760, 2467, 19],
+  "web/src/styles/ux-polish.css": [1125, 4541, 189],
 };
 export function checkStyles(file: string, text: string) {
   const css = postcss.parse(text, { from: file });

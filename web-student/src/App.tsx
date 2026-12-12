@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { StudentShell, type StudentActiveTab, type StudentCourseOption, type StudentUser } from "./components/StudentShell";
 import { navigateStudent, studentJson } from "./lib/api";
 import { AdminSetupPage, ChangePasswordModal, LoginPage, RegisterPage } from "./pages/AuthPages";
-import { StudentMaterialsPage } from "./pages/StudentMaterialsPage";
-import { StudentQaPage } from "./pages/StudentQaPage";
-import { TeacherAdminPage } from "./pages/TeacherAdminPage";
+
+const StudentMaterialsPage = lazy(() => import("./pages/StudentMaterialsPage.js").then(module => ({ default: module.StudentMaterialsPage })));
+const StudentQaPage = lazy(() => import("./pages/StudentQaPage.js").then(module => ({ default: module.StudentQaPage })));
+const TeacherAdminPage = lazy(() => import("./pages/TeacherAdminPage.js").then(module => ({ default: module.TeacherAdminPage })));
 
 export function App() {
   const [pathname, setPathname] = useState(window.location.pathname);
@@ -125,6 +126,7 @@ export function App() {
         }}
         onOpenChangePassword={() => setShowChangePassword(true)}
       >
+        <Suspense fallback={<p role="status">正在加载页面…</p>}>
         {activeTab === "admin" ? (
           <TeacherAdminPage />
         ) : activeTab === "qa" ? (
@@ -135,6 +137,7 @@ export function App() {
         ) : (
           <StudentMaterialsPage courseId={courseId} />
         )}
+        </Suspense>
       </StudentShell>
 
       {(user.mustChangePassword || showChangePassword) && (

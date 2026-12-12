@@ -1,3 +1,4 @@
+import { appVersion } from "./core/versions.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import pino from "pino";
@@ -41,7 +42,7 @@ const app = await createServer({
   ...(runtime.gradingAgentFactory ? { submissionTitleAgentFactory: runtime.gradingAgentFactory } : {}),
   modelStatus: runtime.status,
   modelConfigService,
-  runtimeStatus: { appVersion: "0.1.0", appPort: port, converter: { provider: "local", status: "ready", version: converterHealth.version ?? "local-mupdf-fflate", device: "in-process", port: 0 }, workspaceConfigured: Boolean(primaryApiKey) },
+  runtimeStatus: { appVersion, appPort: port, converter: { provider: "local", status: "ready", version: converterHealth.version ?? "local-mupdf-fflate", device: "in-process", port: 0 }, workspaceConfigured: Boolean(primaryApiKey) },
   ...(process.env.COURSE_AGENT_SUPERVISED === "1" ? { requestRestart: () => { void app.close().finally(() => process.exit(42)); } } : {}),
   ...(process.env.COURSE_AGENT_RUNTIME_OWNER ? { runtimeOwnerToken: process.env.COURSE_AGENT_RUNTIME_OWNER } : {}),
   modelApiSecurity: {
