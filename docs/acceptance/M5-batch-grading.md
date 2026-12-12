@@ -11,7 +11,7 @@
 
 ## 启动方法
 
-按[本地开发](../../.docs/development.md#启动教师工作台)或[发布包指引](../../.docs/operations-and-security.md#验证-windows-发布包)启动。在网页配置模型，选定测试课程及已冻结评分标准，再打开「批量批改」。测试需转换的报告时确认 Docling 已就绪。
+按[本地开发](../../.docs/development.md#启动教师工作台)或[发布包指引](../../.docs/operations-and-security.md#验证-windows-发布包)启动。在网页配置模型，选定测试课程及已冻结评分标准，再打开「批量批改」。按[文档格式支持](../../.docs/development.md#文档格式支持)准备合成报告，混合上传时逐项核对解析状态。
 
 ## 手工验收步骤
 

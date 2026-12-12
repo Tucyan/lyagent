@@ -1,17 +1,15 @@
 # Course Agent
 
-Course Agent 的 Windows 教师工作台提供课程资料发布、带引用的答疑、评分表设计、单份和批量批改、教师复核与成绩导出。独立学生端提供课程资料阅读与答疑，由教师管理账号、课程访问和额度。
+教师工作台在 Windows 本机运行，支持发布课程资料、带引用答疑、设计评分表、单份与批量批改、复核及导出成绩。独立学生端提供资料阅读和答疑，教师管理账号、课程访问和额度。
 
-## 使用与开发
+## 使用工作台
 
-解压 Windows 发布包后运行包内的 `start-course-agent.bat`。启动器负责启动教师工作台和 Docling。首次打开工作台时先配置模型，再创建课程。资料需要教师确认发布，评分表需要教师确认冻结。批改结果默认由教师确认，也可在创建会话或批次时选择高置信度自动确认。
+1. 按[发布包验证流程](.docs/operations-and-security.md#验证-windows-发布包)校验并解压，运行包内的 `start-course-agent.bat`，保持启动窗口打开。文档解析已内置。
+2. 首次使用先配置主模型，再创建课程。教师确认发布后，答疑才能引用课程资料。
+3. 批改前先冻结评分表。默认由教师确认结果，创建会话或批次时可选高置信度自动确认。
 
-源码启动及独立学生端配置见[本地开发指南](.docs/development.md)。发布包校验、解压和启动验收见[运行指南](.docs/operations-and-security.md#验证-windows-发布包)。
+[教师工作台使用说明](docs/使用说明书.md)包含操作步骤和浏览器截图。[本地开发](.docs/development.md)说明如何从源码启动教师端和独立学生端。
 
-## 文档
+## 参与开发
 
-- [教师工作台使用说明](docs/使用说明书.md)
-- [工程文档](.docs/README.md)
-- [产品计划](plan.md)和[里程碑状态](docs/superpowers/plans/2026-08-02-course-agent-milestones.md)
-- [验收步骤与实测证据](docs/acceptance/README.md)
-- [历史文档归档](docs/archive/README.md)
+从[仓库约束](AGENTS.md)和[工程文档入口](.docs/README.md)开始，按任务定位源码与测试。查范围看[产品计划](plan.md)，查交付状态看[里程碑](docs/superpowers/plans/2026-08-02-course-agent-milestones.md)，复测看[验收记录](docs/acceptance/README.md)。

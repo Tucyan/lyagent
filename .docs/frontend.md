@@ -1,0 +1,37 @@
+# 前端开发
+
+教师侧从 [App.tsx](../web/src/App.tsx) 和 [API 客户端](../web/src/lib/api.ts)进入。学生侧使用独立的 [App.tsx](../web-student/src/App.tsx)、[页面目录](../web-student/src/pages/)和[请求封装](../web-student/src/lib/api.ts)。两端的启动端口与代理见[本地开发](development.md)。
+
+## 启动与导航
+
+教师工作台启动时读取 `/api/system/models` 的安全摘要。主模型未配置则转到 `/setup`。首次设置与 `/settings/models` 共用[设置表单](../web/src/pages/ModelSettingsPage.tsx)。
+
+同源页面使用 [History 导航](../web/src/lib/app-navigation.ts)并响应浏览器前进后退，避免切换会话时重新挂载设置检查。API 下载、外部链接及保存设置后重启保留原生导航。新增教师路由时同时检查 [SPA 直接访问](../src/api/web-assets.ts)、[路由测试](../tests/web-assets.test.ts)及[侧栏导航](../tests/teacher-sidebar-navigation.test.tsx)。
+
+## 教师页面与状态
+
+| 路由和实现 | 修改后优先核对 |
+|---|---|
+| [首页](../web/src/pages/DashboardPage.tsx) `/` | 空工作区、课程切换、归档与删除保护、待复核入口、计数及损坏课程隔离 |
+| [课程资料](../web/src/pages/KnowledgeLibraryPage.tsx) `/knowledge` | `course` 定位、拖拽与在线新建、编辑保护、重命名与移动后正文保留 |
+| [课程答疑](../web/src/pages/CourseQaPage.tsx) `/qa` | `course` 和 `session`、未选课与尚未发布的区别、引用抽屉、切换后迟到的原文响应 |
+| [评分表](../web/src/pages/RubricPage.tsx) `/rubrics` | 预览分栏、展开档位、总分校验、取消编辑清理错误、咨询不改草稿 |
+| [单份批改](../web/src/pages/GradingPage.tsx) `/grading` | 上传保留、名称与解析状态轮询、等待教师、批次归属、修订与事件恢复 |
+| [批量批改](../web/src/pages/GradingBatchPage.tsx) `/grading/batches` | 全部或当前标准筛选、恢复上传草稿、计数同步、逐项失败与重试 |
+| [批次复核](../web/src/pages/GradingBatchReviewPage.tsx) `/grading/batches/review` | `batch` 和 `session` 定位、排序与前进后退、保存中禁止切换、返回原批次 |
+| [成绩导出](../web/src/pages/GradingExportPage.tsx) `/grading/exports` | 批次、标准与学生筛选，跨标准明细、行列勾选、预览与下载一致，`from=grading` 或 `from=batch` 快捷返回 |
+
+## 跨页面交互
+
+- [侧栏](../web/src/components/AdminShell.tsx)优先采用用户保存的展开偏好，无偏好时用入口默认值。切换页面保留手动选择，长课程名可在列表查看全称。
+- [异步状态](../web/src/lib/async-state.ts)与 [SSE 消费](../web/src/lib/consume-sse.ts)要核对请求归属。过期响应不能覆盖新会话、清空新草稿指针或重置未保存编辑。区分断线与[显式停止](architecture.md#请求结束与任务结束)。
+- 仅在当前单份会话等待回答且没有运行中任务时，最后一条问题选项可操作。提交回答要明确继续批改。历史选项只读。[批次拥有的会话](domain-and-storage.md#领域对象)从批量页面处理。独立会话 Enter 换行，Ctrl/Cmd+Enter 发送，输入法选词期间不发送。
+- 单份和批次共用[复核组件](../web/src/components/grading/)，按冻结版本显示项目名称。证据定位使用锁定正文，原件用于对照。教师修改后的理由与草稿分析分开显示。历史 `CONVERSION_WARNING` 可能含其他注意事项，应展示具体说明。
+- 用户操作与浏览器截图见[教师说明](../docs/使用说明书.md)，实机复测见[前端状态同步验收](../docs/acceptance/windows-release-frontend-state-sync.md)。
+
+## 前端样式约定
+
+- `web/src/styles.css` 和 `web/src/styles/ux-polish.css` 只做必要修复和渐进拆分，禁止在末尾追加新页面或新功能样式。
+- 新页面和独立组件使用 `web/src/styles/<module>.css` 或 `*.module.css`。颜色、圆角和动效优先复用 [tokens.css](../web/src/styles/tokens.css) 的语义变量，避免硬编码。
+- 修改既有模块时定位原定义，或将整个模块迁到独立文件。禁止新增 `!important` 或在末尾重复选择器覆盖旧样式。
+- 按业务域分批迁出，核对并清理无引用的 class。每次拆分同步完成构建和对应页面的视觉验收。
