@@ -13,7 +13,7 @@ function readKnowledgeFeatureSource(): string {
 
 describe("knowledge library page state synchronization", () => {
   it("synchronizes the course URL and rejects stale workspace and file responses", () => {
-    const source = readFileSync(new URL("../../web/src/pages/KnowledgeLibraryPage.tsx", import.meta.url), "utf8");
+    const source = readKnowledgeFeatureSource();
 
     expect(source).toContain("navigateWithinApp");
     expect(source).toContain("LatestRequestGate");

@@ -25,6 +25,13 @@
 | [批次复核](../web/src/pages/GradingBatchReviewPage.tsx) `/grading/batches/review` | `batch` 和 `session` 定位、排序与前进后退、保存中禁止切换、返回原批次 |
 | [成绩导出](../web/src/pages/GradingExportPage.tsx) `/grading/exports` | 批次、标准与学生筛选，跨标准明细、行列勾选、预览与下载一致，`from=grading` 或 `from=batch` 快捷返回 |
 
+### 页面内部分工
+
+- 评分表由[设计状态](../web/src/components/rubric/useRubricDesigner.ts)协调[设计面板](../web/src/components/rubric/RubricDesignPanel.tsx)和[预览面板](../web/src/components/rubric/RubricPreviewPanel.tsx)。修改档位或计分时核对[编辑模型](../web/src/components/rubric/editor-model.ts)与[文档展示](../web/src/components/rubric/RubricDocument.tsx)。
+- 单份批改页管理会话切换和请求归属。[会话导航](../web/src/components/grading/GradingNavigation.tsx)、[上传面板](../web/src/components/grading/NewSessionPanel.tsx)和[复核预览](../web/src/components/grading/GradingPreview.tsx)分别管理对应交互。
+- 课程资料的加载、编辑保护和保存由[工作区状态](../web/src/components/knowledge/useKnowledgeWorkspace.ts)协调，请求封装见[资料请求](../web/src/components/knowledge/knowledge-requests.ts)。
+- 学生端的[教师管理页](../web-student/src/pages/TeacherAdminPage.tsx)通过[配额面板](../web-student/src/components/QuotaPanel.tsx)展示与调整配额。
+
 ## 跨页面交互
 
 - [侧栏](../web/src/components/AdminShell.tsx)优先采用用户保存的展开偏好，无偏好时用入口默认值。切换页面保留手动选择，长课程名可在列表查看全称。

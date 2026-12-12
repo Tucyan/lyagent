@@ -1,3 +1,4 @@
+import { readTeacherSource } from "../support/teacher-source.js";
 import { readPolishStyles } from "../support/teacher-styles.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -110,13 +111,13 @@ describe("UX value-directness & friction fixes", () => {
   });
 
   it("provides next-step grading links from RubricPage when a rubric is frozen", () => {
-    const source = readFileSync(path.resolve("web/src/pages/RubricPage.tsx"), "utf8");
+    const source = readTeacherSource("Rubric");
     expect(source).toContain("前往单份批改");
     expect(source).toContain("前往批量批改");
   });
 
   it("accepts .txt files and validates missing file in GradingPage and GradingBatchPage", () => {
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const grading = readTeacherSource("Grading");
     const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
     expect(grading).toContain(".txt");
     expect(batch).toContain(".txt");
@@ -140,7 +141,7 @@ describe("UX value-directness & friction fixes", () => {
   });
 
   it("includes red/yellow/green field guidance borders on RubricPage creation form", () => {
-    const rubric = readFileSync(path.resolve("web/src/pages/RubricPage.tsx"), "utf8");
+    const rubric = readTeacherSource("Rubric");
     const polishCss = readPolishStyles();
     expect(rubric).toContain("is-missing");
     expect(rubric).toContain("is-optional");
@@ -170,7 +171,7 @@ describe("UX value-directness & friction fixes", () => {
     });
     expect(exportPresetOptions("full").itemConfidence).toBe(true);
 
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const grading = readTeacherSource("Grading");
     expect(grading).toContain("buildSingleGradingExportHref");
     expect(grading).toContain("导出成绩");
     expect(grading).not.toContain("ExportPreviewDialog");
@@ -210,7 +211,7 @@ describe("UX value-directness & friction fixes", () => {
     expect(review).toContain("attentionCount === 0");
     expect(review).toContain("withCourseQuery(batchReviewHref");
 
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const grading = readTeacherSource("Grading");
     expect(grading).toContain("sessionSearch");
     expect(grading).toContain("搜索评分标准");
     expect(grading).toContain("filterGradingSessions");
@@ -233,7 +234,7 @@ describe("UX value-directness & friction fixes", () => {
   });
 
   it("renders the independent CSV export workspace as a two-column layout with visible scrollable preview table", () => {
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const grading = readTeacherSource("Grading");
     expect(grading).not.toContain("exportModalOpen");
     expect(grading).not.toContain("ExportPreviewDialog");
 

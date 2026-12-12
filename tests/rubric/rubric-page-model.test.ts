@@ -1,11 +1,10 @@
+import { readTeacherSource } from "../support/teacher-source.js";
 import { describe, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { appendRubricProcess, appendRubricReply, assertRubricStreamSucceeded, assignmentIdFromSearch, clampPreviewPercent, loadRubricSession, resolveRubricPreviewPercent, rubricCompletionNotice, rubricDeleteWarning, rubricManualSaveValidationError, rubricPreviewSections, shouldFollowRubricStream } from "../../web/src/pages/rubric-page-model.js";
 
 describe("rubric page selection", () => {
   it("binds rubric sessions to the active course and submits the selected course", async () => {
-    const source = await readFile(path.resolve("web", "src", "pages", "RubricPage.tsx"), "utf8");
+    const source = readTeacherSource("Rubric");
 
     expect(source).toContain('api<Course[]>("/api/courses")');
     expect(source).toContain("resolveActiveCourseId");
@@ -135,7 +134,7 @@ describe("rubric page selection", () => {
     expect(resolveRubricPreviewPercent({ frozenWithoutDraft: true, messageCount: 0, customPreviewPercent: 68 })).toBe(68);
     expect(resolveRubricPreviewPercent({ frozenWithoutDraft: true, messageCount: 0, customPreviewPercent: 10 })).toBe(28);
 
-    const source = await readFile(path.resolve("web", "src", "pages", "RubricPage.tsx"), "utf8");
+    const source = readTeacherSource("Rubric");
     expect(source).not.toContain("Math.max(previewPercent");
     expect(source).toContain("resolveRubricPreviewPercent");
   });

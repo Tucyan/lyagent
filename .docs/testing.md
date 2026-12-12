@@ -52,7 +52,7 @@ npm run build
 
 运行 `npm run verify` 前先停止占用[开发端口](development.md#首次安装和双端联调)的服务，或临时改用空闲端口。首次使用可运行 `npx playwright install chromium`。本机 Windows 没有 Playwright Chromium 时会尝试已安装的 Chrome 或 Edge。单独复跑 `npm run test:e2e` 前先运行 `npm run build` 更新前端产物。
 
-[真实浏览器测试](../e2e/batch-grading.spec.ts)在临时工作区启动环回服务，只允许页面访问该来源。用合成作业和固定批改结果检查上传、刷新恢复、批改、复核改分、再次进入、确认和 CSV 下载，验证未确认成绩不会导出。失败跟踪文件留在本地 `test-results/`，勿加入仓库。
+[真实浏览器测试](../e2e/batch-grading.spec.ts)在临时工作区启动环回服务，只允许页面访问该来源。用合成作业和固定批改结果检查上传、刷新恢复、批改、复核改分、再次进入、确认和 CSV 下载，验证未确认成绩不会导出。[评分表布局回归](../e2e/rubric-layout.spec.ts)在 1024、1366 和 1440 像素宽度下检查导入长文件名前后页面是否出现横向滚动，并在窄屏预览时核对删除按钮与会话链接互不遮挡。失败跟踪文件留在本地 `test-results/`，勿加入仓库。
 
 [GitHub Actions](../.github/workflows/verify.yml)在 push 和 pull request 后使用锁定 Node 与 `npm ci`。Windows 安装 Chromium 后执行 `npm run verify`。Linux 执行环境、索引、快速、文档和集成检查。两条任务均关闭真实模型调用。远端结果以对应提交的运行记录为准，本地测试不代替 Windows 发布包实机验证或用户验收。
 

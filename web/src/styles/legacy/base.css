@@ -141,7 +141,7 @@ body {
   font-size: 13px;
   font-weight: 700;
 }
-.rubric-create-form input,
+.rubric-create-form input:not([type="file"]),
 .rubric-create-form select,
 .rubric-create-form textarea {
   width: 100%;

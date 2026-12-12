@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { GradingSessionStore, type GradingSessionFilter } from "./grading-session-store.js";
+import { prepareSubmission, type CreateSessionInput } from "./prepare-submission.js";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { openGradingDatabase } from "./grading-schema.js";
-import { Unzip } from "fflate";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import type { LockedSubmission } from "../schemas/grading.js";
 import {
@@ -14,267 +14,62 @@ import {
 import type { ConversionDocumentMeta } from "./document-conversion-client.js";
 import { renderPdfPageToPng } from "./local-document-parsers.js";
 import type { RubricService } from "./rubric-service.js";
-
-export type ConversionStatus =
-  | "queued"
-  | "running"
-  | "waiting_for_converter"
-  | "ready"
-  | "conversion_failed"
-  | "result_rejected";
-export type ConversionFailureStatus = Extract<
-  ConversionStatus,
-  "waiting_for_converter" | "conversion_failed" | "result_rejected"
->;
-export type ConversionErrorCode =
-  | "CONVERTER_UNAVAILABLE"
-  | "CONVERSION_TIMEOUT"
-  | "CONVERTER_TASK_LOST"
-  | "CONVERSION_FAILED"
-  | "RESULT_REJECTED"
-  | "ORIGINAL_UNAVAILABLE"
-  | "INTERNAL_CONVERSION_ERROR"
-  | "CONVERSION_RESULT_SAVE_FAILED"
-  | "LEGACY_CONVERSION_FAILURE";
-
-export interface ConversionErrorDetails {
-  code: ConversionErrorCode;
-  message: string;
-  retryable: boolean;
-  lastFailedAt: string;
-  nextRetryAt?: string;
-}
-export type GradingStatus =
-  | "not_started"
-  | "queued"
-  | "running"
-  | "waiting_for_teacher"
-  | "draft_ready"
-  | "needs_review"
-  | "confirmed"
-  | "failed"
-  | "cancelled";
-export type SubmissionTitleStatus =
-  "provided" | "pending" | "resolving" | "resolved" | "failed";
-export type SubmissionTitleErrorCode =
-  | "SUBMISSION_TITLE_MODEL_FAILED"
-  | "SUBMISSION_TITLE_TOOL_MISSING"
-  | "LEGACY_SUBMISSION_TITLE_FAILURE";
-export interface SubmissionTitleErrorDetails {
-  code: SubmissionTitleErrorCode;
-  message: string;
-  lastFailedAt: string;
-}
-
-export interface GradingSession {
-  id: string;
-  courseId: string;
-  assignmentId: string;
-  rubricVersion: number;
-  rubricHash: string;
-  batchId: string;
-  studentKey: string;
-  studentName: string;
-  studentNumber: string;
-  title: string;
-  submissionTitle?: string;
-  submissionTitleStatus: SubmissionTitleStatus;
-  submissionTitleError?: SubmissionTitleErrorDetails;
-  autoStartAfterConversion: boolean;
-  autoConfirmHighConfidence: boolean;
-  autoConfirmOverallThreshold: number;
-  autoConfirmMinimumThreshold: number;
-  conversionStatus: ConversionStatus;
-  conversionAttemptCount: number;
-  conversionError?: ConversionErrorDetails;
-  gradingStatus: GradingStatus;
-  activeRunId?: string;
-  submissionVersion?: number;
-  submissionHash?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface SessionRow {
-  id: string;
-  course_id: string;
-  assignment_id: string;
-  rubric_version: number;
-  rubric_hash: string;
-  batch_id: string;
-  student_key: string;
-  student_name: string;
-  student_number: string;
-  title: string;
-  submission_title: string | null;
-  submission_title_status: SubmissionTitleStatus;
-  submission_title_error_code: SubmissionTitleErrorCode | null;
-  submission_title_error_message: string | null;
-  submission_title_last_failed_at: string | null;
-  auto_start: number;
-  auto_confirm_high_confidence: number;
-  auto_confirm_overall_threshold: number | null;
-  auto_confirm_minimum_threshold: number | null;
-  conversion_status: ConversionStatus;
-  conversion_attempt_count: number;
-  conversion_error_code: ConversionErrorCode | null;
-  conversion_error_message: string | null;
-  conversion_retryable: number;
-  conversion_last_failed_at: string | null;
-  conversion_next_retry_at: string | null;
-  grading_status: GradingStatus;
-  active_run_id: string | null;
-  submission_version: number | null;
-  submission_hash: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-function defaultSessionTitle(
-  studentName: string,
-  studentNumber: string,
-  submissionTitle?: string,
-): string {
-  const base = submissionTitle?.trim()
-    ? `${studentName} · ${submissionTitle.trim()}`
-    : `${studentName} · ${studentNumber}`;
-  return base.length <= 80 ? base : `${base.slice(0, 79)}…`;
-}
-
-export class GradingSessionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "GradingSessionError";
-  }
-}
-
-export type SubmissionAssetErrorCode =
-  | "SUBMISSION_ASSET_MANIFEST_INVALID"
-  | "SUBMISSION_ASSET_PATH_INVALID"
-  | "SUBMISSION_ASSET_DUPLICATE_PATH"
-  | "SUBMISSION_ASSET_TYPE_UNSUPPORTED"
-  | "SUBMISSION_ASSET_CONTENT_MISMATCH"
-  | "SUBMISSION_ASSET_COUNT_EXCEEDED"
-  | "SUBMISSION_ASSET_TOO_LARGE"
-  | "SUBMISSION_ASSET_TOTAL_TOO_LARGE"
-  | "SUBMISSION_ASSET_MISSING";
-
-export class SubmissionAssetError extends GradingSessionError {
-  constructor(
-    readonly code: SubmissionAssetErrorCode,
-    message: string,
-    readonly assetPath = "assets",
-  ) {
-    super(message);
-    this.name = "SubmissionAssetError";
-  }
-}
-
-export class GradingSessionNotFoundError extends GradingSessionError {
-  constructor() {
-    super("Grading session was not found");
-    this.name = "GradingSessionNotFoundError";
-  }
-}
-
-export class UnsupportedSubmissionTypeError extends GradingSessionError {
-  public readonly code = "UNSUPPORTED_SUBMISSION_TYPE";
-  constructor(extension: string) {
-    super(
-      `Unsupported submission type ${extension || "(none)"}; convert legacy .doc files to .docx or .pdf`,
-    );
-    this.name = "UnsupportedSubmissionTypeError";
-  }
-}
-
-export class SubmissionContentMismatchError extends GradingSessionError {
-  readonly code = "SUBMISSION_CONTENT_MISMATCH";
-
-  constructor() {
-    super("Submission content does not match its filename extension");
-    this.name = "SubmissionContentMismatchError";
-  }
-}
-
-export class SubmissionConverterNotConfiguredError extends GradingSessionError {
-  readonly code = "CONVERTER_NOT_CONFIGURED";
-  constructor() {
-    super("A document converter is required for this file type");
-    this.name = "SubmissionConverterNotConfiguredError";
-  }
-}
-
-export class GradingConflictError extends GradingSessionError {
-  constructor(message = "Grading session version has changed") {
-    super(message);
-    this.name = "GradingConflictError";
-  }
-}
-
-export interface GradingSessionServiceOptions {
-  now?: () => string;
-  maxUploadBytes?: number;
-}
-
-export interface ConversionJob {
-  id: string;
-  sessionId: string;
-  status: "queued" | "running" | "completed" | "failed";
-  externalTaskId?: string;
-  attemptCount: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface ConversionJobRow {
-  id: string;
-  session_id: string;
-  status: ConversionJob["status"];
-  external_task_id: string | null;
-  attempt_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-const supportedExtensions = new Set([
-  ".pdf",
-  ".docx",
-  ".pptx",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".md",
-  ".txt",
-]);
-const directImageExtensions = new Set([".png", ".jpg", ".jpeg"]);
-const submissionAssetExtensions = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-]);
-
-export function isDirectImageExtension(extension: string): boolean {
-  return directImageExtensions.has(extension.toLowerCase());
-}
-
-export function buildDirectImageSubmission(
-  extension: string,
-  bytes: Uint8Array,
-): { markdown: string; assets: Array<{ path: string; bytes: Uint8Array }> } {
-  const normalizedExt = extension.toLowerCase();
-  const assetPath = `assets/original${normalizedExt}`;
-  return {
-    markdown: `![学生原始提交图片](${assetPath})\n`,
-    assets: [{ path: assetPath, bytes }],
-  };
-}
-const maxSubmissionAssets = 100;
-const maxSubmissionAssetBytes = 10 * 1024 * 1024;
-const maxSubmissionAssetTotalBytes = 50 * 1024 * 1024;
+import {
+  type GradingSessionServiceOptions,
+  type GradingSession,
+  GradingSessionError,
+  type ConversionStatus,
+  type GradingStatus,
+  defaultSessionTitle,
+  GradingSessionNotFoundError,
+  GradingConflictError,
+  type SubmissionTitleErrorCode,
+  type ConversionJob,
+  type ConversionJobRow,
+  conversionJobFromRow,
+  type ConversionFailureStatus,
+  type ConversionErrorCode,
+} from "./grading-session-model.js";
+export {
+  type ConversionStatus,
+  type ConversionFailureStatus,
+  type ConversionErrorCode,
+  type ConversionErrorDetails,
+  type GradingStatus,
+  type SubmissionTitleStatus,
+  type SubmissionTitleErrorCode,
+  type SubmissionTitleErrorDetails,
+  type GradingSession,
+  GradingSessionError,
+  type SubmissionAssetErrorCode,
+  SubmissionAssetError,
+  GradingSessionNotFoundError,
+  UnsupportedSubmissionTypeError,
+  SubmissionContentMismatchError,
+  SubmissionConverterNotConfiguredError,
+  GradingConflictError,
+  type GradingSessionServiceOptions,
+  type ConversionJob,
+} from "./grading-session-model.js";
+import {
+  supportedExtensions,
+  submissionAssetExtensions,
+  validateSubmissionAssets,
+  validateMarkdown,
+  sha256,
+  hashSubmission,
+  validateSubmissionAssetPath,
+} from "./submission-validation.js";
+export {
+  isDirectImageExtension,
+  buildDirectImageSubmission,
+  validateSubmissionAssets,
+  referencedMarkdownAssetPaths,
+  validateFileSignature,
+} from "./submission-validation.js";
 
 export class GradingSessionService {
+  private readonly store: GradingSessionStore;
   private readonly database: Database.Database;
   private readonly filesystem: SafeFilesystem;
   private readonly now: () => string;
@@ -298,92 +93,12 @@ export class GradingSessionService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.maxUploadBytes = options.maxUploadBytes ?? 10 * 1024 * 1024;
     this.database = openGradingDatabase(root, "sessions");
+    this.store = new GradingSessionStore(this.database);
   }
 
-  async createSession(input: {
-    assignmentId: string;
-    rubricVersion: number;
-    studentName: string;
-    studentNumber: string;
-    submissionTitle?: string;
-    originalPath: string;
-    originalFilename: string;
-    autoStartAfterConversion: boolean;
-    autoConfirmHighConfidence?: boolean | undefined;
-    autoConfirmOverallThreshold?: number | undefined;
-    autoConfirmMinimumThreshold?: number | undefined;
-    converterAvailable?: boolean;
-    revisionAssets?: Array<{ path: string; bytes: Uint8Array }>;
-  }): Promise<GradingSession> {
-    const studentName = input.studentName.trim();
-    const studentNumber = input.studentNumber.trim();
-    if (!studentName || !studentNumber)
-      throw new GradingSessionError(
-        "Both student name and number are required",
-      );
-    if (studentName.length > 120 || studentNumber.length > 80)
-      throw new GradingSessionError("Student identity is too long");
-    const submissionTitle = input.submissionTitle?.trim() || undefined;
-    if (submissionTitle && submissionTitle.length > 200)
-      throw new GradingSessionError("Submission title is too long");
-    const filename = path.basename(input.originalFilename.trim());
-    if (
-      !filename ||
-      filename !== input.originalFilename.trim() ||
-      filename.length > 240
-    )
-      throw new GradingSessionError("Original filename is invalid");
-    const extension = path.extname(filename).toLowerCase();
-    if (!supportedExtensions.has(extension))
-      throw new UnsupportedSubmissionTypeError(extension);
-    if (extension !== ".md" && (input.revisionAssets?.length ?? 0) > 0)
-      throw new SubmissionAssetError(
-        "SUBMISSION_ASSET_MANIFEST_INVALID",
-        "只有 Markdown 报告可以上传图片附件",
-        "assetManifest",
-      );
-    const sourceStat = await stat(input.originalPath);
-    if (
-      !sourceStat.isFile() ||
-      sourceStat.size === 0 ||
-      sourceStat.size > this.maxUploadBytes
-    )
-      throw new GradingSessionError(
-        "Submission file is empty or exceeds the upload limit",
-      );
-    const assignment = await this.rubrics.getAssignment(input.assignmentId);
-    if (!assignment.courseId)
-      throw new GradingSessionError(
-        "Rubric assignment is not bound to a course",
-      );
-    const frozen = await this.rubrics.getVersion(
-      input.assignmentId,
-      input.rubricVersion,
-    );
-    const originalBytes = await readFile(input.originalPath);
-    validateFileSignature(extension, originalBytes);
-    const isPlainTextSubmission = extension === ".md" || extension === ".txt";
-    const isDirectImageSubmission = isDirectImageExtension(extension);
-    const isDirectSubmission = isPlainTextSubmission || isDirectImageSubmission;
-    if (!isDirectSubmission && input.converterAvailable === false)
-      throw new SubmissionConverterNotConfiguredError();
-    const directImage = isDirectImageSubmission
-      ? buildDirectImageSubmission(extension, originalBytes)
-      : undefined;
-    const markdown = isPlainTextSubmission
-      ? originalBytes.toString("utf8")
-      : directImage?.markdown;
-    const directAssets = extension === ".md"
-      ? input.revisionAssets ?? []
-      : directImage?.assets ?? [];
-    if (markdown !== undefined) {
-      validateSubmissionAssets(directAssets);
-      validateMarkdown(
-        markdown,
-        directAssets.map(({ path: assetPath }) => assetPath),
-      );
-    }
-    const originalHash = sha256(originalBytes);
+  async createSession(input: CreateSessionInput): Promise<GradingSession> {
+    const { studentName, studentNumber, submissionTitle, filename, extension, size, courseId, frozen,
+      isDirectSubmission, markdown, directAssets, originalHash } = await prepareSubmission(input, this.rubrics, this.maxUploadBytes);
     const id = randomUUID();
     const batchId = randomUUID();
     const studentKey = randomUUID();
@@ -421,7 +136,7 @@ export class GradingSessionService {
     const title = defaultSessionTitle(studentName, studentNumber, submissionTitle);
     const session: GradingSession = {
       id,
-      courseId: assignment.courseId,
+      courseId,
       assignmentId: input.assignmentId,
       rubricVersion: frozen.version,
       rubricHash: frozen.hash,
@@ -463,7 +178,7 @@ export class GradingSessionService {
           originalFilename: filename,
           storedOriginal,
           originalHash,
-          size: sourceStat.size,
+          size,
           assets: storedAssets,
           createdAt: now,
         },
@@ -471,113 +186,24 @@ export class GradingSessionService {
         2,
       ),
     );
-    this.insertSession(session);
+    this.store.insertSession(session);
     return session;
   }
 
   async getSession(sessionId: string): Promise<GradingSession> {
-    const row = this.database
-      .prepare(
-        "SELECT * FROM grading_sessions WHERE id = ? AND deletion_pending = 0",
-      )
-      .get(sessionId) as SessionRow | undefined;
-    if (!row) throw new GradingSessionNotFoundError();
-    return fromRow(row);
+    return this.store.getSession(sessionId);
   }
 
-  async listSessions(
-    filter: {
-      courseId?: string;
-      assignmentId?: string;
-      rubricVersion?: number;
-      studentNumber?: string;
-    } = {},
-  ): Promise<GradingSession[]> {
-    const clauses: string[] = ["deletion_pending = 0"];
-    const values: Array<string | number> = [];
-    if (filter.courseId) {
-      clauses.push("course_id = ?");
-      values.push(filter.courseId);
-    }
-    if (filter.assignmentId) {
-      clauses.push("assignment_id = ?");
-      values.push(filter.assignmentId);
-    }
-    if (filter.rubricVersion !== undefined) {
-      clauses.push("rubric_version = ?");
-      values.push(filter.rubricVersion);
-    }
-    if (filter.studentNumber) {
-      clauses.push("student_number = ?");
-      values.push(filter.studentNumber);
-    }
-    const where = ` WHERE ${clauses.join(" AND ")}`;
-    const rows = this.database
-      .prepare(
-        `SELECT * FROM grading_sessions${where} ORDER BY created_at DESC, rowid DESC`,
-      )
-      .all(...values) as SessionRow[];
-    return rows.map(fromRow);
+  async listSessions(filter: GradingSessionFilter = {}): Promise<GradingSession[]> {
+    return this.store.listSessions(filter);
   }
 
   countByRubric(courseId?: string): Map<string, { sessionCount: number; confirmedCount: number }> {
-    const clauses = ["deletion_pending = 0"];
-    const values: Array<string> = [];
-    if (courseId) {
-      clauses.push("course_id = ?");
-      values.push(courseId);
-    }
-    const rows = this.database
-      .prepare(
-        `SELECT assignment_id, rubric_version,
-                COUNT(*) AS session_count,
-                SUM(CASE WHEN grading_status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count
-         FROM grading_sessions
-         WHERE ${clauses.join(" AND ")}
-         GROUP BY assignment_id, rubric_version`,
-      )
-      .all(...values) as Array<{
-      assignment_id: string;
-      rubric_version: number;
-      session_count: number;
-      confirmed_count: number;
-    }>;
-    const map = new Map<string, { sessionCount: number; confirmedCount: number }>();
-    for (const row of rows) {
-      map.set(`${row.assignment_id}:${row.rubric_version}`, {
-        sessionCount: row.session_count,
-        confirmedCount: row.confirmed_count,
-      });
-    }
-    return map;
+    return this.store.countByRubric(courseId);
   }
 
   summarizeByCourse(): Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number }> {
-    const rows = this.database
-      .prepare(
-        `SELECT course_id,
-                COUNT(*) AS session_count,
-                SUM(CASE WHEN grading_status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count,
-                SUM(CASE WHEN grading_status IN ('draft_ready', 'needs_review', 'waiting_for_teacher') THEN 1 ELSE 0 END) AS pending_review_count
-         FROM grading_sessions
-         WHERE deletion_pending = 0 AND course_id IS NOT NULL
-         GROUP BY course_id`,
-      )
-      .all() as Array<{
-      course_id: string;
-      session_count: number;
-      confirmed_count: number;
-      pending_review_count: number;
-    }>;
-    const summary: Record<string, { sessionCount: number; confirmedCount: number; pendingReviewCount: number }> = {};
-    for (const row of rows) {
-      summary[row.course_id] = {
-        sessionCount: row.session_count,
-        confirmedCount: row.confirmed_count,
-        pendingReviewCount: row.pending_review_count,
-      };
-    }
-    return summary;
+    return this.store.summarizeByCourse();
   }
 
   async renameSession(
@@ -713,7 +339,7 @@ export class GradingSessionService {
 
   private async deleteSessionUnlocked(sessionId: string): Promise<void> {
     let session: GradingSession;
-    try { session = this.getSessionIncludingDeletion(sessionId); }
+    try { session = this.store.getSessionIncludingDeletion(sessionId); }
     catch (error: unknown) {
       // Replacement cleanup is journaled separately from this service's file
       // deletion. If the prior attempt fully removed the row but the caller
@@ -771,44 +397,20 @@ export class GradingSessionService {
   }
 
   referencesRubricAssignment(assignmentId: string): boolean {
-    return Boolean(this.database.prepare(
-      "SELECT 1 FROM grading_sessions WHERE assignment_id = ? LIMIT 1",
-    ).get(assignmentId));
+    return this.store.referencesRubricAssignment(assignmentId);
   }
 
   hasActiveSessionsForCourse(courseId: string, assignmentIds: readonly string[]): boolean {
-    const row = this.database.prepare(
-      `SELECT 1 FROM grading_sessions
-       WHERE (course_id = ? OR assignment_id IN (SELECT value FROM json_each(?)))
-         AND deletion_pending = 0
-         AND (
-           active_run_id IS NOT NULL
-           OR grading_status IN ('queued', 'running')
-           OR conversion_status IN ('queued', 'running', 'waiting_for_converter')
-           OR submission_title_status = 'resolving'
-           OR (submission_title_status = 'pending' AND conversion_status NOT IN ('conversion_failed', 'result_rejected'))
-         )
-       LIMIT 1`,
-    ).get(courseId, JSON.stringify(assignmentIds));
-    return Boolean(row);
+    return this.store.hasActiveSessionsForCourse(courseId, assignmentIds);
   }
 
   listSessionIdsForCourse(courseId: string, assignmentIds: readonly string[]): string[] {
-    const rows = this.database.prepare(
-      "SELECT id FROM grading_sessions WHERE course_id = ? OR assignment_id IN (SELECT value FROM json_each(?))",
-    ).all(courseId, JSON.stringify(assignmentIds)) as Array<{ id: string }>;
-    return rows.map((row) => row.id);
+    return this.store.listSessionIdsForCourse(courseId, assignmentIds);
   }
 
   async listPendingConversions(): Promise<GradingSession[]> {
-    const rows = this.database
-      .prepare(
-        "SELECT * FROM grading_sessions WHERE conversion_status IN ('queued', 'running', 'waiting_for_converter') ORDER BY created_at, rowid",
-      )
-      .all() as SessionRow[];
-    return rows.map(fromRow);
+    return this.store.listPendingConversions();
   }
-
   async readOriginal(
     sessionId: string,
   ): Promise<{ filename: string; bytes: Uint8Array }> {
@@ -1333,64 +935,6 @@ export class GradingSessionService {
     if (this.database.open) this.database.close();
   }
 
-
-  private insertSession(session: GradingSession): void {
-    this.database
-      .prepare(
-        `INSERT INTO grading_sessions (
-      id, course_id, assignment_id, rubric_version, rubric_hash, batch_id, student_key, student_name, student_number, title,
-      submission_title, submission_title_status, submission_title_error_code, submission_title_error_message,
-      submission_title_last_failed_at, auto_start, auto_confirm_high_confidence, auto_confirm_overall_threshold, auto_confirm_minimum_threshold,
-      conversion_status, conversion_attempt_count,
-      conversion_error_code, conversion_error_message, conversion_retryable, conversion_last_failed_at, conversion_next_retry_at,
-      grading_status, active_run_id, deletion_pending, submission_version, submission_hash, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        session.id,
-        session.courseId,
-        session.assignmentId,
-        session.rubricVersion,
-        session.rubricHash,
-        session.batchId,
-        session.studentKey,
-        session.studentName,
-        session.studentNumber,
-        session.title,
-        session.submissionTitle ?? null,
-        session.submissionTitleStatus,
-        null,
-        null,
-        null,
-        session.autoStartAfterConversion ? 1 : 0,
-        session.autoConfirmHighConfidence ? 1 : 0,
-        session.autoConfirmOverallThreshold,
-        session.autoConfirmMinimumThreshold,
-        session.conversionStatus,
-        session.conversionAttemptCount,
-        null,
-        null,
-        0,
-        null,
-        null,
-        session.gradingStatus,
-        session.activeRunId ?? null,
-        0,
-        session.submissionVersion ?? null,
-        session.submissionHash ?? null,
-        session.createdAt,
-        session.updatedAt,
-      );
-  }
-
-  private getSessionIncludingDeletion(sessionId: string): GradingSession {
-    const row = this.database
-      .prepare("SELECT * FROM grading_sessions WHERE id = ?")
-      .get(sessionId) as SessionRow | undefined;
-    if (!row) throw new GradingSessionNotFoundError();
-    return fromRow(row);
-  }
-
   private async withSessionMutation<T>(
     sessionId: string,
     operation: () => Promise<T>,
@@ -1420,300 +964,4 @@ export class GradingSessionService {
   ): string {
     return `assignments/${assignmentId}/submissions/${batchId}/${studentKey}`;
   }
-}
-
-function fromRow(row: SessionRow): GradingSession {
-  return {
-    id: row.id,
-    courseId: row.course_id,
-    assignmentId: row.assignment_id,
-    rubricVersion: row.rubric_version,
-    rubricHash: row.rubric_hash,
-    batchId: row.batch_id,
-    studentKey: row.student_key,
-    studentName: row.student_name,
-    studentNumber: row.student_number,
-    title: row.title,
-    ...(row.submission_title === null
-      ? {}
-      : { submissionTitle: row.submission_title }),
-    submissionTitleStatus: row.submission_title_status,
-    ...(row.submission_title_error_code === null ||
-    row.submission_title_error_message === null ||
-    row.submission_title_last_failed_at === null
-      ? {}
-      : {
-          submissionTitleError: {
-            code: row.submission_title_error_code,
-            message: row.submission_title_error_message,
-            lastFailedAt: row.submission_title_last_failed_at,
-          },
-        }),
-    autoStartAfterConversion: row.auto_start === 1,
-    autoConfirmHighConfidence: row.auto_confirm_high_confidence === 1,
-    autoConfirmOverallThreshold: row.auto_confirm_overall_threshold ?? AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD,
-    autoConfirmMinimumThreshold: row.auto_confirm_minimum_threshold ?? AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
-    conversionStatus: row.conversion_status,
-    conversionAttemptCount: row.conversion_attempt_count,
-    ...(row.conversion_error_code === null ||
-    row.conversion_error_message === null ||
-    row.conversion_last_failed_at === null
-      ? {}
-      : {
-          conversionError: {
-            code: row.conversion_error_code,
-            message: row.conversion_error_message,
-            retryable: row.conversion_retryable === 1,
-            lastFailedAt: row.conversion_last_failed_at,
-            ...(row.conversion_next_retry_at === null
-              ? {}
-              : { nextRetryAt: row.conversion_next_retry_at }),
-          },
-        }),
-    gradingStatus: row.grading_status,
-    ...(row.active_run_id === null ? {} : { activeRunId: row.active_run_id }),
-    ...(row.submission_version === null
-      ? {}
-      : { submissionVersion: row.submission_version }),
-    ...(row.submission_hash === null
-      ? {}
-      : { submissionHash: row.submission_hash }),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function conversionJobFromRow(row: ConversionJobRow): ConversionJob {
-  return {
-    id: row.id,
-    sessionId: row.session_id,
-    status: row.status,
-    ...(row.external_task_id === null
-      ? {}
-      : { externalTaskId: row.external_task_id }),
-    attemptCount: row.attempt_count,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function validateMarkdown(
-  markdown: string,
-  allowedAssets: string[] = [],
-): void {
-  if (!markdown.trim() || Buffer.byteLength(markdown) > 10 * 1024 * 1024)
-    throw new GradingSessionError("Converted Markdown is empty or too large");
-  const htmlForValidation = decodeNumericHtmlEntities(markdown);
-  if (
-    /<\s*\/?\s*(?:svg|image|object|embed|iframe|video|audio|source|script|link|base|track|portal)\b/i
-      .test(htmlForValidation)
-  )
-    throw new GradingSessionError(
-      "Markdown contains resource-bearing raw HTML",
-    );
-  const unsafeLink = /!?(?:\[[^\]]*\])\((?<target>[^)]+)\)/g;
-  for (const match of markdown.matchAll(unsafeLink)) {
-    const target = match.groups?.target?.trim() ?? "";
-    if (
-      target.startsWith("/") ||
-      target.startsWith("\\") ||
-      /^[A-Za-z]:/.test(target) ||
-      target.split(/[\\/]/).includes("..")
-    ) {
-      throw new GradingSessionError(
-        "Markdown contains an unsafe cross-directory reference",
-      );
-    }
-  }
-  if (/!\[[^\]]*\]\[[^\]]*\]|<\s*img\b/i.test(markdown))
-    throw new GradingSessionError(
-      "Markdown images must use controlled inline asset references",
-    );
-  for (const match of markdown.matchAll(
-    /!\[[^\]]*\]\((?<target>[^)\s]+)(?:\s+["'][^"']*["'])?\)/g,
-  )) {
-    const target = match.groups?.target ?? "";
-    if (!allowedAssets.includes(target))
-      throw new SubmissionAssetError(
-        "SUBMISSION_ASSET_MISSING",
-        "Markdown 图片引用的附件不存在",
-        target,
-      );
-  }
-}
-
-export function validateSubmissionAssets(
-  assets: Array<{ path: string; bytes: Uint8Array }>,
-): void {
-  if (assets.length > maxSubmissionAssets)
-    throw new SubmissionAssetError(
-      "SUBMISSION_ASSET_COUNT_EXCEEDED",
-      `附件数量不能超过 ${maxSubmissionAssets} 个`,
-    );
-  let totalBytes = 0;
-  const seen = new Set<string>();
-  for (const asset of assets) {
-    validateSubmissionAssetPath(asset.path);
-    if (seen.has(asset.path))
-      throw new SubmissionAssetError(
-        "SUBMISSION_ASSET_DUPLICATE_PATH",
-        "附件清单包含重复路径",
-        asset.path,
-      );
-    seen.add(asset.path);
-    if (asset.bytes.byteLength > maxSubmissionAssetBytes)
-      throw new SubmissionAssetError(
-        "SUBMISSION_ASSET_TOO_LARGE",
-        "单个附件不能超过 10 MiB",
-        asset.path,
-      );
-    totalBytes += asset.bytes.byteLength;
-    if (totalBytes > maxSubmissionAssetTotalBytes)
-      throw new SubmissionAssetError(
-        "SUBMISSION_ASSET_TOTAL_TOO_LARGE",
-        "附件总量不能超过 50 MiB",
-      );
-    validateSubmissionAssetSignature(asset.path, asset.bytes);
-  }
-}
-
-export function referencedMarkdownAssetPaths(markdown: string): string[] {
-  const paths: string[] = [];
-  for (const match of markdown.matchAll(
-    /!\[[^\]]*\]\((?<target>[^)\s]+)(?:\s+["'][^"']*["'])?\)/g,
-  )) {
-    const target = match.groups?.target ?? "";
-    if (target.startsWith("assets/") && !paths.includes(target)) paths.push(target);
-  }
-  return paths;
-}
-
-function validateSubmissionAssetPath(assetPath: string): void {
-  if (
-    typeof assetPath !== "string" ||
-    assetPath.length > 240 ||
-    assetPath.includes("\\") ||
-    path.posix.isAbsolute(assetPath) ||
-    path.win32.isAbsolute(assetPath)
-  )
-    throw new SubmissionAssetError(
-      "SUBMISSION_ASSET_PATH_INVALID",
-      "附件路径必须是 assets/ 下的安全相对路径",
-      String(assetPath),
-    );
-  const segments = assetPath.split("/");
-  if (
-    segments.length < 2 ||
-    segments[0] !== "assets" ||
-    segments.some(
-      (segment) =>
-        !segment ||
-        segment === "." ||
-        segment === ".." ||
-        segment.includes(":"),
-    )
-  )
-    throw new SubmissionAssetError(
-      "SUBMISSION_ASSET_PATH_INVALID",
-      "附件路径必须是 assets/ 下的安全相对路径",
-      assetPath,
-    );
-  const extension = path.posix.extname(assetPath).toLowerCase();
-  if (!submissionAssetExtensions.has(extension))
-    throw new SubmissionAssetError(
-      "SUBMISSION_ASSET_TYPE_UNSUPPORTED",
-      "附件只支持 PNG、JPEG、GIF 或 WebP 图片",
-      assetPath,
-    );
-}
-
-function validateSubmissionAssetSignature(
-  assetPath: string,
-  bytes: Uint8Array,
-): void {
-  const extension = path.posix.extname(assetPath).toLowerCase();
-  const starts = (...values: number[]) =>
-    values.every((value, index) => bytes[index] === value);
-  const ascii = (start: number, end: number) =>
-    Buffer.from(bytes.subarray(start, end)).toString("ascii");
-  const valid =
-    (extension === ".png" &&
-      starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) ||
-    ([".jpg", ".jpeg"].includes(extension) && starts(0xff, 0xd8, 0xff)) ||
-    (extension === ".gif" && ["GIF87a", "GIF89a"].includes(ascii(0, 6))) ||
-    (extension === ".webp" &&
-      ascii(0, 4) === "RIFF" &&
-      ascii(8, 12) === "WEBP");
-  if (!valid)
-    throw new SubmissionAssetError(
-      "SUBMISSION_ASSET_CONTENT_MISMATCH",
-      "附件内容与图片扩展名不匹配",
-      assetPath,
-    );
-}
-
-function decodeNumericHtmlEntities(value: string): string {
-  return value.replace(
-    /&#(?:x([0-9a-f]+)|([0-9]+));?/gi,
-    (entity, hexadecimal: string | undefined, decimal: string | undefined) => {
-      const codePoint = Number.parseInt(hexadecimal ?? decimal ?? "", hexadecimal ? 16 : 10);
-      if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff)
-        return entity;
-      try { return String.fromCodePoint(codePoint); }
-      catch { return entity; }
-    },
-  );
-}
-
-export function validateFileSignature(extension: string, bytes: Uint8Array): void {
-  const starts = (...values: number[]) =>
-    values.every((value, index) => bytes[index] === value);
-  const zipNames =
-    [".docx", ".pptx"].includes(extension) && starts(0x50, 0x4b)
-      ? readZipEntryNames(bytes)
-      : new Set<string>();
-  const valid =
-    extension === ".md" ||
-    extension === ".markdown" ||
-    extension === ".txt" ||
-    (extension === ".pdf" && starts(0x25, 0x50, 0x44, 0x46, 0x2d)) ||
-    (extension === ".docx" &&
-      zipNames.has("[Content_Types].xml") &&
-      zipNames.has("word/document.xml")) ||
-    (extension === ".pptx" &&
-      zipNames.has("[Content_Types].xml") &&
-      zipNames.has("ppt/presentation.xml")) ||
-    (extension === ".png" &&
-      starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) ||
-    ([".jpg", ".jpeg"].includes(extension) && starts(0xff, 0xd8, 0xff));
-  if (!valid) throw new SubmissionContentMismatchError();
-}
-
-function readZipEntryNames(bytes: Uint8Array): Set<string> {
-  const names = new Set<string>();
-  try {
-    const unzipper = new Unzip((file) => {
-      names.add(file.name.replaceAll("\\", "/"));
-    });
-    unzipper.push(bytes, true);
-  } catch {
-    return new Set();
-  }
-  return names;
-}
-
-function hashSubmission(
-  originalHash: string,
-  markdown: string,
-  assets: string[],
-): string {
-  return sha256(
-    Buffer.from(
-      `${originalHash}\n${sha256(Buffer.from(markdown))}\n${assets.sort().join("\n")}`,
-    ),
-  );
-}
-
-function sha256(content: Buffer): string {
-  return createHash("sha256").update(content).digest("hex");
 }

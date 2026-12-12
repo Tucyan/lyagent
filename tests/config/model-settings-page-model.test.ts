@@ -1,3 +1,4 @@
+import { readTeacherSource } from "../support/teacher-source.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,7 +147,7 @@ it("presents built-in document engine status and attribution without legacy Mine
 it("uses client-side navigation for internal links after the startup model check", async () => {
   const source = await readFile(path.resolve("web", "src", "App.tsx"), "utf8");
   const navigationSource = await readFile(path.resolve("web", "src", "lib", "app-navigation.ts"), "utf8");
-  const rubricSource = await readFile(path.resolve("web", "src", "pages", "RubricPage.tsx"), "utf8");
+  const rubricSource = readTeacherSource("Rubric");
   const qaSidebarSource = await readFile(path.resolve("web", "src", "components", "ChatSidebar.tsx"), "utf8");
   const qaPageSource = await readFile(path.resolve("web", "src", "pages", "CourseQaPage.tsx"), "utf8");
 

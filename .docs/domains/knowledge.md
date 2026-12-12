@@ -1,6 +1,6 @@
 # 知识发布与答疑
 
-[存储总览](../domain-and-storage.md) · [资料服务](../../src/services/material-service.ts) · [知识读取](../../src/services/knowledge-service.ts) · [发布回归](../../tests/knowledge/knowledge-release.test.ts)
+[存储总览](../domain-and-storage.md) · [资料服务](../../src/services/material-service.ts) · [资料模型](../../src/services/material-model.ts) · [资料校验](../../src/services/material-validation.ts) · [知识读取](../../src/services/knowledge-service.ts) · [发布回归](../../tests/knowledge/knowledge-release.test.ts)
 
 ## 知识版本规则
 

@@ -1,3 +1,4 @@
+import { readTeacherSource } from "../support/teacher-source.js";
 import { readFileSync } from "node:fs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -99,8 +100,8 @@ describe("Unified course switching & course isolation", () => {
 
   it("removes scattered course creation/switching from KnowledgeLibraryPage and RubricPage and isolates Grading/Batch pages", () => {
     const knowledge = readFileSync(path.resolve("web/src/pages/KnowledgeLibraryPage.tsx"), "utf8");
-    const rubric = readFileSync(path.resolve("web/src/pages/RubricPage.tsx"), "utf8");
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const rubric = readTeacherSource("Rubric");
+    const grading = readTeacherSource("Grading");
     const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
 
     expect(knowledge).not.toContain('className="course-create"');
@@ -171,7 +172,7 @@ describe("Unified course switching & course isolation", () => {
   });
 
   it("scopes localStorage keys and cross-course detail/draft resets per course in frontend grading pages", () => {
-    const grading = readFileSync(path.resolve("web/src/pages/GradingPage.tsx"), "utf8");
+    const grading = readTeacherSource("Grading");
     const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
     const review = readFileSync(path.resolve("web/src/pages/GradingBatchReviewPage.tsx"), "utf8");
     const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
@@ -183,7 +184,7 @@ describe("Unified course switching & course isolation", () => {
     expect(exportPage).toContain("exportRubricStorageKey");
     expect(exportPage).toContain("courseId=");
 
-    const rubric = readFileSync(path.resolve("web/src/pages/RubricPage.tsx"), "utf8");
+    const rubric = readTeacherSource("Rubric");
     expect(rubric).toContain("clearSelectedSession");
     expect(rubric).toContain("nextAssignment.courseId !== activeCourse");
     expect(rubric).toContain("assignmentsGate");
@@ -197,7 +198,7 @@ describe("Unified course switching & course isolation", () => {
     expect(dashboard).toMatch(/withJsonHeaders\(\{\s*method:\s*"POST"/);
     expect(dashboard).toContain("正在加载课程数据");
 
-    const rubric = readFileSync(path.resolve("web/src/pages/RubricPage.tsx"), "utf8");
+    const rubric = readTeacherSource("Rubric");
     expect(rubric).toContain('rubric=${encodeURIComponent(');
 
     const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");

@@ -1,6 +1,6 @@
 # 评分表与计分
 
-[存储总览](../domain-and-storage.md) · [评分表服务](../../src/services/rubric-service.ts) · [版本回归](../../tests/rubric/rubric-versioning.test.ts) · [格式演进决策](../decisions/0003-rubric-v2-simplified-scoring-model.md)
+[存储总览](../domain-and-storage.md) · [评分表路由](../../src/api/rubric-routes.ts) · [评分表服务](../../src/services/rubric-service.ts) · [版本回归](../../tests/rubric/rubric-versioning.test.ts) · [格式演进决策](../decisions/0003-rubric-v2-simplified-scoring-model.md)
 
 ## 设计会话
 

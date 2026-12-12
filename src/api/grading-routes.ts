@@ -1,3 +1,6 @@
+import { confirmSchema, courseFilterSchema } from "./grading-request-schemas.js";
+import { registerGradingBatchRoutes } from "./grading-batch-routes.js";
+import { registerGradingExportRoutes } from "./grading-export-routes.js";
 import multipart from "@fastify/multipart";
 import { MultipartAttachmentBudget, rejectMultipartFile } from "./multipart-upload-budget.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -8,12 +11,9 @@ import { z } from "zod";
 import type { PiAssignmentGrader } from "../agents/assignment-grader/agent.js";
 import { sseFrame } from "./streaming/sse.js";
 import type { GradingDraft, ReviewReason } from "../schemas/grading.js";
-import { GradingDraftConflictError, GradingResultService, GradingReviewRequiredError } from "../services/grading-result-service.js";
+import { GradingResultService } from "../services/grading-result-service.js";
 import { GradingCsvExportService } from "../services/grading-csv-export-service.js";
-import {
-  GradingRunService,
-  type GradingAgentFactory,
-} from "../services/grading-run-service.js";
+import { GradingRunService } from "../services/grading-run-service.js";
 import {
   GradingConflictError,
   GradingSessionService,
@@ -46,12 +46,7 @@ const draftSchema = z.object({
   draft: z.unknown(),
   note: z.string().trim().max(2_000).optional(),
 });
-const confirmSchema = z.object({
-  expectedVersion: z.number().int().positive(),
-  reviewNote: z.string().max(4_000).default(""),
-  acknowledgedReasons: z.array(z.string()).default([]),
-});
-const courseFilterSchema = z.object({ courseId: z.string().uuid().optional() });
+
 const sessionListSchema = z
   .object({
     courseId: z.string().uuid().optional(),
@@ -64,80 +59,6 @@ const sessionListSchema = z
   );
 const sessionTitleSchema = z.object({
   title: z.string().trim().min(1).max(80),
-});
-const batchParams = z.object({ batchId: z.string().uuid() });
-const batchJobParams = z.object({ batchId: z.string().uuid(), jobId: z.string().uuid() });
-const batchListSchema = z.object({
-  courseId: z.string().uuid().optional(),
-  assignmentId: z.string().uuid().optional(),
-  rubricVersion: z.coerce.number().int().positive().optional(),
-}).refine((value) => !value.rubricVersion || Boolean(value.assignmentId), "assignmentId is required with rubricVersion");
-const createBatchSchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  assignmentId: z.string().uuid(),
-  rubricVersion: z.number().int().positive(),
-  concurrency: z.number().int().min(1).max(8),
-  autoConfirmHighConfidence: z.boolean().default(false),
-  autoConfirmOverallThreshold: z.number().min(0).max(1).optional(),
-  autoConfirmMinimumThreshold: z.number().min(0).max(1).optional(),
-  sessionIds: z.array(z.string().uuid()).min(1).max(120),
-});
-const batchConfirmSchema = z.object({
-  jobs: z.array(z.object({ jobId: z.string().uuid(), expectedVersion: z.number().int().positive() }))
-    .min(1).max(120).refine((jobs) => new Set(jobs.map((job) => job.jobId)).size === jobs.length),
-  reviewNote: z.string().max(4_000).default("教师在批次列表批量确认成绩"),
-});
-const batchAnswerSchema = z.object({ answer: z.string().trim().min(1).max(8_000) });
-const renameBatchSchema = z.object({ title: z.string().trim().min(1).max(120) });
-const batchUploadParams = z.object({ id: z.string().uuid() });
-const batchUploadItemParams = z.object({ id: z.string().uuid(), itemId: z.string().uuid() });
-const createBatchUploadSchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  assignmentId: z.string().uuid(),
-  rubricVersion: z.number().int().positive(),
-  concurrency: z.number().int().min(1).max(8),
-  autoConfirmHighConfidence: z.boolean().default(false),
-  autoConfirmOverallThreshold: z.number().min(0).max(1).optional(),
-  autoConfirmMinimumThreshold: z.number().min(0).max(1).optional(),
-  items: z.array(z.object({ filename: z.string().trim().min(1).max(240) })).min(1).max(120),
-});
-const batchUploadIdentitySchema = z.object({
-  studentName: z.string().trim().min(1).max(120),
-  studentNumber: z.string().trim().min(1).max(80),
-});
-const csvExportSchema = z.object({
-  scope: z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("student"),
-      courseId: z.string().uuid(),
-      studentNumber: z.string().trim().min(1).max(80),
-    }),
-    z.object({
-      kind: z.literal("rubric"),
-      assignmentId: z.string().uuid(),
-      rubricVersion: z.number().int().positive(),
-    }),
-    z.object({
-      kind: z.literal("batch"),
-      batchId: z.string().uuid(),
-      includeUnconfirmed: z.boolean().default(false),
-    }),
-  ]),
-  columns: z.object({
-    studentName: z.boolean().default(false),
-    studentNumber: z.boolean().default(false),
-    submissionTitle: z.boolean().default(false),
-    rubricName: z.boolean().default(false),
-    itemDetails: z.boolean().default(false),
-    itemConfidence: z.boolean().default(false),
-    totalScore: z.boolean().default(false),
-    possibleScore: z.boolean().default(false),
-    scoreRate: z.boolean().default(false),
-    overallConfidence: z.boolean().default(false),
-    reviewStatus: z.boolean().default(false),
-    reviewNote: z.boolean().default(false),
-    feedbackSummary: z.boolean().default(false),
-  }).refine((value) => Object.values(value).some(Boolean), "请至少选择一列导出字段"),
 });
 
 export interface GradingApiOptions {
@@ -356,202 +277,7 @@ export function registerGradingApi(
       return available;
     });
 
-    scoped.post("/api/grading/batch-uploads", async (request, reply) => {
-      const input = createBatchUploadSchema.parse(request.body);
-      await options.rubrics.getVersion(input.assignmentId, input.rubricVersion);
-      return reply.code(201).send(await uploads.createUpload(input));
-    });
-    scoped.get("/api/grading/batch-uploads/:id", async (request) =>
-      uploads.getUpload(batchUploadParams.parse(request.params).id),
-    );
-    scoped.put("/api/grading/batch-uploads/:id/items/:itemId/file", async (request, reply) => {
-      const { id, itemId } = batchUploadItemParams.parse(request.params);
-      let report: { filename: string; bytes: Buffer } | undefined;
-      const uploadedAssets: Array<{ filename: string; bytes: Buffer }> = [];
-      const fields: Record<string, string> = {};
-      const attachmentBudget = new MultipartAttachmentBudget();
-      for await (const part of request.parts()) {
-        if (part.type === "file") {
-          if (part.fieldname === "file") {
-            if (report)
-              rejectMultipartFile(part.file, new SubmissionAssetError("SUBMISSION_ASSET_MANIFEST_INVALID", "只能上传一个主报告文件", "file"));
-            const bytes = await part.toBuffer();
-            if (part.file.truncated)
-              throw new SubmissionAssetError("SUBMISSION_ASSET_TOO_LARGE", "单个文件不能超过 10 MiB", part.filename);
-            report = { filename: part.filename, bytes };
-          } else if (part.fieldname === "asset") {
-            if (uploadedAssets.length >= 100)
-              rejectMultipartFile(part.file, new SubmissionAssetError("SUBMISSION_ASSET_COUNT_EXCEEDED", "附件数量不能超过 100 个", part.filename));
-            const bytes = await attachmentBudget.read(part.file);
-            if (part.file.truncated)
-              throw new SubmissionAssetError("SUBMISSION_ASSET_TOO_LARGE", "单个附件不能超过 10 MiB", part.filename);
-            uploadedAssets.push({ filename: part.filename, bytes });
-          } else {
-            rejectMultipartFile(part.file, new SubmissionAssetError("SUBMISSION_ASSET_MANIFEST_INVALID", "文件字段必须是 file 或 asset", part.fieldname));
-          }
-        } else fields[part.fieldname] = String(part.value ?? "");
-      }
-      if (!report)
-        return reply.code(400).send({ code: "VALIDATION_ERROR", message: "A submission file is required", issues: [{ path: "file", message: "A submission file is required" }] });
-      let manifest: string[];
-      try {
-        manifest = z.array(z.string().min(1).max(240)).max(100).parse(JSON.parse(fields.assetManifest || "[]"));
-      } catch {
-        throw new SubmissionAssetError("SUBMISSION_ASSET_MANIFEST_INVALID", "附件清单必须是有效的 JSON 路径数组", "assetManifest");
-      }
-      if (manifest.length !== uploadedAssets.length)
-        throw new SubmissionAssetError("SUBMISSION_ASSET_MANIFEST_INVALID", "附件清单与上传的 asset 文件数量不一致", "assetManifest");
-      const item = await uploads.storeItemFile(id, itemId, {
-        filename: report.filename,
-        bytes: report.bytes,
-        assets: uploadedAssets.map((asset, index) => ({ path: manifest[index]!, bytes: asset.bytes })),
-      });
-      if (item.status === "pending") uploads.startProcessing(id, itemId);
-      return reply.code(202).send(item);
-    });
-    scoped.patch("/api/grading/batch-uploads/:id/items/:itemId/identity", async (request, reply) => {
-      const { id, itemId } = batchUploadItemParams.parse(request.params);
-      const item = await uploads.patchIdentity(id, itemId, batchUploadIdentitySchema.parse(request.body));
-      uploads.startProcessing(id, itemId);
-      return reply.code(202).send(item);
-    });
-    scoped.post("/api/grading/batch-uploads/:id/items/:itemId/retry", async (request, reply) => {
-      const { id, itemId } = batchUploadItemParams.parse(request.params);
-      return reply.code(202).send(await uploads.retryItem(id, itemId));
-    });
-    scoped.delete("/api/grading/batch-uploads/:id/items/:itemId", async (request) => {
-      const { id, itemId } = batchUploadItemParams.parse(request.params);
-      return uploads.removeItem(id, itemId);
-    });
-    scoped.post("/api/grading/batch-uploads/:id/commit", async (request, reply) => {
-      if (!options.gradingAgentFactory)
-        return reply.code(503).send({ code: "GRADING_MODEL_NOT_CONFIGURED", message: "Configure the grading model before creating a batch" });
-      return reply.code(201).send(await uploads.commitUpload(batchUploadParams.parse(request.params).id));
-    });
-    scoped.delete("/api/grading/batch-uploads/:id", async (request) =>
-      uploads.cancelUpload(batchUploadParams.parse(request.params).id),
-    );
-
-    scoped.get("/api/grading/batches", async (request) => {
-      const query = batchListSchema.parse(request.query);
-      return batches.listBatches({
-        ...(query.courseId ? { courseId: query.courseId } : {}),
-        ...(query.assignmentId ? { assignmentId: query.assignmentId } : {}),
-        ...(query.rubricVersion ? { rubricVersion: query.rubricVersion } : {}),
-      });
-    });
-    scoped.post("/api/grading/batches", async (request, reply) => {
-      if (!options.gradingAgentFactory)
-        return reply.code(503).send({ code: "GRADING_MODEL_NOT_CONFIGURED", message: "Configure the grading model before creating a batch" });
-      return reply.code(201).send(await batches.createBatch(createBatchSchema.parse(request.body)));
-    });
-    scoped.get("/api/grading/batches/:batchId", async (request) =>
-      batches.getBatch(batchParams.parse(request.params).batchId),
-    );
-    scoped.patch("/api/grading/batches/:batchId", async (request) =>
-      batches.renameBatch(
-        batchParams.parse(request.params).batchId,
-        renameBatchSchema.parse(request.body).title,
-      ),
-    );
-    scoped.post("/api/grading/batches/:batchId/start", async (request, reply) =>
-      reply.code(202).send(await batches.startBatch(batchParams.parse(request.params).batchId)),
-    );
-    scoped.post("/api/grading/batches/:batchId/pause", async (request) =>
-      batches.pauseBatch(batchParams.parse(request.params).batchId),
-    );
-    scoped.post("/api/grading/batches/:batchId/resume", async (request, reply) =>
-      reply.code(202).send(await batches.resumeBatch(batchParams.parse(request.params).batchId)),
-    );
-    scoped.post("/api/grading/batches/:batchId/jobs/:jobId/retry", async (request, reply) => {
-      const { batchId, jobId } = batchJobParams.parse(request.params);
-      const job = await batches.getJob(jobId);
-      if (job.batchId !== batchId) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
-      return reply.code(202).send(await batches.retryJob(jobId));
-    });
-    scoped.post("/api/grading/batches/:batchId/jobs/:jobId/confirm", async (request, reply) => {
-      const { batchId, jobId } = batchJobParams.parse(request.params);
-      const job = await batches.getJob(jobId);
-      if (job.batchId !== batchId) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
-      const payload = confirmSchema.parse(request.body);
-      const confirmed = await results.confirm(job.sessionId, {
-        expectedVersion: payload.expectedVersion,
-        reviewNote: payload.reviewNote,
-        acknowledgedReasons: payload.acknowledgedReasons as ReviewReason[],
-        confirmationMode: "manual",
-      });
-      await batches.refreshResultsAndRebuildSummary(batchId);
-      return confirmed;
-    });
-    scoped.post("/api/grading/batches/:batchId/jobs/batch-confirm", async (request) => {
-      const { batchId } = batchParams.parse(request.params);
-      const payload = batchConfirmSchema.parse(request.body);
-      const detail = await batches.getBatch(batchId);
-      const jobMap = new Map(detail.jobs.map((job) => [job.id, job]));
-      const confirmedJobIds: string[] = [];
-      const skipped: Array<{ jobId: string; reason: string }> = [];
-      let needsSummaryRefresh = false;
-
-      for (const { jobId, expectedVersion } of payload.jobs) {
-        const job = jobMap.get(jobId);
-        if (!job) {
-          skipped.push({ jobId, reason: "JOB_NOT_FOUND" });
-          continue;
-        }
-        if (job.reviewStatus === "confirmed") {
-          needsSummaryRefresh = true;
-          skipped.push({ jobId, reason: "ALREADY_CONFIRMED" });
-          continue;
-        }
-        if (job.resultVersion !== expectedVersion) {
-          skipped.push({ jobId, reason: "RESULT_CHANGED" });
-          continue;
-        }
-        if (job.status !== "needs_review" || job.requiresReview !== false || (job.reviewReasons?.length ?? 0) > 0) {
-          skipped.push({ jobId, reason: "NOT_ELIGIBLE" });
-          continue;
-        }
-        try {
-          await results.confirm(job.sessionId, {
-            expectedVersion,
-            reviewNote: payload.reviewNote,
-            acknowledgedReasons: [],
-            confirmationMode: "manual",
-          });
-          confirmedJobIds.push(jobId);
-          needsSummaryRefresh = true;
-        } catch (error) {
-          const reason = error instanceof GradingDraftConflictError ? "RESULT_CHANGED"
-            : error instanceof GradingReviewRequiredError ? "NOT_ELIGIBLE" : "CONFIRM_FAILED";
-          skipped.push({ jobId, reason });
-        }
-      }
-
-      if (needsSummaryRefresh) {
-        await batches.refreshResultsAndRebuildSummary(batchId);
-      }
-      return {
-        confirmedCount: confirmedJobIds.length,
-        skippedCount: skipped.length,
-        confirmedJobIds,
-        skipped,
-      };
-    });
-    scoped.post("/api/grading/batches/:batchId/jobs/:jobId/answer", async (request, reply) => {
-      const { batchId, jobId } = batchJobParams.parse(request.params);
-      const job = await batches.getJob(jobId);
-      if (job.batchId !== batchId) return reply.code(404).send({ code: "BATCH_JOB_NOT_FOUND" });
-      return reply.code(202).send(await batches.answerQuestion(jobId, batchAnswerSchema.parse(request.body).answer));
-    });
-    scoped.get("/api/grading/batches/:batchId/export.csv", async (request, reply) => {
-      const batchId = batchParams.parse(request.params).batchId;
-      const { scope } = z.object({ scope: z.enum(["summary", "confirmed"]).default("summary") }).parse(request.query);
-      await batches.getBatch(batchId);
-      const csv = scope === "confirmed" ? await batches.exportConfirmedResults(batchId) : await batches.refreshResultsAndRebuildSummary(batchId);
-      return reply.header("content-disposition", `attachment; filename="batch-grading-${scope}.csv"`)
-        .type("text/csv; charset=utf-8").send(csv);
-    });
-
+    registerGradingBatchRoutes(scoped, { batches, uploads, results, rubrics: options.rubrics, gradingEnabled: Boolean(options.gradingAgentFactory) });
     scoped.post("/api/grading/sessions", async (request, reply) => {
       const parts = request.parts();
       const fields: Record<string, string> = {};
@@ -725,62 +451,7 @@ export function registerGradingApi(
       );
     });
 
-    scoped.post("/api/grading/exports/preview", async (request) => {
-      const body = csvExportSchema.parse(request.body);
-      return csv.preview(body);
-    });
-    scoped.get("/api/grading/exports/students", async (request) => {
-      const query = courseFilterSchema.parse(request.query);
-      const list = await sessions.listSessions(query.courseId ? { courseId: query.courseId } : {});
-      const grouped = new Map<string, {
-        studentNumber: string;
-        studentName: string;
-        confirmedCount: number;
-        totalCount: number;
-        confirmedRubrics: Set<string>;
-      }>();
-      for (const session of list) {
-        const existing = grouped.get(session.studentNumber);
-        const confirmedDelta = session.gradingStatus === "confirmed" ? 1 : 0;
-        const rubricKey = `${session.assignmentId}:${session.rubricVersion}`;
-        if (existing) {
-          existing.totalCount += 1;
-          existing.confirmedCount += confirmedDelta;
-          if (session.gradingStatus === "confirmed") existing.confirmedRubrics.add(rubricKey);
-          if (!existing.studentName && session.studentName) existing.studentName = session.studentName;
-        } else {
-          grouped.set(session.studentNumber, {
-            studentNumber: session.studentNumber,
-            studentName: session.studentName,
-            confirmedCount: confirmedDelta,
-            totalCount: 1,
-            confirmedRubrics: new Set(session.gradingStatus === "confirmed" ? [rubricKey] : []),
-          });
-        }
-      }
-      return Array.from(grouped.values())
-        .map(({ confirmedRubrics, ...student }) => ({
-          ...student,
-          rubricCount: confirmedRubrics.size,
-        }))
-        .sort((left, right) => {
-          const leftHasConfirmed = left.confirmedCount > 0 ? 1 : 0;
-          const rightHasConfirmed = right.confirmedCount > 0 ? 1 : 0;
-          if (leftHasConfirmed !== rightHasConfirmed) return rightHasConfirmed - leftHasConfirmed;
-          return left.studentNumber.localeCompare(right.studentNumber, "zh-CN");
-        });
-    });
-    scoped.post("/api/grading/exports/csv", async (request, reply) => {
-      const body = csvExportSchema.parse(request.body);
-      const content = await csv.export(body);
-      return reply
-        .header(
-          "content-disposition",
-          'attachment; filename="grading-results.csv"',
-        )
-        .type("text/csv; charset=utf-8")
-        .send(content);
-    });
+    registerGradingExportRoutes(scoped, sessions, csv);
     scoped.patch("/api/grading/sessions/:id", async (request) =>
       sessions.renameSession(
         sessionParams.parse(request.params).id,
