@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+!/scripts/release/
 .release-cache/
 .worktrees/
 .env
@@ -20,3 +21,7 @@ progress.md
 /workspace-m5-acceptance/
 backups/
 知识库原始markdown数据/
+
+# Generated acceptance inputs and local test runs
+/tmp/
+/tests/fixtures/batch-grading/generated/

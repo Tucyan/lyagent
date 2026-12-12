@@ -2,11 +2,11 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true },
   "include": [
-    "scripts/dev-*.ts",
-    "scripts/env-check.ts",
-    "scripts/generate-config-example.ts",
-    "scripts/run-batch-grading-acceptance-server.ts",
-    "scripts/architecture.ts",
+    "scripts/dev/dev-*.ts",
+    "scripts/dev/env-check.ts",
+    "scripts/dev/generate-config-example.ts",
+    "scripts/acceptance/run-batch-grading-acceptance-server.ts",
+    "scripts/checks/architecture.ts",
     "e2e/**/*.ts",
     "playwright.config.ts"
   ]

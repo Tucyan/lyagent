@@ -1,5 +1,21 @@
 # 本地开发
 
+## 目录速查
+
+服务端在 `src/`，教师和学生前端分别在 `web/` 与 `web-student/`。从[工程索引](README.md#按任务查找)按业务查源码，按[测试目录](testing.md#测试组织与复用)选择回归范围。优先通过 [npm 命令](../package.json)运行工具，直接调用脚本时从仓库根目录执行。
+
+| 脚本目录 | 用途 |
+|---|---|
+| [dev](../scripts/dev/) | 环境预检、双端联调、配置示例 |
+| [checks](../scripts/checks/) | Git 索引保护、模块依赖与样式检查 |
+| [build](../scripts/build/) | 清理过期编译文件、生成构建记录 |
+| [release](../scripts/release/) | Windows 发布包构建和校验 |
+| [fixtures](../scripts/fixtures/) | 生成合成验收输入 |
+| [acceptance](../scripts/acceptance/) | 批改与界面验收服务、性能测量 |
+| [legacy](../scripts/legacy/) | 复现 2026 年 10 月试用流程。当前发布使用[发布验收流程](operations-and-security.md#验证-windows-发布包) |
+
+`scripts/` 顶层保留 npm 的 Node 启动器和运行时调用的 DDGS 脚本。构建输出放在 `dist/`，发布包放在 `release/`，临时实验放在 `tmp/`。工作区、备份和已登记的 Git 工作树可能包含独有数据，清理构建输出时应分开处理。
+
 ## 环境
 
 教师端使用 Windows 11、PowerShell、[.node-version](../.node-version) 指定的 Node.js 24.11.1 和 npm 11.x。以下命令均在仓库根目录执行。发布包的运行时与校验值以 [release-lock.json](../release-lock.json) 为准。
@@ -14,9 +30,9 @@ npm run env:check
 npm run dev:all
 ```
 
-[环境检查](../scripts/env-check.ts)核对 Node、npm、SQLite 内存查询、MuPDF WASM、目录隔离和端口可用性。任一必需项失败会以非零状态退出。它还用默认 Python 检查可选搜索依赖。若 npm 脚本找到了上级目录 `node_modules/.bin` 中的另一个 Node，请先排除该版本干扰再安装原生模块。测试与开发入口通过[启动脚本](../scripts/node.mjs)沿用启动 npm 的 Node。
+[环境检查](../scripts/dev/env-check.ts)核对 Node、npm、SQLite 内存查询、MuPDF WASM、目录隔离和端口可用性。任一必需项失败会以非零状态退出。它还用默认 Python 检查可选搜索依赖。若 npm 脚本找到了上级目录 `node_modules/.bin` 中的另一个 Node，请先排除该版本干扰再安装原生模块。测试与开发入口通过[启动脚本](../scripts/node.mjs)沿用启动 npm 的 Node。
 
-[双端入口](../scripts/dev-all.ts)只绑定本机环回地址。默认数据根为 `%LOCALAPPDATA%\CourseAgent\dev`，未设 `LOCALAPPDATA` 时使用 `~/.local/share/CourseAgent/dev`。开发数据跨重启保留。
+[双端入口](../scripts/dev/dev-all.ts)只绑定本机环回地址。默认数据根为 `%LOCALAPPDATA%\CourseAgent\dev`，未设 `LOCALAPPDATA` 时使用 `~/.local/share/CourseAgent/dev`。开发数据跨重启保留。
 
 | 端 | 页面 | API | 默认子目录 | 自定义目录 |
 |---|---|---|---|---|
@@ -56,7 +72,7 @@ npm run dev
 python -m pip install -r requirements.txt
 ```
 
-[DDGS 运行器](../src/services/ddgs-process-runner.ts)调用 [Python 脚本](../scripts/ddgs_search.py)，默认命令为 `python`。源码运行时可用 `webSearch.pythonCommand` 指定解释器。当前 [Windows 打包脚本](../scripts/build-release.ps1)没有复制 `scripts/ddgs_search.py`，也没有捆绑 Python。按此脚本生成的包无法独立运行 DDGS。服务启动时先检查脚本和依赖能否导入，不发送搜索请求。关闭搜索、缺少依赖或探测失败时，两端显示「联网不可用」，仍可解析文档和基于课程资料答疑。补齐依赖后重启对应 API。探测成功不保证外网可达。
+[DDGS 运行器](../src/services/ddgs-process-runner.ts)调用 [Python 脚本](../scripts/ddgs_search.py)，默认命令为 `python`。源码运行时可用 `webSearch.pythonCommand` 指定解释器。当前 [Windows 打包脚本](../scripts/release/build-release.ps1)没有复制 `scripts/ddgs_search.py`，也没有捆绑 Python。按此脚本生成的包无法独立运行 DDGS。服务启动时先检查脚本和依赖能否导入，不发送搜索请求。关闭搜索、缺少依赖或探测失败时，两端显示「联网不可用」，仍可解析文档和基于课程资料答疑。补齐依赖后重启对应 API。探测成功不保证外网可达。
 
 ## 文档格式支持
 

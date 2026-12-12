@@ -8,6 +8,6 @@
     "exactOptionalPropertyTypes": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["tests/**/*.tsx", "tests/grading-batch-page-rerender.test.ts"],
+  "include": ["tests/**/*.tsx", "tests/grading/ui/grading-batch-page-rerender.test.ts"],
   "exclude": ["node_modules", "dist", "vendor"]
 }

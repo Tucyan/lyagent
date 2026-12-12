@@ -6,7 +6,7 @@
 
 教师工作台启动时读取 `/api/system/models` 的安全摘要。主模型未配置则转到 `/setup`。首次设置与 `/settings/models` 共用[设置表单](../web/src/pages/ModelSettingsPage.tsx)。
 
-同源页面使用 [History 导航](../web/src/lib/app-navigation.ts)并响应浏览器前进后退，避免切换会话时重新挂载设置检查。API 下载、外部链接及保存设置后重启保留原生导航。新增教师路由时同时检查 [SPA 直接访问](../src/api/web-assets.ts)、[路由测试](../tests/web-assets.test.ts)及[侧栏导航](../tests/teacher-sidebar-navigation.test.tsx)。
+同源页面使用 [History 导航](../web/src/lib/app-navigation.ts)并响应浏览器前进后退，避免切换会话时重新挂载设置检查。API 下载、外部链接及保存设置后重启保留原生导航。新增教师路由时同时检查 [SPA 直接访问](../src/api/web-assets.ts)、[路由测试](../tests/ui/web-assets.test.ts)及[侧栏导航](../tests/ui/teacher-sidebar-navigation.test.tsx)。
 
 教师总览和模型设置、学生身份页面随入口加载，其余业务页通过 `React.lazy` 加载。DOCX 原件获取后才导入 [docx-preview](../web/src/components/grading/OriginalDocumentPreview.tsx)。调整路由后按[性能测量方法](testing.md#性能测量)比较首屏实际加载量。
 
@@ -35,9 +35,9 @@
 
 ## 前端样式约定
 
-- `web/src/styles.css` 和 `web/src/styles/ux-polish.css` 只做必要修复和渐进拆分，禁止在末尾追加新页面或新功能样式。
+- [基础样式入口](../web/src/styles.css)和[界面调整入口](../web/src/styles/ux-polish.css)只保留 `@import`。两者按历史层叠顺序加载 [legacy](../web/src/styles/legacy/) 的分区样式。同一功能可能有基础与覆盖规则，调整时先核对导入顺序。
 - 新页面和独立组件使用 `web/src/styles/<module>.css` 或 `*.module.css`。颜色、圆角和动效优先复用 [tokens.css](../web/src/styles/tokens.css) 的语义变量，避免硬编码。
 - 修改既有模块时定位原定义，或将整个模块迁到独立文件。禁止新增 `!important` 或在末尾重复选择器覆盖旧样式。
 - 按业务域分批迁出，核对并清理无引用的 class。每次拆分同步完成构建和对应页面的视觉验收。
 
-`npm run architecture:check` 用 [PostCSS](../scripts/architecture.ts)核对两份历史样式表的规则数、声明数及 `!important` 上限，其他样式表禁止 `!important`。拆出模块后同步下调上限，评审时仍需核对选择器重复和覆盖顺序。
+`npm run architecture:check` 用 [PostCSS](../scripts/checks/architecture.ts)逐文件核对历史规则数、声明数及 `!important` 上限，确保每个历史分区恰好被引用一次，其他样式表禁止 `!important`。拆出模块后同步下调上限，评审时仍需核对选择器重复和覆盖顺序。

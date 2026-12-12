@@ -1,0 +1,587 @@
+/* ==========================================================================
+   Unified Course QA Scroll & Layout Polish (Teacher Workbench + Student Portal)
+   ========================================================================== */
+
+.admin-main:has(.qa-shell) {
+  padding: 0;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.admin-main .qa-shell {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: 256px minmax(0, 1fr) auto;
+  background: var(--bg-canvas);
+}
+
+.admin-main .chat-sidebar {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px 10px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.admin-main .chat-sidebar nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.admin-main .qa-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.admin-main .qa-header {
+  flex-shrink: 0;
+  min-height: 60px;
+  padding: 8px 24px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  backdrop-filter: none;
+  gap: 12px;
+}
+
+.admin-main .qa-header > span,
+.admin-main .qa-header-title > span {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.admin-main .qa-header-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-main .qa-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.admin-main .source-drawer {
+  position: static;
+  width: min(380px, 36vw);
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 16px 18px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+}
+
+.admin-main .source-drawer-range {
+  margin: 4px 0 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.admin-main .source-drawer-body {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+@media (max-width: 960px) {
+  .admin-main .qa-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-main .source-drawer {
+    position: fixed;
+    z-index: 20;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(440px, calc(100vw - 24px));
+    height: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    box-shadow: 0 15px 45px #1f293730;
+  }
+}
+
+.admin-main .message-list {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 20px 24px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: transparent;
+}
+
+.admin-main .message-list > .qa-welcome,
+.admin-main .message-list > .chat-message {
+  width: min(880px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.admin-main .qa-welcome {
+  min-height: 100%;
+  padding: 36px 20px;
+  gap: 10px;
+}
+
+.admin-main .qa-welcome h1 {
+  font-size: 22px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.admin-main .qa-welcome p {
+  margin: 4px 0 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.admin-main .qa-welcome > button {
+  max-width: 520px;
+  width: 100%;
+  padding: 10px 14px;
+  margin: 3px 0;
+  text-align: left;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  transition: border-color var(--ease-standard), background var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.admin-main .qa-welcome > button:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.admin-main .chat-message {
+  margin-bottom: 18px;
+}
+
+.admin-main .chat-message.user > p {
+  max-width: 78%;
+  padding: 11px 16px;
+  border-radius: 16px 16px 4px 16px;
+  background: #e8eef6;
+  color: var(--text-primary);
+  border: 1px solid #d7e3f1;
+}
+
+.admin-main .chat-message.assistant {
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-main .chat-message.assistant .citation {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  transition: background var(--ease-standard), border-color var(--ease-standard);
+}
+
+.admin-main .chat-message.assistant .citation:hover {
+  background: #e1ecfc;
+  border-color: var(--color-primary-border);
+}
+
+.admin-main .chat-composer {
+  position: static;
+  flex-shrink: 0;
+  width: min(928px, 100%);
+  margin: 0 auto;
+  padding: 12px 24px 16px;
+  background: transparent;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.admin-main .chat-composer textarea {
+  min-height: 46px;
+  max-height: 180px;
+  padding: 11px 15px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-y: hidden;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.admin-main .chat-composer textarea:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.admin-main .chat-composer .web-search-toggle {
+  min-height: 44px;
+  padding: 0 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.admin-main .chat-composer button[type="submit"] {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.admin-main .chat-composer button[type="submit"]:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.admin-main .chat-composer button[type="submit"]:disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.admin-main .message-list::-webkit-scrollbar,
+.admin-main .chat-sidebar nav::-webkit-scrollbar,
+.admin-main .chat-composer textarea::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-main .message-list::-webkit-scrollbar-thumb,
+.admin-main .chat-sidebar nav::-webkit-scrollbar-thumb,
+.admin-main .chat-composer textarea::-webkit-scrollbar-thumb {
+  background: rgba(118, 131, 148, 0.35);
+  border-radius: 999px;
+}
+
+.admin-main .message-list::-webkit-scrollbar-thumb:hover,
+.admin-main .chat-sidebar nav::-webkit-scrollbar-thumb:hover,
+.admin-main .chat-composer textarea::-webkit-scrollbar-thumb:hover {
+  background: rgba(118, 131, 148, 0.6);
+}
+
+@media (min-width: 961px) and (max-width: 1280px) {
+  .admin-main .qa-shell {
+    grid-template-columns: 200px minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 1280px) {
+  .admin-main .qa-header {
+    padding: 8px 18px;
+  }
+  .admin-main .message-list {
+    padding: 16px 18px 24px;
+  }
+  .admin-main .chat-composer {
+    padding: 10px 18px 14px;
+  }
+}
+
+@media (max-width: 900px) {
+  .admin-main .qa-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Unified Button Polish (Teacher Workbench + Student Portal)
+   ========================================================================== */
+
+.admin-main .chat-sidebar .new-chat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 8px);
+  margin: 6px 4px 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--ease-standard), border-color var(--ease-standard), transform var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.admin-main .chat-sidebar .new-chat:hover:not(:disabled) {
+  background: #e1ecfc;
+  border-color: #a9c5eb;
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-main .chat-sidebar .new-chat:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.admin-main .chat-sidebar .new-chat:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.chat-sidebar .session-row {
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+  padding: 2px 4px 2px 2px;
+  border-radius: 8px;
+}
+
+.chat-sidebar .session-link {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.4;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.chat-sidebar .session-link-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.admin-main .chat-sidebar .session-action {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background var(--ease-standard), color var(--ease-standard);
+}
+
+.admin-main .chat-sidebar .session-action:hover {
+  background: #e5e9f0;
+  color: var(--text-primary);
+}
+
+.admin-main .chat-sidebar .session-action.delete:hover {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.admin-main .chat-composer button[type="submit"],
+.admin-main .chat-composer .stop-button {
+  height: 46px;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--ease-standard), border-color var(--ease-standard), transform var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.admin-main .chat-composer button[type="submit"]:not(:disabled) {
+  box-shadow: 0 2px 6px rgba(39, 88, 150, 0.2);
+}
+
+.admin-main .chat-composer button[type="submit"]:active:not(:disabled),
+.admin-main .chat-composer .stop-button:active {
+  transform: translateY(0.5px);
+}
+
+.admin-main .chat-composer .stop-button {
+  border: 1px solid var(--color-danger-border);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.admin-main .chat-composer .stop-button:hover {
+  background: #fae2e2;
+  border-color: #e6a8a8;
+}
+
+.admin-main .source-drawer > button {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--ease-standard), color var(--ease-standard);
+}
+
+.admin-main .source-drawer > button:hover {
+  background: #e5e9f0;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Smooth Sidebar Collapse Transitions
+   ========================================================================== */
+
+.admin-shell {
+  transition: grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.admin-nav {
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.admin-main .qa-shell {
+  transition: grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.admin-main .chat-sidebar {
+  min-width: 0;
+  opacity: 1;
+  transition: opacity 180ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 240ms ease, padding 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 960px) {
+  .admin-main .chat-sidebar:not(.open) {
+    transform: translateX(-105%);
+    visibility: hidden;
+  }
+
+  .admin-main .qa-main {
+    grid-column: 1;
+  }
+
+  .admin-main .qa-header {
+    padding-left: 52px;
+  }
+
+  .admin-main .sidebar-toggle {
+    display: block;
+    position: static;
+    padding: 5px 8px;
+  }
+
+  .admin-main .chat-sidebar .mobile-only {
+    display: block;
+  }
+}
+
+.admin-main .qa-shell.chat-sidebar-collapsed {
+  grid-template-columns: 0px minmax(0, 1fr) auto;
+}
+
+.admin-main .qa-shell.chat-sidebar-collapsed .chat-sidebar {
+  opacity: 0;
+  transform: translateX(-10px);
+  padding-left: 0;
+  padding-right: 0;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+.admin-main .qa-shell.chat-sidebar-collapsed .qa-main {
+  grid-column: 2;
+}
+
+/* ==========================================================================
+   Floating Border Collapse Toggle for Primary Navigation Rail
+   ========================================================================== */
+
+@media (min-width: 901px) {
+  .admin-nav {
+    overflow: visible;
+  }
+
+  .admin-brand {
+    justify-content: flex-start;
+    height: 46px;
+    padding: 0 6px 12px;
+    box-sizing: border-box;
+  }
+
+  .admin-shell.nav-compact .admin-brand {
+    justify-content: center;
+    height: 46px;
+    padding: 0 0 12px;
+  }
+
+  .admin-nav .admin-compact-toggle {
+    position: absolute;
+    top: 47px;
+    right: -13.5px;
+    z-index: 30;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    margin: 0;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    box-shadow: 0 2px 8px rgba(24, 34, 48, 0.1);
+    display: inline-grid;
+    place-items: center;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background var(--ease-standard), color var(--ease-standard), border-color var(--ease-standard), box-shadow var(--ease-standard), transform var(--ease-standard);
+  }
+
+  .admin-nav .admin-compact-toggle:hover {
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary-border);
+    color: var(--color-primary);
+    box-shadow: 0 3px 10px rgba(39, 88, 150, 0.16);
+  }
+
+  .admin-nav .admin-compact-toggle:active {
+    transform: scale(0.94);
+  }
+}

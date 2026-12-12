@@ -18,11 +18,11 @@
 
 ## 自动化证据
 
-- `tests/path-security.test.ts`：路径越界、Windows 路径形式、受控写入、reparse point。
-- `tests/knowledge-release.test.ts`：完整覆盖、不可变发布、断链拒绝、active指针、修订隔离、正文保存及结构编辑内容保留。
-- `tests/material-agent.test.ts`：Pi 假 Provider 的单工具资料规划契约。
-- `tests/material-import-api.test.ts`：课程、导入、发布版预览、修订创建、正文保存、发布和冲突响应。
-- `tests/knowledge-library-model.test.ts`：发布记录到可读`vN`标签的稳定映射。
+- `tests/core/path-security.test.ts`：路径越界、Windows 路径形式、受控写入、reparse point。
+- `tests/knowledge/knowledge-release.test.ts`：完整覆盖、不可变发布、断链拒绝、active指针、修订隔离、正文保存及结构编辑内容保留。
+- `tests/knowledge/material-agent.test.ts`：Pi 假 Provider 的单工具资料规划契约。
+- `tests/knowledge/material-import-api.test.ts`：课程、导入、发布版预览、修订创建、正文保存、发布和冲突响应。
+- `tests/knowledge/knowledge-library-model.test.ts`：发布记录到可读`vN`标签的稳定映射。
 
 ## 开发验证记录
 

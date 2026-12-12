@@ -14,7 +14,7 @@
 
 ## 依赖方向
 
-`npm run architecture:check` 用 [TypeScript 语法树检查](../scripts/architecture.ts)扫描两端和后端的运行时导入、再导出与字面量动态加载，检查相对导入的循环依赖，以及 Agent 与 Service 的直接依赖限制。纯类型引用不构成运行时依赖。动态拼接的模块名和运行时行为仍需代码审查。
+`npm run architecture:check` 用 [TypeScript 语法树检查](../scripts/checks/architecture.ts)扫描两端和后端的运行时导入、再导出与字面量动态加载，检查相对导入的循环依赖，以及 Agent 与 Service 的直接依赖限制。纯类型引用不构成运行时依赖。动态拼接的模块名和运行时行为仍需代码审查。
 
 ```text
 浏览器 → Fastify 路由 → 领域 Service → 受控文件 / SQLite
@@ -56,4 +56,4 @@
 - 整体和最低单项置信度都达到所设阈值，默认分别为 0.85 和 0.70。
 - 没有低置信度项、需复核事项或警告。
 
-精确判定见[评分契约](../src/schemas/grading.ts)和[自动确认回归](../tests/grading-auto-confirm.test.ts)。写入中断时按[正式结果发布](domains/grading.md#正式结果发布)协调。批次处理完成与正式成绩确认分别判断，详见[批次状态和汇总](domains/batches.md)。
+精确判定见[评分契约](../src/schemas/grading.ts)和[自动确认回归](../tests/grading/services/grading-auto-confirm.test.ts)。写入中断时按[正式结果发布](domains/grading.md#正式结果发布)协调。批次处理完成与正式成绩确认分别判断，详见[批次状态和汇总](domains/batches.md)。

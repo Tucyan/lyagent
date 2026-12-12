@@ -29,7 +29,7 @@
 
 ### 提交前保护
 
-[忽略规则](../.gitignore)默认排除工作区运行数据、验收工作区和浏览器测试产物。`npm run guard` 用 [Git 索引检查](../scripts/check-index.mjs)拦截强制暂存的受限路径、含内容的 Workspace 占位文件及部分常见令牌和私钥特征。检查失败只报告类别或数量。暂存前仍须人工核对合成资料、导出文件和日志，自动检查不能识别任意学生正文或全部凭据。
+[忽略规则](../.gitignore)默认排除工作区运行数据、验收工作区和浏览器测试产物。`npm run guard` 用 [Git 索引检查](../scripts/checks/check-index.mjs)拦截强制暂存的受限路径、含内容的 Workspace 占位文件及部分常见令牌和私钥特征。检查失败只报告类别或数量。暂存前仍须人工核对合成资料、导出文件和日志，自动检查不能识别任意学生正文或全部凭据。
 
 确认没有其他钩子需要保留后，可在当前仓库启用[提交钩子](../.githooks/pre-commit)。在类 Unix 系统上需保证脚本可执行。
 
@@ -91,7 +91,7 @@ git hook run pre-commit
 
 ## 构建追踪
 
-[package.json](../package.json) 的 `version` 是应用版本来源。`npm run build` 最后运行[构建记录脚本](../scripts/build-info.mjs)，生成 `dist/src/build-info.json`。生成记录前会[清理旧编译输出](../scripts/prune-build.mjs)，仅处理 `dist/src` 下源码已删除且源码映射、生成标记和配套文件均匹配的 JS、声明和映射。Windows 包把同一记录写入 `release-manifest.json` 的 `build`，便于定位版本、提交、未提交状态、[数据库版本](domain-and-storage.md#sqlite-升级与启动恢复)和构建指纹。无法读取 Git 时，提交与改动状态为 `null`。`dirty=true` 时不能只凭提交号复现构建。
+[package.json](../package.json) 的 `version` 是应用版本来源。`npm run build` 最后运行[构建记录脚本](../scripts/build/build-info.mjs)，生成 `dist/src/build-info.json`。生成记录前会[清理旧编译输出](../scripts/build/prune-build.mjs)，仅处理 `dist/src` 下源码已删除且源码映射、生成标记和配套文件均匹配的 JS、声明和映射。Windows 包把同一记录写入 `release-manifest.json` 的 `build`，便于定位版本、提交、未提交状态、[数据库版本](domain-and-storage.md#sqlite-升级与启动恢复)和构建指纹。无法读取 Git 时，提交与改动状态为 `null`。`dirty=true` 时不能只凭提交号复现构建。
 
 `buildId` 来自服务器 JS 与依赖清单、两端静态产物的 SHA-256 指纹。学生前端只计入构建记录，教师发布包不提供学生站点。`promptSha256` 对编译后的 Agent 模块整体取指纹，涵盖提示词和相关代码，不采集会话或运行时输入。相同应用版本下也能区分实现快照。该指纹不能替代发布 ZIP 的外部校验。变更汇总见[更新日志](../CHANGELOG.md)。
 
@@ -101,7 +101,7 @@ git hook run pre-commit
 2. 取得 ZIP 及与其对应的外部 `SHA256SUMS.txt`。在源码根目录运行以下命令核对。默认检查 `release/` 中匹配的压缩包，其他目录可传 `-ReleaseRoot`。缺少清单或哈希不一致时，重新取得正确的发布包与清单，保留原始期望值。该步骤只核对压缩包 SHA-256，不做包内逐文件哈希、清单或数量扫描。
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify-release.ps1
    ```
 
 3. 优先使用已安装的 WinRAR，常见位置为 `C:\Program Files\WinRAR\WinRAR.exe`。使用 `x -y -ibck -cfg-`，分别给压缩包路径和不存在的全新目标目录加双引号。使用 `Start-Process -WindowStyle Hidden -PassThru` 启动，记录退出码，等待上限 420 秒。每分钟报告进度，避免重复启动。
@@ -128,4 +128,4 @@ git hook run pre-commit
 
 同步接口先校验令牌，再读取请求体。单个学生端进程同时处理最多两次同步，超出时返回 `429 SYNC_BUSY`，教师可在已有同步结束后重试。资料包的压缩大小和解压总大小各限 100 MiB，单文件限 10 MiB，ZIP 条目限 2,000 个（含目录）。服务器核对条目大小和数据范围后分块解压。
 
-[学生答疑路由](../src/student/routes/student-qa-routes.ts)按登录用户、课程访问许可与会话归属检查权限。调用模型前由[额度服务](../src/student/services/quota-service.ts)在 SQLite 事务中预占额度，失败或取消时退还，完成后记录用量。核对[学生权限](../tests/student-auth-and-accounts.test.ts)和[额度及答疑回归](../tests/student-quota-and-qa.test.ts)。
+[学生答疑路由](../src/student/routes/student-qa-routes.ts)按登录用户、课程访问许可与会话归属检查权限。调用模型前由[额度服务](../src/student/services/quota-service.ts)在 SQLite 事务中预占额度，失败或取消时退还，完成后记录用量。核对[学生权限](../tests/student/student-auth-and-accounts.test.ts)和[额度及答疑回归](../tests/student/student-quota-and-qa.test.ts)。

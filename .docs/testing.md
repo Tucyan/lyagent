@@ -5,7 +5,7 @@
 按[任务索引](README.md#按任务查找)选择能复现问题的最小测试。先确认它因预期行为缺失而失败，再实现、复跑，并检查下游影响。以下命令在仓库根目录执行。
 
 ```powershell
-npm test -- --run tests/knowledge-release.test.ts
+npm test -- --run tests/knowledge/knowledge-release.test.ts
 ```
 
 上例只跑知识发布。可把测试文件替换为下表中的路径，或一次指定多个文件。按改动范围选择以下入口。
@@ -30,7 +30,16 @@ npm run build
 
 ## 测试组织与复用
 
-批改 API 按[会话与批改](../tests/grading-api.test.ts)、[上传边界](../tests/grading-api-uploads.test.ts)、[批量操作](../tests/grading-api-batches.test.ts)和[评分表删除](../tests/grading-api-rubric-deletion.test.ts)拆分。运行 `npm test -- --run tests/grading-api` 可覆盖整组，`npm run test:integration` 也包含这四个文件。
+在 `tests/` 下按业务归类。新用例放在对应子目录，文件名保留业务含义，方便按关键词运行。跨页面的通用交互放在 `ui/`，业务页面与对应服务放在同一领域。浏览器流程单独放在 [e2e](../e2e/)。
+
+| 回归范围 | 目录 |
+|---|---|
+| 基础能力、配置与模型、工程工具 | [core](../tests/core/) · [config](../tests/config/) · [engineering](../tests/engineering/) |
+| 资料、答疑、文档解析 | [knowledge](../tests/knowledge/) · [qa](../tests/qa/) · [documents](../tests/documents/) |
+| 评分表、学生端、通用界面 | [rubric](../tests/rubric/) · [student](../tests/student/) · [ui](../tests/ui/) |
+| 批改接口、服务、页面 | [grading/api](../tests/grading/api/) · [grading/services](../tests/grading/services/) · [grading/ui](../tests/grading/ui/) |
+
+批改 API 按[会话与批改](../tests/grading/api/grading-api.test.ts)、[上传边界](../tests/grading/api/grading-api-uploads.test.ts)、[批量操作](../tests/grading/api/grading-api-batches.test.ts)和[评分表删除](../tests/grading/api/grading-api-rubric-deletion.test.ts)拆分。运行 `npm test -- --run tests/grading/api/` 可覆盖整组，`npm run test:integration` 也包含这四个文件。
 
 - 同一行为有多组输入时，优先用 `it.each`，把场景差异和预期结果留在用例里。单文件专用的准备函数就近放置，多文件重复的初始化和清理放在 `tests/support/`。
 - 顺序执行的套件可在顶层调用 [useTempDirs](../tests/support/workspace.ts)。每个用例单独创建目录，先关闭 SQLite 等资源，再由钩子清理目录。[批改 API 的 setup](../tests/support/grading-api.ts)负责关闭它创建的服务。测试重启恢复时，仍需在重新打开前显式关服。
@@ -49,7 +58,7 @@ npm run build
 
 ## 性能测量
 
-先执行 `npm run build`，再执行 `npm run benchmark`。使用与[浏览器测试](#浏览器与持续集成)相同的 Chromium 选择策略。[测量脚本](../scripts/benchmark.mjs)只使用临时 Workspace、合成 DOCX 和本机服务。
+先执行 `npm run build`，再执行 `npm run benchmark`。使用与[浏览器测试](#浏览器与持续集成)相同的 Chromium 选择策略。[测量脚本](../scripts/acceptance/benchmark.mjs)只使用临时 Workspace、合成 DOCX 和本机服务。
 
 - 入口测试用固定的设置和登录响应，分别新建 3 个独立浏览器上下文，报告首个输入框可见时的页面时钟、实际加载 JS 字节和产物 JS/CSS 总量。比较中位数时保留原始值。
 - 解析测试先预热健康接口，发起一次 HTTP 请求，随即提交 1 份或 4 份合成报告。记录整组解析耗时、并发请求耗时、事件循环最大延迟和进程累计 RSS 峰值。大文件按实际解析器执行，结果不能外推至所有格式。
@@ -62,7 +71,7 @@ npm run build
 npm run docs:check
 ```
 
-[文档回归](../tests/documentation.test.ts)随完整检查运行。扫描根入口、工程页、说明书、计划、验收记录、归档及测试资料 README，跳过验收输入和样例正文。检查本地链接、图片、Markdown 标题锚点、围栏闭合，以及工程页能否从工程入口到达。当前示例另查 JSON 语法、`npm run` 脚本名和个人目录路径。历史报告保留当时的命令。
+[文档回归](../tests/engineering/documentation.test.ts)随完整检查运行。扫描根入口、工程页、说明书、计划、验收记录、归档及测试资料 README，跳过验收输入和样例正文。检查本地链接、图片、Markdown 标题锚点、围栏闭合，以及工程页能否从工程入口到达。当前示例另查 JSON 语法、`npm run` 脚本名和个人目录路径。历史报告保留当时的命令。
 
 自动检查不执行文档代码，也不验证外部网址。人工核对 PowerShell、SQL 等示例的语法和上下文，确认命令适用当前入口、示例不含凭据、截图版本有标注。改标题或迁移文档后同时检查入站链接。
 
@@ -81,11 +90,11 @@ npm run docs:check
 
 | 修改点 | 要验证的失败情形 | 代表测试 |
 |---|---|---|
-| Workspace | 穿越、绝对路径、UNC、设备路径、ADS、大小写、symlink/junction、真实路径越界、打开后路径被替换 | [路径](../tests/path-security.test.ts) · [句柄](../tests/safe-filesystem-realpath.test.ts) |
-| 接口与凭据 | 非环回 Host/Origin、CSRF、未完成设置、响应泄密、主视觉凭据共用与删除、保存中断回滚 | [来源](../tests/api-host-origin-security.test.ts) · [设置](../tests/system-model-api.test.ts) · [事务](../tests/model-config-transaction.test.ts) |
-| 网页读取 | 解析与连接地址不一致、特殊地址、重定向绕过、慢 DNS、异常响应、流式超限、TLS 主机名校验 | [抓取](../tests/safe-web-fetcher.test.ts) · [HTTPS](../tests/pinned-https-request.test.ts) |
-| 模型与工具 | 多轮和备用 Agent 预算累计、超时、取消与迟到写入、视觉切换时机、下次运行重置、失败不降级 | [预算](../tests/agent-execution-budget.test.ts) · [批改 Agent](../tests/assignment-grader-agent.test.ts) |
-| 启动与发布 | 端口争用、伪造实例、退出码 42、异常重启、中文路径与空格、WASM 加载 | [监督](../tests/launcher.test.ts) · [启动入口](../tests/launcher-entry.test.ts) · [发布构建](../tests/release-build.test.ts) |
+| Workspace | 穿越、绝对路径、UNC、设备路径、ADS、大小写、symlink/junction、真实路径越界、打开后路径被替换 | [路径](../tests/core/path-security.test.ts) · [句柄](../tests/core/safe-filesystem-realpath.test.ts) |
+| 接口与凭据 | 非环回 Host/Origin、CSRF、未完成设置、响应泄密、主视觉凭据共用与删除、保存中断回滚 | [来源](../tests/core/api-host-origin-security.test.ts) · [设置](../tests/config/system-model-api.test.ts) · [事务](../tests/config/model-config-transaction.test.ts) |
+| 网页读取 | 解析与连接地址不一致、特殊地址、重定向绕过、慢 DNS、异常响应、流式超限、TLS 主机名校验 | [抓取](../tests/qa/safe-web-fetcher.test.ts) · [HTTPS](../tests/qa/pinned-https-request.test.ts) |
+| 模型与工具 | 多轮和备用 Agent 预算累计、超时、取消与迟到写入、视觉切换时机、下次运行重置、失败不降级 | [预算](../tests/core/agent-execution-budget.test.ts) · [批改 Agent](../tests/grading/services/assignment-grader-agent.test.ts) |
+| 启动与发布 | 端口争用、伪造实例、退出码 42、异常重启、中文路径与空格、WASM 加载 | [监督](../tests/engineering/launcher.test.ts) · [启动入口](../tests/engineering/launcher-entry.test.ts) · [发布构建](../tests/engineering/release-build.test.ts) |
 
 Windows 链接样例无法创建时只跳过对应场景，记录错误码和原因。路径测试不能排除[本地并发替换父目录的风险](operations-and-security.md#文件安全)。TLS 测试证书和私钥在测试进程内临时生成，禁止落入仓库或普通临时文件。
 
@@ -93,34 +102,34 @@ Windows 链接样例无法创建时只跳过对应场景，记录错误码和原
 
 | 修改点 | 关键回归 | 代表测试 |
 |---|---|---|
-| 资料与版本 | 重排保留已编辑正文、冲突、断链与缺图、候选复用、指针切换前后中断、回滚、旧索引缓存与逐篇哈希 | [导入](../tests/material-import-api.test.ts) · [发布](../tests/knowledge-release.test.ts) · [搜索](../tests/knowledge-search.test.ts) |
-| 课程答疑 | 隔离草稿与其他课程、引用已读行、资料不足、网页取证、切换版本、流断开与显式停止、过程脱敏 | [答疑](../tests/course-qa.test.ts) · [API](../tests/course-qa-api.test.ts) · [网页证据](../tests/web-evidence-service.test.ts) |
-| 会话 | 并发追加、重命名与删除、自动标题不覆盖手工标题、旧引用与迟到预览 | [会话](../tests/session-service.test.ts) · [标题](../tests/course-qa-auto-rename.test.ts) · [页面](../tests/course-qa-page-turn.test.tsx) |
-| 学生身份与额度 | 未授权访问、并发预占、取消与退款、版本变化先于扣额、旧引用回滚仍不可读 | [账号](../tests/student-auth-and-accounts.test.ts) · [额度](../tests/student-quota-and-qa.test.ts) |
-| 同步 | 解析前鉴权、并发限额、中断释放、ZIP 条目与字节限制、重复版本校验、同 ID 冲突、切换失败保留旧版本 | [路由](../tests/student-sync-routes.test.ts) · [知识同步](../tests/student-knowledge-sync.test.ts) |
+| 资料与版本 | 重排保留已编辑正文、冲突、断链与缺图、候选复用、指针切换前后中断、回滚、旧索引缓存与逐篇哈希 | [导入](../tests/knowledge/material-import-api.test.ts) · [发布](../tests/knowledge/knowledge-release.test.ts) · [搜索](../tests/knowledge/knowledge-search.test.ts) |
+| 课程答疑 | 隔离草稿与其他课程、引用已读行、资料不足、网页取证、切换版本、流断开与显式停止、过程脱敏 | [答疑](../tests/qa/course-qa.test.ts) · [API](../tests/qa/course-qa-api.test.ts) · [网页证据](../tests/qa/web-evidence-service.test.ts) |
+| 会话 | 并发追加、重命名与删除、自动标题不覆盖手工标题、旧引用与迟到预览 | [会话](../tests/qa/session-service.test.ts) · [标题](../tests/qa/course-qa-auto-rename.test.ts) · [页面](../tests/qa/course-qa-page-turn.test.tsx) |
+| 学生身份与额度 | 未授权访问、并发预占、取消与退款、版本变化先于扣额、旧引用回滚仍不可读 | [账号](../tests/student/student-auth-and-accounts.test.ts) · [额度](../tests/student/student-quota-and-qa.test.ts) |
+| 同步 | 解析前鉴权、并发限额、中断释放、ZIP 条目与字节限制、重复版本校验、同 ID 冲突、切换失败保留旧版本 | [路由](../tests/student/student-sync-routes.test.ts) · [知识同步](../tests/student/student-knowledge-sync.test.ts) |
 
 ### 评分表、单份与批量批改
 
 | 修改点 | 关键回归 | 代表测试 |
 |---|---|---|
-| 评分表设计 | 来源、制度锁定、咨询不写草稿、工具隔离、流式脱敏、版本冲突、冻结恢复、受引用时拒删 | [Agent](../tests/rubric-agent.test.ts) · [API](../tests/rubric-api.test.ts) · [版本](../tests/rubric-versioning.test.ts) |
-| 计分与编辑 | 新旧格式、区间步长、档位、按次奖惩、互斥、封顶、置信度、证据和实时试算 | [Schema](../tests/rubric-schema.test.ts) · [评分](../tests/grading-result.test.ts) · [编辑](../tests/decision-editor.test.tsx) |
-| 上传与转换 | 流式附件累计和边界、伪造格式、远程引用、扫描页与原件预览、丢失任务重提、终态错误和删除保护 | [限额](../tests/multipart-upload-budget.test.ts) · [解析](../tests/local-conversion-client.test.ts) · [重试](../tests/submission-conversion.test.ts) · [预览](../tests/original-document-preview.test.tsx) |
-| 会话和运行 | 手填跳过命名、冲突优先正文、缺少终止工具、迁移、提交版本锁、墓碑重试、事件回放与重启 | [命名](../tests/grading-naming-and-rename.test.ts) · [会话](../tests/grading-session-service.test.ts) · [运行](../tests/grading-run-service.test.ts) |
-| 确认与导出 | 复核原因、阈值与批次设置、审计、同版本修复、结果篡改、三类导出和公式注入 | [确认](../tests/grading-auto-confirm.test.ts) · [结果](../tests/grading-result-service.test.ts) · [CSV](../tests/grading-csv-export-service.test.ts) |
-| 批次上传 | 单项隔离、共享附件筛选、无效替换保留旧项、提交与替换两种顺序、清理中断和恶意日志路径 | [上传事务](../tests/grading-batch-upload-service.test.ts) · [页面恢复](../tests/grading-batch-page-rerender.test.ts) |
-| 队列与恢复 | 会话预留、暂停、教师回答释放并发槽、旧租约失效、尝试上限、快照校验和 CSV 重建 | [状态](../tests/grading-state-machine.test.ts) · [并发](../tests/grading-concurrency.test.ts) · [恢复](../tests/grading-recovery.test.ts) · [汇总](../tests/summary-service.test.ts) |
+| 评分表设计 | 来源、制度锁定、咨询不写草稿、工具隔离、流式脱敏、版本冲突、冻结恢复、受引用时拒删 | [Agent](../tests/rubric/rubric-agent.test.ts) · [API](../tests/rubric/rubric-api.test.ts) · [版本](../tests/rubric/rubric-versioning.test.ts) |
+| 计分与编辑 | 新旧格式、区间步长、档位、按次奖惩、互斥、封顶、置信度、证据和实时试算 | [Schema](../tests/rubric/rubric-schema.test.ts) · [评分](../tests/grading/services/grading-result.test.ts) · [编辑](../tests/grading/ui/decision-editor.test.tsx) |
+| 上传与转换 | 流式附件累计和边界、伪造格式、远程引用、扫描页与原件预览、丢失任务重提、终态错误和删除保护 | [限额](../tests/grading/services/multipart-upload-budget.test.ts) · [解析](../tests/documents/local-conversion-client.test.ts) · [重试](../tests/documents/submission-conversion.test.ts) · [预览](../tests/documents/original-document-preview.test.tsx) |
+| 会话和运行 | 手填跳过命名、冲突优先正文、缺少终止工具、迁移、提交版本锁、墓碑重试、事件回放与重启 | [命名](../tests/grading/services/grading-naming-and-rename.test.ts) · [会话](../tests/grading/services/grading-session-service.test.ts) · [运行](../tests/grading/services/grading-run-service.test.ts) |
+| 确认与导出 | 复核原因、阈值与批次设置、审计、同版本修复、结果篡改、三类导出和公式注入 | [确认](../tests/grading/services/grading-auto-confirm.test.ts) · [结果](../tests/grading/services/grading-result-service.test.ts) · [CSV](../tests/grading/services/grading-csv-export-service.test.ts) |
+| 批次上传 | 单项隔离、共享附件筛选、无效替换保留旧项、提交与替换两种顺序、清理中断和恶意日志路径 | [上传事务](../tests/grading/services/grading-batch-upload-service.test.ts) · [页面恢复](../tests/grading/ui/grading-batch-page-rerender.test.ts) |
+| 队列与恢复 | 会话预留、暂停、教师回答释放并发槽、旧租约失效、尝试上限、快照校验和 CSV 重建 | [状态](../tests/grading/services/grading-state-machine.test.ts) · [并发](../tests/grading/services/grading-concurrency.test.ts) · [恢复](../tests/grading/services/grading-recovery.test.ts) · [汇总](../tests/grading/services/summary-service.test.ts) |
 
-批次在模型返回后、结果重命名后和 SQLite 终态提交前分别注入故障。核对正式结果唯一、有效结果不再调用模型、计数可重算。规模验收见[合成批次](../tests/grading-batch-acceptance.test.ts)与[量化门槛](../plan.md#批量崩溃恢复与性能)。
+批次在模型返回后、结果重命名后和 SQLite 终态提交前分别注入故障。核对正式结果唯一、有效结果不再调用模型、计数可重算。规模验收见[合成批次](../tests/grading/services/grading-batch-acceptance.test.ts)与[量化门槛](../plan.md#批量崩溃恢复与性能)。
 
 ### 前端与实机
 
-- [首页](../tests/dashboard-api.test.ts)用临时工作区验证计数、待复核入口和异常课程隔离。[静态资源](../tests/web-assets.test.ts)覆盖直接访问及嵌套资源。其他页面按[前端开发](frontend.md#教师页面与状态)核对。
-- [单份复核](../tests/grading-result-preview.test.tsx)和[批次复核](../tests/grading-batch-review-page.test.tsx)检查全屏、证据定位、保存中保护及切换学生。再测[导出页](../tests/grading-export-page.test.tsx)筛选、预览、勾选和返回。
-- [批次验收服务](../scripts/run-batch-grading-acceptance-server.ts)使用确定性替身。浏览器上传至少 30 份合成报告，验证并发 4、暂停恢复、切换两名学生、狭窄窗口滚动及 CSV 下载。发布包另按[实机用例](../docs/acceptance/windows-release-frontend-state-sync.md)执行。
+- [首页](../tests/ui/dashboard-api.test.ts)用临时工作区验证计数、待复核入口和异常课程隔离。[静态资源](../tests/ui/web-assets.test.ts)覆盖直接访问及嵌套资源。其他页面按[前端开发](frontend.md#教师页面与状态)核对。
+- [单份复核](../tests/grading/ui/grading-result-preview.test.tsx)和[批次复核](../tests/grading/ui/grading-batch-review-page.test.tsx)检查全屏、证据定位、保存中保护及切换学生。再测[导出页](../tests/grading/ui/grading-export-page.test.tsx)筛选、预览、勾选和返回。
+- [批次验收服务](../scripts/acceptance/run-batch-grading-acceptance-server.ts)使用确定性替身。浏览器上传至少 30 份合成报告，验证并发 4、暂停恢复、切换两名学生、狭窄窗口滚动及 CSV 下载。发布包另按[实机用例](../docs/acceptance/windows-release-frontend-state-sync.md)执行。
 
 ## 真实模型与用户验收
 
-仅在明确执行真实调用时设置 `RUN_REAL_AI=1`，并单独指定测试文件。调用会向外部模型发送合成输入并可能产生费用。[真实批改](../tests/grading-real-provider.test.ts)读取 `DEEPSEEK_API_KEY`，按单份样例核对 16 条规则和 85/100。[真实评分表](../tests/rubric-real-provider.test.ts)读默认 Workspace 的旧配置字段 `deepseekApiKey`，无法直接用网页保存的 DPAPI 凭据。不要为测试把密钥写回明文配置。
+仅在明确执行真实调用时设置 `RUN_REAL_AI=1`，并单独指定测试文件。调用会向外部模型发送合成输入并可能产生费用。[真实批改](../tests/grading/services/grading-real-provider.test.ts)读取 `DEEPSEEK_API_KEY`，按单份样例核对 16 条规则和 85/100。[真实评分表](../tests/rubric/rubric-real-provider.test.ts)读默认 Workspace 的旧配置字段 `deepseekApiKey`，无法直接用网页保存的 DPAPI 凭据。不要为测试把密钥写回明文配置。
 
 [验收入口](../docs/acceptance/README.md)收录用例与实测证据。[里程碑](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md)维护推进条件。自动测试和实测证据不能代替用户结论。

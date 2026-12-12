@@ -46,6 +46,6 @@ Windows 本机运行 `npm run verify`，页面端口临时使用 15373 和 15374
 1. 在独立源码副本运行 Windows 构建脚本，按锁文件安装依赖，关闭自动安装脚本，由构建脚本显式安装 SQLite 原生模块。Node 镜像归档与锁定哈希一致。保留 ZIP 及同目录 `SHA256SUMS.txt`，两者未入库。
 2. `verify-release.ps1 -ReleaseRoot release/phase3` 按默认文件名发现标准 ZIP，外部 SHA-256 校验通过。WinRAR 在全新的中文空格路径解压，退出码 0。
 3. 在本次解压目录启动 `start-course-agent.bat`，使用独立空工作区。健康响应与启动实例匹配。运行接口报告 `0.1.0`、`local` 和 `ready`。Chrome 访问首页后转入首次设置，表单输入框可见。测试结束已关闭本次启动进程。
-4. 对比发现开发目录曾残留 5 组旧编译输出。增加[受限清理](../../scripts/prune-build.mjs)和[回归测试](../../tests/phase-three.test.ts)后，增量构建与上述独立构建 ID 一致。此修正只涉及构建工具，没有改动发布包内应用。
+4. 对比发现开发目录曾残留 5 组旧编译输出。增加[受限清理](../../scripts/build/prune-build.mjs)和[回归测试](../../tests/engineering/phase-three.test.ts)后，增量构建与上述独立构建 ID 一致。此修正只涉及构建工具，没有改动发布包内应用。
 
 本次包内验证覆盖启动和首次设置。批改流程使用独立的合成测试服务，未在发布包配置真实模型，未执行完整的[实机前端状态同步验收](windows-release-frontend-state-sync.md)，没有改变产品里程碑或用户验收结论。

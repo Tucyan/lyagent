@@ -1,6 +1,6 @@
 # 评分表与计分
 
-[存储总览](../domain-and-storage.md) · [评分表服务](../../src/services/rubric-service.ts) · [版本回归](../../tests/rubric-versioning.test.ts) · [格式演进决策](../decisions/0003-rubric-v2-simplified-scoring-model.md)
+[存储总览](../domain-and-storage.md) · [评分表服务](../../src/services/rubric-service.ts) · [版本回归](../../tests/rubric/rubric-versioning.test.ts) · [格式演进决策](../decisions/0003-rubric-v2-simplified-scoring-model.md)
 
 ## 设计会话
 
@@ -17,7 +17,7 @@
 
 ## 计分边界
 
-[共享规则引擎](../../src/schemas/rubric-engine.ts)决定允许的分值和步长，[批改契约](../../src/schemas/grading.ts)负责校验、聚合置信度和复核判定。改动时同时核对[规则测试](../../tests/rubric-schema.test.ts)和[复核试算](../../tests/decision-editor.test.tsx)。
+[共享规则引擎](../../src/schemas/rubric-engine.ts)决定允许的分值和步长，[批改契约](../../src/schemas/grading.ts)负责校验、聚合置信度和复核判定。改动时同时核对[规则测试](../../tests/rubric/rubric-schema.test.ts)和[复核试算](../../tests/grading/ui/decision-editor.test.tsx)。
 
 - 按档定分须与所选档位一致。区间得分符合步长，程序按分值推导 `selectedLevelId`。允许区间时依证据给出具体分值，不能一律简化为零分或满分。
 - 奖惩区分固定、按次和区间规则，逐条记录触发、金额、适用次数、依据及置信度。程序处理互斥组 `overlapGroup`、累计上限、重复扣分与条件封顶 `scoreCaps`。

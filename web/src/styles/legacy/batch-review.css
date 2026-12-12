@@ -1,0 +1,393 @@
+/* Unified session & batch sidebar card rename actions */
+.batch-history-card {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: background-color var(--ease-standard), border-color var(--ease-standard);
+}
+
+.batch-history-card:hover,
+.batch-history-card.active {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+}
+
+.batch-history-select {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 9px 10px 4px;
+  border: 0 !important;
+  background: transparent !important;
+  text-align: left;
+  cursor: pointer;
+}
+
+.batch-history-select strong {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-history-card.active .batch-history-select strong {
+  color: var(--color-primary);
+}
+
+.batch-history-card .grading-session-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px 8px 6px;
+  opacity: 1;
+}
+
+.batch-history-card .grading-session-actions button {
+  margin: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.batch-history-card .grading-session-actions button:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.batch-grading-header h1,
+.batch-review-header h1 {
+  margin: 2px 0 4px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.batch-grading-header p,
+.batch-review-header p {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.batch-grading-header .eyebrow,
+.batch-review-header .eyebrow {
+  color: var(--color-primary) !important;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.batch-grading-header a.secondary-link-button,
+.batch-review-header a.secondary-link-button {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.batch-sidebar-heading {
+  margin: 16px 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.batch-create-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.batch-create-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 120px;
+  gap: 14px;
+  align-items: end;
+}
+
+.batch-create-row.files-row {
+  grid-template-columns: minmax(200px, 1fr) minmax(200px, 1fr) auto;
+  align-items: start;
+}
+
+.batch-create-submit {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  padding-top: 20px;
+}
+
+.batch-error-summary {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: 8px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  font-size: 13px;
+}
+
+.batch-error-summary > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.batch-error-summary ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.batch-controls {
+  align-items: center;
+}
+
+.batch-controls .button-link.primary-link {
+  color: #fff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.batch-controls .button-link.primary-link:hover {
+  background: var(--color-primary-hover);
+}
+
+.batch-review-hint {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* Batch Review sidebar filters & workflow bar */
+.batch-review-sidebar-tools {
+  position: relative;
+  flex-shrink: 0;
+  z-index: 2;
+  display: grid;
+  gap: 8px;
+  padding: 12px 10px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.batch-review-sidebar-tools h2 {
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.batch-review-sidebar-tools input[type="search"] {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  background: var(--bg-canvas);
+}
+
+.batch-review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.batch-review-filters button {
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.batch-review-filters button.active {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.sidebar-empty-hint {
+  padding: 14px 10px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.batch-review-student-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-review-student-actions > span {
+  color: var(--color-primary);
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.batch-review-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-review-sort-select {
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.batch-review-sidebar nav {
+  gap: 4px;
+  padding: 6px 8px 14px;
+}
+
+.batch-review-sidebar nav button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 7px 9px;
+}
+
+.batch-review-sidebar nav button.is-low-confidence {
+  border-left: 3px solid #d97706;
+}
+
+.batch-review-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.batch-review-row-top strong {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-review-row-top small {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+.batch-review-mini-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.batch-review-mini-badge.is-confirmed {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.batch-review-mini-badge.is-warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.batch-review-row-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.is-low-confidence-text {
+  color: var(--color-warning-text);
+  font-weight: 600;
+}
+
+.batch-review-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-review-result {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.batch-review-result > header {
+  position: static;
+  margin: 0;
+  flex-shrink: 0;
+  padding: 12px 18px;
+}
+
+.batch-review-result-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 20px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.batch-review-result > .confirmed-badge {
+  margin: 0 18px 14px;
+  flex-shrink: 0;
+}
+
+.batch-review-result > footer {
+  position: static;
+  margin: 0;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.batch-review-footer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rubric-course-create {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.rubric-course-create input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rubric-course-create button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}

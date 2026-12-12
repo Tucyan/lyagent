@@ -51,4 +51,4 @@ workspace/batch-grading/{batchId}/
 
 1. 对排队和运行中的任务查找当前尝试的有效快照，必要时补建 Markdown。无快照时读取单份结果或草稿，有有效结果就写快照，避免再次调用模型。
 2. 已确认结果协调到 `completed`，草稿协调到 `needs_review`，释放租约。没有结果的遗留运行租约按剩余尝试次数回到 `pending` 或转为 `failed`。
-3. 刷新批次结果与汇总，重新判断是否结束。只有仍在运行的批次继续调度。用[恢复测试](../../tests/grading-recovery.test.ts)和[并发测试](../../tests/grading-concurrency.test.ts)核对中断点。
+3. 刷新批次结果与汇总，重新判断是否结束。只有仍在运行的批次继续调度。用[恢复测试](../../tests/grading/services/grading-recovery.test.ts)和[并发测试](../../tests/grading/services/grading-concurrency.test.ts)核对中断点。

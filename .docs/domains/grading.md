@@ -4,7 +4,7 @@
 
 ## 提交文件
 
-[身份解析](../../src/services/student-identity-service.ts)要求姓名和学号成对填写。两项都留空时先解析标准文件名，再尝试可用的受限正文摘要，最后才调用已配置的识别客户端。识别出的身份只作业务字段，不能用于授权或生成文件路径。见[身份回归](../../tests/student-identity.test.ts)。
+[身份解析](../../src/services/student-identity-service.ts)要求姓名和学号成对填写。两项都留空时先解析标准文件名，再尝试可用的受限正文摘要，最后才调用已配置的识别客户端。识别出的身份只作业务字段，不能用于授权或生成文件路径。见[身份回归](../../tests/grading/services/student-identity.test.ts)。
 
 每个会话绑定课程、冻结评分表版本、一名学生、不可变原件和当前 Markdown 提交版本。路径中的 `batchId` 是该会话的存储键。下图列出主要文件。
 
@@ -60,4 +60,4 @@ assignments/{assignmentId}/
 
 [导出服务](../../src/services/grading-csv-export-service.ts)以同课程学号、精确评分表版本或正式批次筛选。默认只读校验通过的正式结果。仅批次显式开启 `includeUnconfirmed` 才包含待复核草稿。与[批次处理汇总](batches.md#快照与汇总)分开核对。
 
-导出前预览所选行列，跨评分表同名项目需区分。CSV 使用 UTF-8 BOM，正确处理引号、换行与公式注入。字段与边界见[导出测试](../../tests/grading-csv-export-service.test.ts)。
+导出前预览所选行列，跨评分表同名项目需区分。CSV 使用 UTF-8 BOM，正确处理引号、换行与公式注入。字段与边界见[导出测试](../../tests/grading/services/grading-csv-export-service.test.ts)。

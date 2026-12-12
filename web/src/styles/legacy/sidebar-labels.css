@@ -1,0 +1,350 @@
+/* Defensive long-name truncation & wrapping across sidebars, cards, and headers */
+.admin-course-switcher select {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-course-card-head {
+  gap: 8px;
+}
+
+.dashboard-course-card-head h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rubric-session-row {
+  min-width: 0;
+  position: relative;
+  display: block;
+}
+
+.rubric-session-row > a {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 10px !important;
+  overflow: hidden;
+}
+
+.rubric-session-row > a strong,
+.rubric-session-row > a small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rubric-session-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rubric-session-version-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.rubric-session-row > button {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  background: #fff5f5;
+  color: var(--color-danger-text);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.rubric-session-row:hover > button,
+.rubric-session-row:focus-within > button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.grading-sessions nav {
+  display: grid;
+  gap: 6px;
+}
+
+.grading-sessions nav article {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  transition: border-color var(--ease-standard), background var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.grading-sessions nav article:hover {
+  border-color: var(--border-strong);
+  background: #f8fbff;
+}
+
+.grading-sessions nav article.active {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.grading-sessions article > a {
+  display: grid;
+  gap: 4px !important;
+  min-width: 0;
+  padding: 9px 11px !important;
+  overflow: hidden;
+}
+
+.grading-session-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.grading-session-student-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-session-student-no {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.grading-session-card-subtitle {
+  display: block;
+  min-width: 0;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-session-card-meta {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.grading-session-card-meta .grading-workflow-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin-top: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-session-card-meta .grading-workflow-tag.is-confirmed {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.grading-session-card-meta .grading-workflow-tag.is-warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.grading-session-card-meta .grading-workflow-tag.is-error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.grading-session-card-head {
+  padding-right: 48px;
+}
+
+.grading-sessions nav article .grading-session-actions {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.grading-sessions nav article .grading-session-actions button {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.grading-sessions nav article .grading-session-actions button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.grading-sessions nav article:hover .grading-session-actions button,
+.grading-sessions nav article.active .grading-session-actions button {
+  color: var(--text-secondary);
+}
+
+.grading-sessions nav article .grading-session-actions button:hover {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.grading-sessions nav article .grading-session-actions button.is-danger:hover {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.grading-sessions article > a > strong,
+.grading-sessions article > a > span,
+.grading-sessions article > a > small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-header-title h1,
+.rubric-header-title h1,
+.batch-header-title h1 {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-review-sidebar nav button span,
+.batch-review-sidebar nav button strong,
+.batch-review-sidebar nav button small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-review-student > div:first-child {
+  min-width: 0;
+}
+
+.batch-review-student h2 {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.batch-history-card strong,
+.batch-history-card small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-clear-filter {
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.batch-detail-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.batch-detail-filters input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.batch-detail-filter-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-detail-filter-tabs button {
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.batch-detail-filter-tabs button.active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.batch-detail-filter-count {
+  font-size: 12px;
+  color: var(--text-muted);
+}

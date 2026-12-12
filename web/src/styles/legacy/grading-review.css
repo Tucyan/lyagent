@@ -1,0 +1,607 @@
+/* Progressive disclosure for single & batch grading review */
+.grading-review-shell {
+  display: grid;
+  gap: 12px;
+}
+
+.grading-overview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--color-primary);
+}
+
+.grading-overview-score {
+  display: grid;
+  gap: 3px;
+}
+
+.grading-overview-score > span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.grading-overview-score-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.grading-overview-score-row strong {
+  color: var(--color-primary);
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.grading-overview-score-row small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.grading-overview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.grading-status-pill,
+.grading-confidence-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.grading-status-pill.is-confirmed {
+  background: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.grading-status-pill.is-review {
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.grading-status-pill.is-ready {
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border);
+  color: var(--color-primary);
+}
+
+.grading-confidence-pill {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.grading-confidence-pill.is-warn {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.grading-next-step {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.grading-next-step.is-review {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.grading-next-step.is-ready {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
+}
+
+.grading-next-step.is-confirmed {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.grading-clean-review-hint {
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-success-border);
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.grading-review-shell .review-alert {
+  margin-top: 0;
+}
+
+.grading-review-shell .confirm-panel {
+  margin-top: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.grading-review-shell .confirmed-badge {
+  margin-top: 0;
+}
+
+.grading-edit-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.confirm-panel-actions,
+.batch-review-top-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.batch-review-top-actions {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.batch-review-top-buttons {
+  justify-content: space-between;
+}
+
+.grading-optional-note-toggle {
+  justify-self: start;
+  padding: 2px 0;
+  font-size: 12.5px;
+  color: var(--color-primary);
+}
+
+.grading-breakdown-disclosure-wrap {
+  position: relative;
+}
+
+.grading-breakdown-disclosure-wrap > .grading-breakdown-badges {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  z-index: 1;
+}
+
+.grading-breakdown-disclosure {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.grading-breakdown-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 11px 160px 11px 14px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  list-style: none;
+}
+
+.grading-breakdown-disclosure-wrap.has-attention > .grading-breakdown-disclosure > summary {
+  padding-right: 235px;
+}
+
+.grading-breakdown-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.grading-breakdown-disclosure > summary::before {
+  content: "▸";
+  margin-right: 6px;
+  color: var(--text-muted);
+  transition: transform var(--ease-standard);
+}
+
+.grading-breakdown-disclosure[open] > summary::before {
+  content: "▾";
+}
+
+.grading-breakdown-disclosure > summary > span:first-child {
+  margin-right: auto;
+}
+
+.grading-breakdown-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.grading-breakdown-badges small {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.grading-breakdown-badges small.is-warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.grading-breakdown-toggle-btn {
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--ease-standard), background var(--ease-standard), color var(--ease-standard);
+}
+
+.grading-breakdown-toggle-btn:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.grading-breakdown-content {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.grading-breakdown-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.grading-breakdown-filter {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.grading-breakdown-filter button {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.grading-breakdown-filter button.active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.decision-list {
+  margin-top: 0;
+}
+
+.decision-list article.is-attention-item {
+  border-color: var(--color-warning-border);
+  background: #fffcf5;
+}
+
+.decision-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.decision-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.decision-score-badge,
+.decision-confidence-badge,
+.decision-warning-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.decision-score-badge {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.decision-confidence-badge {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.decision-confidence-badge.is-low,
+.decision-warning-badge {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.decision-item-details {
+  margin-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 6px;
+}
+
+.decision-item-details > summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.decision-item-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.decision-item-body > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.decision-confidence-reason,
+.decision-evidence-note {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.decision-sub-details {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  background: var(--bg-surface);
+}
+
+.decision-sub-details > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.grading-edit-section {
+  display: grid;
+  gap: 12px;
+}
+
+/* Dual-pane fullscreen preview in single grading and rubric design */
+.rubric-preview-panel.fullscreen,
+.grading-preview.fullscreen {
+  z-index: 60;
+  border-left: 0;
+}
+
+.rubric-page > .modal-backdrop,
+.grading-page > .modal-backdrop,
+.batch-review-page > .modal-backdrop {
+  z-index: 70;
+}
+
+.admin-shell:has(.grading-preview.fullscreen, .batch-review-main.is-fullscreen, .rubric-preview-panel.fullscreen) :is(.admin-nav, .admin-menu-toggle) {
+  visibility: hidden;
+}
+
+.grading-preview.fullscreen .grading-preview-toolbar {
+  min-height: 52px;
+  padding: 10px 20px;
+  align-items: center;
+  gap: 16px;
+}
+
+.grading-fullscreen-title {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.grading-fullscreen-mode {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--color-primary-border);
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.grading-fullscreen-student {
+  flex: 0 0 auto;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.grading-fullscreen-assignment {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-fullscreen-assignment::before {
+  content: "·";
+  margin-right: 10px;
+  color: var(--text-muted);
+}
+
+.grading-preview.fullscreen .grading-preview-body {
+  overflow: hidden;
+  padding: 14px 20px;
+}
+
+.grading-fullscreen-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+  width: min(1600px, 100%);
+  margin: 0 auto;
+}
+
+.grading-preview.fullscreen .grading-fullscreen-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.grading-preview.fullscreen .grading-fullscreen-pane > :not(.grading-fullscreen-pane-header) {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.grading-preview.fullscreen .grading-fullscreen-pane.is-submission:has(> .annotated-submission) {
+  overflow: hidden;
+  padding-right: 0;
+}
+
+.grading-preview.fullscreen .grading-fullscreen-pane.is-submission > .annotated-submission {
+  flex: 1 1 0%;
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.grading-fullscreen-pane-header {
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.grading-fullscreen-pane-header h3 {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.grading-fullscreen-pane-header span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.grading-fullscreen-split .submission-document,
+.grading-fullscreen-split .annotated-submission,
+.grading-fullscreen-split .grading-result {
+  width: 100%;
+  margin: 0;
+}
+
+@media (max-width: 960px) {
+  .grading-preview.fullscreen .grading-preview-toolbar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .grading-fullscreen-title {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .grading-fullscreen-assignment::before {
+    display: none;
+  }
+  .grading-preview.fullscreen .grading-preview-body {
+    overflow-y: auto;
+    padding: 12px;
+  }
+  .grading-fullscreen-split {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .grading-preview.fullscreen .grading-fullscreen-pane {
+    height: auto;
+    overflow-y: visible;
+    padding-right: 0;
+  }
+  .grading-preview.fullscreen .grading-fullscreen-pane.is-submission:has(> .annotated-submission) {
+    overflow-y: visible;
+  }
+  .grading-preview.fullscreen .grading-fullscreen-pane.is-submission > .annotated-submission {
+    flex: none;
+    height: auto;
+    overflow: visible;
+  }
+  .grading-preview.fullscreen .grading-fullscreen-pane.is-submission .annotated-markdown-body {
+    overflow-y: visible;
+    padding-right: 0;
+  }
+}

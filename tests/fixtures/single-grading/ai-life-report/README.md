@@ -9,11 +9,11 @@
 在仓库根目录运行以下测试，直接校验已提交的合成报告与冻结评分表。
 
 ```powershell
-npm test -- --run tests/single-grading-fixtures.test.ts
+npm test -- --run tests/grading/services/single-grading-fixtures.test.ts
 ```
 
-[生成脚本](../../../../scripts/generate_single_grading_fixtures.py)读取本目录的冻结评分表并校验哈希。生成 DOCX 和 PDF 需要 `python-docx`、`reportlab` 和 Windows 微软雅黑字体。默认会覆盖本目录的报告，重建时建议用独立目录比对。
+[生成脚本](../../../../scripts/fixtures/generate_single_grading_fixtures.py)读取本目录的冻结评分表并校验哈希。生成 DOCX 和 PDF 需要 `python-docx`、`reportlab` 和 Windows 微软雅黑字体。默认会覆盖本目录的报告，重建时建议用独立目录比对。
 
 ```powershell
-python scripts/generate_single_grading_fixtures.py --output (Join-Path $env:TEMP 'course-agent-single-fixtures')
+python scripts/fixtures/generate_single_grading_fixtures.py --output (Join-Path $env:TEMP 'course-agent-single-fixtures')
 ```

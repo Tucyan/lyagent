@@ -20,11 +20,11 @@
 
 ## 自动化证据
 
-- `tests/knowledge-search.test.ts`：active release 隔离、目录、检索、行范围和路径限制。
-- `tests/course-qa.test.ts`：Pi faux provider 工具许可、已读引用和安全事件。
-- `tests/course-qa-api.test.ts`：会话、SSE、最终持久化、无 release/无模型拒绝和摘要。
-- `tests/course-qa-page-model.test.ts`：未选课程、加载中、无 active release、无模型与可提问状态的准确输入提示。
-- `tests/consume-sse.test.ts`：前端 POST SSE 分帧解析。
+- `tests/knowledge/knowledge-search.test.ts`：active release 隔离、目录、检索、行范围和路径限制。
+- `tests/qa/course-qa.test.ts`：Pi faux provider 工具许可、已读引用和安全事件。
+- `tests/qa/course-qa-api.test.ts`：会话、SSE、最终持久化、无 release/无模型拒绝和摘要。
+- `tests/qa/course-qa-page-model.test.ts`：未选课程、加载中、无 active release、无模型与可提问状态的准确输入提示。
+- `tests/ui/consume-sse.test.ts`：前端 POST SSE 分帧解析。
 - `tests/fixtures/course-qa/questions.json`：30 条可回答及 10 条资料不足的合成验收问题清单。
 
 ## 用户结论

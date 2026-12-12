@@ -1,0 +1,533 @@
+/* ==========================================================================
+   Grading Sessions Sidebar — High-Density Compact List for Large Batches
+   ========================================================================== */
+
+.grading-sessions {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: #fafbfd;
+}
+
+.grading-sessions-header {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 7px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #fafbfd;
+}
+
+.grading-sessions-header .grading-sidebar-heading {
+  padding: 0 2px;
+}
+
+.grading-sessions-header .grading-upload-trigger {
+  width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+}
+
+.grading-sessions-header .grading-upload-trigger:hover {
+  background: #e1ecfc;
+}
+
+.grading-sessions-header .grading-session-filter-box {
+  margin: 0;
+  gap: 6px;
+}
+
+.grading-sessions-header .grading-session-search {
+  height: 30px;
+  padding: 4px 8px;
+}
+
+.grading-sessions-header .grading-session-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(66px, 1fr));
+  gap: 4px;
+}
+
+.grading-sessions-header .grading-session-filters button {
+  padding: 4px 5px;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.grading-sessions nav.grading-sessions-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 6px 8px;
+}
+
+.grading-sessions nav.grading-sessions-list article {
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  margin-bottom: 1px;
+}
+
+.grading-sessions nav.grading-sessions-list article:last-child {
+  border-bottom-color: transparent;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover {
+  background: #f0f5fc;
+}
+
+.grading-sessions nav.grading-sessions-list article.active {
+  background: var(--color-primary-soft);
+  border-bottom-color: transparent;
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.grading-sessions nav.grading-sessions-list article > a {
+  display: grid;
+  gap: 2px !important;
+  padding: 7px 8px !important;
+}
+
+.grading-session-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  transition: padding-right 120ms ease;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover .grading-session-row-top,
+.grading-sessions nav.grading-sessions-list article:focus-within .grading-session-row-top {
+  padding-right: 46px;
+}
+
+.grading-session-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.grading-session-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-student-name {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-student-no {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grading-compact-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.grading-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.grading-compact-status.is-confirmed {
+  color: var(--color-success-text);
+}
+
+.grading-compact-status.is-auto {
+  color: #0f766e;
+}
+
+.grading-compact-status.is-warn {
+  color: var(--color-warning-text);
+}
+
+.grading-compact-status.is-error {
+  color: var(--color-danger-text);
+}
+
+.grading-compact-status.is-info {
+  color: var(--color-primary);
+}
+
+.grading-sessions nav.grading-sessions-list .grading-session-card-subtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px !important;
+  color: var(--text-muted) !important;
+}
+
+.grading-sessions nav.grading-sessions-list article .grading-session-actions {
+  top: 5px;
+  bottom: auto;
+  right: 5px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.grading-sessions nav.grading-sessions-list article:hover .grading-session-actions,
+.grading-sessions nav.grading-sessions-list article:focus-within .grading-session-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.grading-sessions-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: #f5f7fa;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grading-sessions-footer button {
+  margin: 0;
+  padding: 1px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.grading-sessions-footer button:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   Grading Agent Conversation — Real-Time Timeline & Score Reply Card
+   ========================================================================== */
+
+.grading-chat-heading-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.grading-chat-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.grading-chat-title-row h2 {
+  margin: 0;
+}
+
+.grading-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.grading-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  animation: grading-pulse-ring 1.3s ease-in-out infinite;
+}
+
+.grading-chat-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.grading-chat-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.grading-chat-chip.is-status-confirmed {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.grading-chat-chip.is-status-auto {
+  background: #e6f7f5;
+  color: #0f766e;
+}
+
+.grading-chat-chip.is-status-warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.grading-chat-chip.is-status-error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.grading-chat-chip.is-status-info {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.grading-chat-assignment {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.grading-message-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Composer Help / Locked Notice Bar & Thin Conversation Scrollbar */
+.grading-message-list,
+.grading-sessions nav.grading-sessions-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.26) transparent;
+}
+
+.grading-message-list::-webkit-scrollbar,
+.grading-sessions nav.grading-sessions-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.grading-message-list::-webkit-scrollbar-track,
+.grading-sessions nav.grading-sessions-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.grading-message-list::-webkit-scrollbar-thumb,
+.grading-sessions nav.grading-sessions-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.24);
+}
+
+.grading-message-list:hover::-webkit-scrollbar-thumb,
+.grading-sessions nav.grading-sessions-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.42);
+}
+
+.grading-composer.grading-composer-help {
+  display: block;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: #f7f9fc;
+}
+
+.grading-composer-help-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.grading-composer-help.is-batch .grading-composer-help-card {
+  border-color: var(--color-primary-border);
+  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+}
+
+.grading-composer-help.is-confirmed .grading-composer-help-card {
+  border-color: var(--color-success-border);
+  background: linear-gradient(180deg, #f6fbf8 0%, #ffffff 100%);
+}
+
+.grading-composer-help-text {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.grading-composer-help-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.grading-composer-help-badge.is-confirmed {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.grading-composer-help-text p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.grading-composer-help-cta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.grading-composer-help-cta:hover {
+  background: var(--color-primary-hover);
+  box-shadow: var(--shadow-sm);
+}
+
+.submission-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.submission-view-tabs button {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle, #dce3ec);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.submission-view-tabs button.active {
+  background: var(--color-primary-soft, #eef4ff);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  font-weight: 600;
+}
+
+.original-document-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 480px;
+  height: 100%;
+}
+
+.original-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle, #f7f9fc);
+  border: 1px solid var(--border-subtle, #dce3ec);
+  font-size: 12.5px;
+}
+
+.original-preview-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.original-preview-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.original-pdf-frame {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 540px;
+  border: 1px solid var(--border-subtle, #dce3ec);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.original-docx-scroll,
+.original-image-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  border: 1px solid var(--border-subtle, #dce3ec);
+  border-radius: var(--radius-sm);
+  background: #f5f6f8;
+  padding: 12px;
+}
+
+.original-docx-host .docx-wrapper {
+  background: transparent;
+  padding: 0;
+}
+
+.original-image-preview {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+}
