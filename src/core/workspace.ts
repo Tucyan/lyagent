@@ -16,7 +16,7 @@ export class Workspace {
   }
 
   resolve(relativePath = "."): string {
-    if (path.isAbsolute(relativePath)) {
+    if (path.posix.isAbsolute(relativePath) || path.win32.isAbsolute(relativePath)) {
       throw new WorkspacePathError(relativePath);
     }
 

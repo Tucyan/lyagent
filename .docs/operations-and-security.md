@@ -10,7 +10,7 @@
 
 ## 文件安全
 
-[Workspace](../src/core/workspace.ts)只做基础路径检查。业务文件通过受控 Service 和 [SafeFilesystem](../src/core/safe-filesystem.ts) 访问。
+[Workspace](../src/core/workspace.ts) 在所有平台拒绝 POSIX 和 Windows 绝对路径，并按宿主系统的路径规则检查相对路径是否越界。业务文件通过受控 Service 和 [SafeFilesystem](../src/core/safe-filesystem.ts) 访问。
 
 1. Agent 只接触逻辑相对路径。拒绝路径穿越、绝对路径、UNC、设备路径和 NTFS ADS，按 Windows 大小写规则规范化。约束扩展名、单文件大小、目录深度、文件数与总量。
 2. 逐段使用 `lstat` 拒绝 Node 识别出的符号链接。对现有组件检查 `realpath`，必须仍在本次调用解析出的物理根内。

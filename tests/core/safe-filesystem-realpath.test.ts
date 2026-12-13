@@ -5,10 +5,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const realpathOverrides = vi.hoisted(() => new Map<string, string>());
-const realpathQueues = vi.hoisted(() => new Map<string, string[]>());
 const fileOpenControl = vi.hoisted(() => ({
   replaceTarget: undefined as string | undefined,
   closeTarget: undefined as string | undefined,
+  redirectParentTo: undefined as string | undefined,
   closeCount: 0,
 }));
 const hiddenLinkPaths = vi.hoisted(() => new Set<string>());
@@ -33,9 +33,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
     realpath: async (target: Parameters<typeof actual.realpath>[0], ...args: unknown[]) => {
       const resolved = pathModule.resolve(target.toString());
-      const queued = realpathQueues.get(resolved);
-      const override = queued?.length ? queued.shift() : realpathOverrides.get(resolved);
-      return override ?? actual.realpath(target, ...(args as []));
+      return realpathOverrides.get(resolved) ?? actual.realpath(target, ...(args as []));
     },
     rename: async (source: Parameters<typeof actual.rename>[0], target: Parameters<typeof actual.rename>[1]) => {
       const resolvedTarget = pathModule.resolve(target.toString());
@@ -52,6 +50,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const handle = await actual.open(...args);
       const target = pathModule.resolve(String(args[0]));
       if (target === fileOpenControl.closeTarget) {
+        if (fileOpenControl.redirectParentTo) {
+          realpathOverrides.set(pathModule.dirname(target), fileOpenControl.redirectParentTo);
+        }
         const close = handle.close.bind(handle);
         handle.close = async () => {
           fileOpenControl.closeCount += 1;
@@ -82,7 +83,7 @@ async function temporaryDirectory(): Promise<string> {
 
 afterEach(async () => {
   realpathOverrides.clear();
-  realpathQueues.clear();
+  fileOpenControl.redirectParentTo = undefined;
   hiddenLinkPaths.clear();
   renameFailures.clear();
   renameAttempts.clear();
@@ -127,7 +128,7 @@ describe("SafeFilesystem real path and handle checks", () => {
     const target = path.join(parent, "lesson.md");
     await mkdir(parent);
     await writeFile(target, "opened before redirect", "utf8");
-    realpathQueues.set(path.resolve(parent), [path.resolve(parent), outside]);
+    fileOpenControl.redirectParentTo = outside;
     fileOpenControl.closeTarget = path.resolve(target);
     fileOpenControl.closeCount = 0;
     const filesystem = new SafeFilesystem(root);
