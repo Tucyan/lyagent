@@ -1,4 +1,3 @@
-import { readPolishStyles } from "../support/teacher-styles.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import React from "react";
@@ -227,11 +226,12 @@ describe("rubric teacher preview", () => {
       }),
     ).toBe(false);
 
-    const css = readPolishStyles();
+    const css = readFileSync(path.resolve("web", "src", "styles", "rubric-preview.css"), "utf8");
     expect(css).toContain(".rubric-scorecard-head.is-sticky-open");
     expect(css).toMatch(/\.rubric-scorecard-head\.is-sticky-open\s*\{[^}]*position:\s*sticky/s);
     expect(css).toContain(".rubric-scorecard-head.is-sticky-open.is-stuck");
-    expect(css).toMatch(/\.rubric-preview-body\s*\{[^}]*padding:\s*0\s+20px\s+20px\s*!important/s);
+    expect(css).toMatch(/\.rubric-preview-body\s*\{[^}]*padding:\s*0\s+20px\s+20px;/s);
+    expect(css).not.toContain("!important");
     expect(css).toContain("interpolate-size: allow-keywords");
     expect(css).toMatch(/\.rubric-preview-panel\.fullscreen\s+\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\s*\{[^}]*repeat\(auto-fit,\s*minmax\(min\(100%,\s*220px\),\s*1fr\)\)/s);
   });
@@ -241,7 +241,7 @@ describe("rubric teacher preview", () => {
     expect(componentSource).not.toContain("useScrollAnchorRestore");
     expect(componentSource).not.toMatch(/\.scrollTop\s*[+]?=/);
 
-    const css = readPolishStyles();
+    const css = readFileSync(path.resolve("web", "src", "styles", "rubric-preview.css"), "utf8");
     const levelsHiddenBlock = css.match(/\.rubric-scorecard\s*>\s*article\s*>\s*\.rubric-preview-levels\[hidden\]\s*\{[^}]*\}/s)?.[0] ?? "";
     expect(levelsHiddenBlock).toContain("height: 0;");
     expect(levelsHiddenBlock).not.toContain("height: 0 !important");

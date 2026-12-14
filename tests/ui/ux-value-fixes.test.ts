@@ -99,10 +99,10 @@ describe("UX value-directness & friction fixes", () => {
   });
 
   it("includes red/yellow/green guided field styles for RubricPage creation form", () => {
-    const polishCss = readPolishStyles();
-    expect(polishCss).toContain(".rubric-guided-field.is-missing");
-    expect(polishCss).toContain(".rubric-guided-field.is-optional");
-    expect(polishCss).toContain(".rubric-guided-field.is-ready");
+    const rubricCss = readFileSync(path.resolve("web/src/styles/rubric.css"), "utf8");
+    expect(rubricCss).toContain(".rubric-guided-field.is-missing");
+    expect(rubricCss).toContain(".rubric-guided-field.is-optional");
+    expect(rubricCss).toContain(".rubric-guided-field.is-ready");
   });
 
   it("parses CSV preview with BOM, quoted commas, and presets for grading export", () => {

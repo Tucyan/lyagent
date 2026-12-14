@@ -1,12 +1,9 @@
 @import "./legacy/shell.css";
 @import "./legacy/grading-layout.css";
 @import "./legacy/batch-review.css";
-@import "./legacy/rubric-editor.css";
 @import "./legacy/grading-export.css";
-@import "./legacy/sidebar-labels.css";
 @import "./legacy/export-preview.css";
 @import "./legacy/qa-navigation.css";
-@import "./legacy/rubric-fullscreen.css";
 @import "./legacy/grading-review.css";
 @import "./legacy/annotations.css";
 @import "./legacy/grading-overview.css";

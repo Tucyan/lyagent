@@ -9,7 +9,11 @@ import { AdminShell } from "../../web/src/components/AdminShell.js";
 it("keeps the desktop teacher sidebar and long course names within the narrow expanded layout", async () => {
   const courseName = "Python程序设计基础：面向对象编程、数据分析与综合项目实践";
   const style = document.createElement("style");
-  style.append(readFileSync("web/src/styles/tokens.css", "utf8"), readPolishStyles());
+  style.append(
+    readFileSync("web/src/styles/tokens.css", "utf8"),
+    readPolishStyles(),
+    readFileSync("web/src/styles/sidebar-labels.css", "utf8"),
+  );
   document.head.append(style);
   const container = document.createElement("div");
   document.body.append(container);
