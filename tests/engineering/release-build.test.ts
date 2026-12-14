@@ -41,10 +41,10 @@ describe("Windows release builder", () => {
     expect(script).toMatch(/Get-FileHash|Security.Cryptography.SHA256/);
     expect(script).not.toContain("$Size.Value");
     expect(script).toContain("Move-Item");
-    expect(script).toContain('$inner = @(Get-ChildItem -LiteralPath $temporary -Directory)');
+    expect(script).toContain("$inner = @(Get-ChildItem -LiteralPath $temporary -Directory)");
     expect(script).toContain('"ci", "--omit=dev"');
     expect(script).toContain('"--ignore-scripts"');
-    expect(script).toContain('node_modules\\prebuild-install\\bin.js');
+    expect(script).toContain("node_modules\\prebuild-install\\bin.js");
     expect(script).toContain("Invoke-External $bundledNode @($prebuildInstall");
     expect(script).toContain("Test-LocalDocumentEngine");
     expect(script).not.toMatch(/docling|python\.exe|Initialize-PythonRuntime/i);
@@ -61,7 +61,9 @@ describe("Windows release builder", () => {
     expect(script).toContain("LastWriteTime = $fixedTimestamp");
     expect(script).toContain("Assert-PackageIsClean");
     expect(script).toMatch(/\$segments -notcontains "node_modules"/);
-    expect(script).toContain('if ($segments[0] -eq "app" -and $segments -notcontains "node_modules" -and $forbiddenSegments');
+    expect(script).toContain(
+      'if ($segments[0] -eq "app" -and $segments -notcontains "node_modules" -and $forbiddenSegments',
+    );
     expect(script).toMatch(/workspace|logs|api.?key|secrets/i);
   });
 
@@ -84,23 +86,43 @@ describe("Windows release builder", () => {
     expect(script).not.toMatch(/Get-Content\s+.*(?:secret|api.?key)/i);
   });
 
-  it.skipIf(process.platform !== "win32")("accepts a matching external checksum and rejects a changed archive or missing checksum", async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), "release-archive-hash-"));
-    try {
-      const archive = path.join(directory, "course-agent-v0.1.0-win-x64.zip");
-      const bytes = Buffer.from("archive hash only; contents must not be opened");
-      await writeFile(archive, bytes);
-      const sums = path.join(directory, "SHA256SUMS.txt");
-      await writeFile(sums, `${createHash("sha256").update(bytes).digest("hex")}  ${path.basename(archive)}\n`);
-      const verify = (explicit = true) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "scripts/release/verify-release.ps1"), "-ReleaseRoot", directory, ...(explicit ? ["-PackagePath", archive] : [])], { stdio: "pipe", timeout: 15_000 }).toString();
-      expect(verify()).toContain("Archive SHA-256 verified");
-      expect(verify(false)).toContain("Archive SHA-256 verified");
-      await writeFile(archive, "changed archive");
-      expect(verify).toThrow();
-      await rm(sums);
-      expect(verify).toThrow();
-    } finally { await rm(directory, { recursive: true, force: true }); }
-  }, 25_000); // Four separate Windows PowerShell launches can exceed Vitest’s default budget.
+  it.skipIf(process.platform !== "win32")(
+    "accepts a matching external checksum and rejects a changed archive or missing checksum",
+    async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), "release-archive-hash-"));
+      try {
+        const archive = path.join(directory, "course-agent-v0.1.0-win-x64.zip");
+        const bytes = Buffer.from("archive hash only; contents must not be opened");
+        await writeFile(archive, bytes);
+        const sums = path.join(directory, "SHA256SUMS.txt");
+        await writeFile(sums, `${createHash("sha256").update(bytes).digest("hex")}  ${path.basename(archive)}\n`);
+        const verify = (explicit = true) =>
+          execFileSync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              path.join(root, "scripts/release/verify-release.ps1"),
+              "-ReleaseRoot",
+              directory,
+              ...(explicit ? ["-PackagePath", archive] : []),
+            ],
+            { stdio: "pipe", timeout: 15_000 },
+          ).toString();
+        expect(verify()).toContain("Archive SHA-256 verified");
+        expect(verify(false)).toContain("Archive SHA-256 verified");
+        await writeFile(archive, "changed archive");
+        expect(verify).toThrow();
+        await rm(sums);
+        expect(verify).toThrow();
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+    25_000,
+  ); // Four separate Windows PowerShell launches can exceed Vitest’s default budget.
 });
 
 describe("release launcher", () => {

@@ -36,6 +36,15 @@ it("keeps local and CI verification on the same offline gates", () => {
   expect(workflow).toContain("windows-latest");
   expect(workflow).toContain("ubuntu-latest");
   expect(workflow).toContain("npm run verify");
+  for (const portableGate of [
+    "npm run config:check",
+    "npm run format:check",
+    "npm run lint",
+    "npm run typecheck",
+    "npm run eval:offline",
+  ]) {
+    expect(workflow, portableGate).toContain(portableGate);
+  }
   expect(workflow).not.toMatch(/secrets\.|pull_request_target/);
 });
 

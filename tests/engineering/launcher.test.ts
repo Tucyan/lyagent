@@ -22,7 +22,14 @@ describe("launcher ports and runtime descriptor", () => {
     const reservation = await PortReservation.acquire([used, 0]);
     expect(reservation.port).not.toBe(used);
     expect(reservation.port).toBeGreaterThan(0);
-    await expect(new Promise<void>((resolve, reject) => net.createServer().once("error", reject).listen({ port: reservation.port, host: "127.0.0.1" }, () => resolve()))).rejects.toMatchObject({ code: "EADDRINUSE" });
+    await expect(
+      new Promise<void>((resolve, reject) =>
+        net
+          .createServer()
+          .once("error", reject)
+          .listen({ port: reservation.port, host: "127.0.0.1" }, () => resolve()),
+      ),
+    ).rejects.toMatchObject({ code: "EADDRINUSE" });
     await reservation.release();
     await new Promise<void>((resolve) => occupied.close(() => resolve()));
   });
@@ -31,17 +38,58 @@ describe("launcher ports and runtime descriptor", () => {
     const root = await tempDir("launcher-descriptor-");
     const file = path.join(root, "runtime.json");
     const owner = "11111111-1111-4111-8111-111111111111";
-    const valid = descriptorFor({ workspaceHash: "a".repeat(64), ownerToken: owner, pid: 123, appPort: 3002, startedAt: new Date().toISOString() });
+    const valid = descriptorFor({
+      workspaceHash: "a".repeat(64),
+      ownerToken: owner,
+      pid: 123,
+      appPort: 3002,
+      startedAt: new Date().toISOString(),
+    });
     await writeFile(file, JSON.stringify(valid));
-    await expect(readHealthyDescriptor(file, { workspaceHash: "a".repeat(64), ownerToken: owner, isProcessAlive: () => true, health: async () => true })).resolves.toEqual(valid);
+    await expect(
+      readHealthyDescriptor(file, {
+        workspaceHash: "a".repeat(64),
+        ownerToken: owner,
+        isProcessAlive: () => true,
+        health: async () => true,
+      }),
+    ).resolves.toEqual(valid);
     await writeFile(file, JSON.stringify({ ...valid, appUrl: "http://evil.example:3002" }));
-    await expect(readHealthyDescriptor(file, { workspaceHash: "a".repeat(64), ownerToken: owner, isProcessAlive: () => true, health: async () => true })).resolves.toBeUndefined();
+    await expect(
+      readHealthyDescriptor(file, {
+        workspaceHash: "a".repeat(64),
+        ownerToken: owner,
+        isProcessAlive: () => true,
+        health: async () => true,
+      }),
+    ).resolves.toBeUndefined();
     await writeFile(file, JSON.stringify({ ...valid, pid: 999 }));
-    await expect(readHealthyDescriptor(file, { workspaceHash: "a".repeat(64), ownerToken: owner, isProcessAlive: () => false, health: async () => true })).resolves.toBeUndefined();
+    await expect(
+      readHealthyDescriptor(file, {
+        workspaceHash: "a".repeat(64),
+        ownerToken: owner,
+        isProcessAlive: () => false,
+        health: async () => true,
+      }),
+    ).resolves.toBeUndefined();
     await writeFile(file, JSON.stringify({ ...valid, startedAt: "2020-01-01T00:00:00.000Z" }));
-    await expect(readHealthyDescriptor(file, { workspaceHash: "a".repeat(64), ownerToken: owner, isProcessAlive: () => true, health: async () => true })).resolves.toBeUndefined();
+    await expect(
+      readHealthyDescriptor(file, {
+        workspaceHash: "a".repeat(64),
+        ownerToken: owner,
+        isProcessAlive: () => true,
+        health: async () => true,
+      }),
+    ).resolves.toBeUndefined();
     await writeFile(file, JSON.stringify({ ...valid, supervisorPid: 456 }));
-    await expect(readHealthyDescriptor(file, { workspaceHash: "a".repeat(64), ownerToken: owner, isProcessAlive: (pid) => pid === valid.pid, health: async () => true })).resolves.toBeUndefined();
+    await expect(
+      readHealthyDescriptor(file, {
+        workspaceHash: "a".repeat(64),
+        ownerToken: owner,
+        isProcessAlive: (pid) => pid === valid.pid,
+        health: async () => true,
+      }),
+    ).resolves.toBeUndefined();
   });
 });
 
@@ -58,7 +106,9 @@ describe("Node app supervision", () => {
         starts.push("app");
         return child(100 + appStarts, appStarts === 1 ? APP_RESTART_EXIT_CODE : 0);
       },
-      terminateTree: async (pid) => { killed.push(pid); },
+      terminateTree: async (pid) => {
+        killed.push(pid);
+      },
     });
     expect(result.exitCode).toBe(0);
     expect(starts).toEqual(["app", "app"]);
@@ -90,12 +140,16 @@ describe("Node app supervision", () => {
 
   it("stops the owned app process tree when the supervisor shuts down", async () => {
     let stop!: () => void;
-    const shutdown = new Promise<void>((resolve) => { stop = resolve; });
+    const shutdown = new Promise<void>((resolve) => {
+      stop = resolve;
+    });
     const killed: number[] = [];
     const resultPromise = runSupervisor({
       maxUnexpectedRestarts: 2,
       startApp: async () => ({ pid: 30, startedAt: 200, wait: () => new Promise(() => undefined) }),
-      terminateTree: async (pid, startedAt) => { killed.push(pid + (startedAt ?? 0)); },
+      terminateTree: async (pid, startedAt) => {
+        killed.push(pid + (startedAt ?? 0));
+      },
       shutdown,
     });
     await vi.waitFor(() => expect(killed).toEqual([]));

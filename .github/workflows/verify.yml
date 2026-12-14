@@ -32,6 +32,11 @@ jobs:
       - run: npm ci
       - run: npm run env:check
       - run: npm run guard
+      - run: npm run config:check
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm run test:quick
       - run: npm run docs:check
       - run: npm run test:integration
+      - run: npm run eval:offline

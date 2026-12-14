@@ -37,34 +37,62 @@ export async function supervise(start: (role: Role) => ChildProcess, shutdown: A
   }
 }
 
+export function buildRoleEnv(
+  role: Role,
+  baseEnv: NodeJS.ProcessEnv,
+  resolved: ReturnType<typeof resolveDevEnvironment>,
+): NodeJS.ProcessEnv {
+  const { ports, localAppData, teacherRoot, studentRoot } = resolved;
+  const env: NodeJS.ProcessEnv = { ...baseEnv, LOCALAPPDATA: localAppData };
+  delete env.PORT;
+  for (const key of Object.keys(env)) {
+    if (role !== "studentApi" && /^STUDENT_/i.test(key)) delete env[key];
+    if (role !== "teacherApi" && /^COURSE_AGENT_/i.test(key)) delete env[key];
+  }
+  if (role === "teacherApi") {
+    return {
+      ...env,
+      PORT: String(ports.teacherApi),
+      COURSE_AGENT_API_PORT: String(ports.teacherApi),
+      COURSE_AGENT_WORKSPACE: teacherRoot,
+      COURSE_AGENT_ORIGIN: `http://127.0.0.1:${ports.teacherApi}`,
+    };
+  }
+  if (role === "studentApi") {
+    return {
+      ...env,
+      STUDENT_HOST: "127.0.0.1",
+      STUDENT_PORT: String(ports.studentApi),
+      STUDENT_WORKSPACE_ROOT: studentRoot,
+      STUDENT_PUBLIC_ORIGIN: `http://127.0.0.1:${ports.studentApi}`,
+    };
+  }
+  if (role === "teacherWeb") {
+    return {
+      ...env,
+      PORT: String(ports.teacherApi),
+      COURSE_AGENT_API_PORT: String(ports.teacherApi),
+      COURSE_AGENT_WEB_PORT: String(ports.teacherWeb),
+    };
+  }
+  return {
+    ...env,
+    STUDENT_PORT: String(ports.studentApi),
+    STUDENT_WEB_PORT: String(ports.studentWeb),
+  };
+}
+
 async function startAll() {
-  const { ports, localAppData, teacherRoot, studentRoot } = resolveDevEnvironment(process.env);
-  await checkPorts(ports);
+  const resolved = resolveDevEnvironment(process.env);
+  await checkPorts(resolved.ports);
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
     process.once(signal, () => controller.abort());
   }
   return supervise((role) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: localAppData };
-    for (const key of Object.keys(env)) {
-      if (role !== "studentApi" && /^STUDENT_/i.test(key)) delete env[key];
-      if (role !== "teacherApi" && /^COURSE_AGENT_/i.test(key)) delete env[key];
-    }
     return fork(import.meta.filename, [role], {
       execArgv: ["--import", "tsx"],
-      env: {
-        ...env,
-        PORT: String(ports.teacherApi),
-        COURSE_AGENT_API_PORT: String(ports.teacherApi),
-        COURSE_AGENT_WEB_PORT: String(ports.teacherWeb),
-        COURSE_AGENT_WORKSPACE: teacherRoot,
-        COURSE_AGENT_ORIGIN: `http://127.0.0.1:${ports.teacherApi}`,
-        STUDENT_HOST: "127.0.0.1",
-        STUDENT_PORT: String(ports.studentApi),
-        STUDENT_WEB_PORT: String(ports.studentWeb),
-        STUDENT_WORKSPACE_ROOT: studentRoot,
-        STUDENT_PUBLIC_ORIGIN: `http://127.0.0.1:${ports.studentApi}`,
-      },
+      env: buildRoleEnv(role, process.env, resolved),
     });
   }, controller.signal);
 }

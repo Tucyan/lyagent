@@ -29,7 +29,7 @@
     "docs:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/documentation.test.ts",
     "lint": "eslint src web/src web-student/src tests scripts evals/*.ts evals/fixtures/*.ts e2e playwright.config.ts && npm run architecture:check",
     "architecture:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/architecture.test.ts",
-    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/checks/check-index.mjs scripts/checks/architecture.ts scripts/dev/dev-*.ts scripts/dev/env-check.ts scripts/dev/generate-config-example.ts scripts/acceptance/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/engineering/architecture.test.ts tests/engineering/engineering.test.ts tests/engineering/repository-guard.test.ts tests/engineering/dev-environment.test.ts scripts/build/build-info.mjs scripts/acceptance/benchmark.mjs tests/engineering/phase-three.test.ts tests/engineering/schema-migrations.test.ts tests/grading/ui/grading-conversation.test.tsx evals/*.ts evals/fixtures/*.ts evals/baselines/*.json tests/engineering/evaluation.test.ts",
+    "format:check": "prettier --check eslint.config.mjs playwright.config.ts scripts/node.mjs scripts/checks scripts/dev scripts/build scripts/acceptance e2e evals tests/engineering tests/grading/ui/grading-conversation.test.tsx",
     "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e && npm run eval:offline",
     "build:info": "node scripts/node.mjs scripts/build/build-info.mjs",
     "benchmark": "node scripts/node.mjs --import tsx scripts/acceptance/benchmark.mjs",

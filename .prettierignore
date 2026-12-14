@@ -1,0 +1,11 @@
+dist/
+release/
+workspace/
+workspace-*/
+backups/
+evals/private/
+evals/reports/
+playwright-report/
+test-results/
+blob-report/
+package-lock.json

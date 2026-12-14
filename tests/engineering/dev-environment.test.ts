@@ -129,4 +129,52 @@ describe("dev:all lifecycle", () => {
     expect(children).toHaveLength(4);
     expect(children.every((p) => p.exitCode !== null || p.signalCode !== null)).toBe(true);
   });
+
+  it("isolates role-specific environment variables across teacher, student, and Vite children", async () => {
+    const { buildRoleEnv } = await import("../../scripts/dev/dev-all.js");
+    const { resolveDevEnvironment } = await import("../../scripts/dev/dev-environment.js");
+    const baseEnv: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      LOCALAPPDATA: root,
+      PORT: "4110",
+      COURSE_AGENT_API_PORT: "4110",
+      COURSE_AGENT_WEB_PORT: "6173",
+      COURSE_AGENT_CSRF_TOKEN: "teacher-csrf",
+      STUDENT_PORT: "4111",
+      STUDENT_WEB_PORT: "6174",
+      STUDENT_MODEL_API_KEY: "student-secret-key",
+      STUDENT_BOOTSTRAP_ADMIN_PASSWORD: "student-admin-password",
+    };
+    const resolved = resolveDevEnvironment(baseEnv);
+
+    const teacherApi = buildRoleEnv("teacherApi", baseEnv, resolved);
+    expect(teacherApi.PORT).toBe("4110");
+    expect(teacherApi.COURSE_AGENT_WORKSPACE).toBe(resolved.teacherRoot);
+    expect(teacherApi.COURSE_AGENT_CSRF_TOKEN).toBe("teacher-csrf");
+    expect(Object.keys(teacherApi).filter((key) => /^STUDENT_/i.test(key))).toEqual([]);
+
+    const studentApi = buildRoleEnv("studentApi", baseEnv, resolved);
+    expect(studentApi.PORT).toBeUndefined();
+    expect(studentApi.STUDENT_PORT).toBe("4111");
+    expect(studentApi.STUDENT_WORKSPACE_ROOT).toBe(resolved.studentRoot);
+    expect(studentApi.STUDENT_MODEL_API_KEY).toBe("student-secret-key");
+    expect(Object.keys(studentApi).filter((key) => /^COURSE_AGENT_/i.test(key))).toEqual([]);
+
+    const teacherWeb = buildRoleEnv("teacherWeb", baseEnv, resolved);
+    expect(teacherWeb.PORT).toBe("4110");
+    expect(teacherWeb.COURSE_AGENT_API_PORT).toBe("4110");
+    expect(teacherWeb.COURSE_AGENT_WEB_PORT).toBe("6173");
+    expect(teacherWeb.COURSE_AGENT_WORKSPACE).toBeUndefined();
+    expect(teacherWeb.COURSE_AGENT_CSRF_TOKEN).toBeUndefined();
+    expect(Object.keys(teacherWeb).filter((key) => /^STUDENT_/i.test(key))).toEqual([]);
+
+    const studentWeb = buildRoleEnv("studentWeb", baseEnv, resolved);
+    expect(studentWeb.PORT).toBeUndefined();
+    expect(studentWeb.STUDENT_PORT).toBe("4111");
+    expect(studentWeb.STUDENT_WEB_PORT).toBe("6174");
+    expect(studentWeb.STUDENT_WORKSPACE_ROOT).toBeUndefined();
+    expect(studentWeb.STUDENT_MODEL_API_KEY).toBeUndefined();
+    expect(studentWeb.STUDENT_BOOTSTRAP_ADMIN_PASSWORD).toBeUndefined();
+    expect(Object.keys(studentWeb).filter((key) => /^COURSE_AGENT_/i.test(key))).toEqual([]);
+  });
 });

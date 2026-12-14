@@ -9,9 +9,10 @@ import { expect, it } from "vitest";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
-const files = glob.sync([
-  "README.md", "AGENTS.md", "plan.md", ".docs/**/*.md", "docs/**/*.md", "tests/fixtures/**/README.md",
-], { ignore: ["docs/**/inputs/**", "docs/acceptance/fixtures/**"] });
+const files = glob.sync(
+  ["README.md", "AGENTS.md", "plan.md", ".docs/**/*.md", "docs/**/*.md", "tests/fixtures/**/README.md"],
+  { ignore: ["docs/**/inputs/**", "docs/acceptance/fixtures/**"] },
+);
 
 function headingText(node: RootContent): string {
   if ("children" in node) return node.children.map(headingText).join("");
@@ -30,7 +31,10 @@ function inspect(file: string) {
     const position = node.position!;
     const location = `${file}:${position.start.line}`;
     if (node.type === "heading") {
-      const base = headingText(node).toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replaceAll(" ", "-");
+      const base = headingText(node)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N} _-]/gu, "")
+        .replaceAll(" ", "-");
       let slug = base;
       for (let n = 1; anchors.has(slug); n++) slug = `${base}-${n}`;
       anchors.add(slug);
@@ -43,12 +47,19 @@ function inspect(file: string) {
     }
     if (node.type === "code") {
       const fence = lines[position.start.line - 1]!.trimStart().match(/^`{3,}|^~{3,}/)?.[0];
-      if (fence && (position.start.line === position.end.line ||
-          !new RegExp(`^${fence[0]}{${fence.length},}$`).test(lines[position.end.line - 1]!.trim()))) {
+      if (
+        fence &&
+        (position.start.line === position.end.line ||
+          !new RegExp(`^${fence[0]}{${fence.length},}$`).test(lines[position.end.line - 1]!.trim()))
+      ) {
         errors.push(`${location} unclosed code fence`);
       }
       if (!historical && node.lang === "json") {
-        try { JSON.parse(node.value); } catch { errors.push(`${location} invalid JSON`); }
+        try {
+          JSON.parse(node.value);
+        } catch {
+          errors.push(`${location} invalid JSON`);
+        }
       }
     }
     if (!historical && (node.type === "code" || node.type === "inlineCode")) {
@@ -64,7 +75,7 @@ function inspect(file: string) {
   return { anchors, links, errors };
 }
 
-const pages = new Map(files.map(file => [file, inspect(file)]));
+const pages = new Map(files.map((file) => [file, inspect(file)]));
 
 it("keeps local documentation links, images and section references valid", () => {
   const errors = [];
@@ -86,9 +97,9 @@ it("keeps engineering pages reachable from the engineering index", () => {
       if (target.startsWith(".docs/") && pages.has(target)) reached.add(target);
     }
   }
-  expect(files.filter(file => file.startsWith(".docs/") && !reached.has(file))).toEqual([]);
+  expect(files.filter((file) => file.startsWith(".docs/") && !reached.has(file))).toEqual([]);
 });
 
 it("keeps fences paired and current examples portable and consistent with package.json", () => {
-  expect([...pages.values()].flatMap(page => page.errors)).toEqual([]);
+  expect([...pages.values()].flatMap((page) => page.errors)).toEqual([]);
 });

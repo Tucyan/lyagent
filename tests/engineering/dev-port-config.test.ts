@@ -43,12 +43,16 @@ describe("development port configuration", () => {
   });
 
   it("rewrites proxied API writes to the backend's trusted origin", async () => {
-    const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../../web/vite.config.ts", import.meta.url), "utf8"));
+    const source = await import("node:fs/promises").then((fs) =>
+      fs.readFile(new URL("../../web/vite.config.ts", import.meta.url), "utf8"),
+    );
     expect(source).toContain('setHeader("origin", apiOrigin)');
   });
 
   it("runs the development API under a restart supervisor", async () => {
-    const packageJson = JSON.parse(await readFile(path.resolve("package.json"), "utf8")) as { scripts: { dev: string } };
+    const packageJson = JSON.parse(await readFile(path.resolve("package.json"), "utf8")) as {
+      scripts: { dev: string };
+    };
     expect(packageJson.scripts.dev).toContain("--restart-tries -1");
     expect(packageJson.scripts.dev).toContain("tsx src/dev.ts");
     expect(packageJson.scripts.dev).not.toContain("tsx watch src/dev.ts");
