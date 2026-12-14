@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { readPolishStyles } from "../support/teacher-styles.js";
 import path from "node:path";
 import { act, createElement } from "react";
@@ -327,9 +328,18 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     expect(page.container.textContent).toContain("[附图：幻灯片附图]");
 
     await act(async () =>
-      page.render(createElement(RichMarkdown, { cjkStrong: true, children: `正文引用 ![架构图](#slide-${slideKey})` })),
+      page.render(
+        createElement(RichMarkdown, {
+          cjkStrong: true,
+          children: `正文引用 ![架构图](#slide-${slideKey})\n\n![残缺引用](#slide-123.png)`,
+        }),
+      ),
     );
     expect(page.container.querySelector("img")).toBeNull();
     expect(page.container.textContent).toContain("[附图：架构图]");
+    expect(page.container.textContent).toContain("[附图不可用：残缺引用]");
+
+    const studentCss = readFileSync(path.resolve("web-student/src/student.css"), "utf8");
+    expect(studentCss).toMatch(/\.st-reader-prose\s+img\s*\{[^}]*max-width:\s*100%/s);
   });
 });

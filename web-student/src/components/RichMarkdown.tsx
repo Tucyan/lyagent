@@ -9,9 +9,12 @@ type PluggableList = NonNullable<Options["remarkPlugins"]>;
 const SLIDE_IMAGE_REF = /^#slide-[a-f0-9]{64}\.(?:png|jpe?g|gif|webp)$/;
 
 const fallbackSlideImg: NonNullable<Components["img"]> = ({ node: _node, ...props }) => {
-  if (typeof props.src === "string" && SLIDE_IMAGE_REF.test(props.src)) {
+  if (typeof props.src === "string" && props.src.startsWith("#")) {
     const label = props.alt?.trim();
-    return <span>{label ? `[附图：${label}]` : "[附图]"}</span>;
+    if (SLIDE_IMAGE_REF.test(props.src)) {
+      return <span>{label ? `[附图：${label}]` : "[附图]"}</span>;
+    }
+    return <span>{label ? `[附图不可用：${label}]` : "[附图不可用]"}</span>;
   }
   return <img {...props} />;
 };

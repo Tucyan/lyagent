@@ -570,6 +570,20 @@
   padding: 28px 34px;
 }
 
+.st-reader-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.st-qa-shell .chat-message img {
+  max-width: 100%;
+  height: auto;
+}
+
 .st-materials-list::-webkit-scrollbar,
 .st-reader-body::-webkit-scrollbar {
   width: 6px;

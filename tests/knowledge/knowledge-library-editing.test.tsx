@@ -232,6 +232,38 @@ it("shows PPTX images in the published release preview using the current course"
   expect(page.container.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
 });
 
+it("handles truncated slide refs, image 404 fallback, and click-to-zoom lightbox in knowledge preview", async () => {
+  await mountDraftWorkspace();
+  const key = "d".repeat(64) + ".png";
+  const editor = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+
+  await enter(editor, "![截断引用](#slide-12345.png)");
+  expect(page.container.querySelector("img")).toBeNull();
+  expect(page.container.textContent).toContain("[附图不可用：截断引用]");
+
+  await enter(editor, `![系统架构图](#slide-${key})`);
+  const img = page.container.querySelector<HTMLImageElement>("img")!;
+  expect(img.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
+
+  await act(async () => {
+    img.closest("button")!.click();
+  });
+  const dialog = document.body.querySelector('[role="dialog"][aria-label="图片放大预览"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(document.body.querySelector('[role="dialog"][aria-label="图片放大预览"]')).toBeNull();
+
+  await act(async () => {
+    img.dispatchEvent(new Event("error"));
+  });
+  expect(page.container.querySelector("img")).toBeNull();
+  expect(page.container.textContent).toContain("图片未找到");
+});
+
 it("shows 3-step onboarding for an empty course with converter status", async () => {
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
