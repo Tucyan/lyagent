@@ -1,4 +1,3 @@
-import { readTeacherSource } from "../support/teacher-source.js";
 import { readPolishStyles } from "../support/teacher-styles.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -99,53 +98,8 @@ describe("UX value-directness & friction fixes", () => {
     expect(media960).toContain("grid-column: 1");
   });
 
-  it("removes webkitdirectory lock-in in KnowledgeLibraryPage", () => {
-    const source = readFileSync(path.resolve("web/src/pages/KnowledgeLibraryPage.tsx"), "utf8");
-    expect(source).not.toContain("webkitdirectory = true");
-  });
-
-  it("provides a direct link to knowledge library from CourseQaPage when knowledge is missing or errored", () => {
-    const source = readFileSync(path.resolve("web/src/pages/CourseQaPage.tsx"), "utf8");
-    expect(source).toContain("前往整理课程资料");
-    expect(source).toContain("/knowledge?course=");
-  });
-
-  it("provides next-step grading links from RubricPage when a rubric is frozen", () => {
-    const source = readTeacherSource("Rubric");
-    expect(source).toContain("前往单份批改");
-    expect(source).toContain("前往批量批改");
-  });
-
-  it("accepts .txt files and validates missing file in GradingPage and GradingBatchPage", () => {
-    const grading = readTeacherSource("Grading");
-    const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
-    expect(grading).toContain(".txt");
-    expect(batch).toContain(".txt");
-    expect(grading).toContain("请先选择学生报告文件");
-  });
-
-  it("aligns dashboard copy with supported Markdown knowledge library format", () => {
-    const model = readFileSync(path.resolve("web/src/pages/dashboard-model.ts"), "utf8");
-    expect(model).not.toContain("支持 PDF、Word 与 Markdown");
-    expect(model).toContain("Markdown");
-  });
-
-  it("keeps DashboardPage focused on 3 human-friendly sections with SVG workflow guides", () => {
-    const dashboard = readFileSync(path.resolve("web/src/pages/DashboardPage.tsx"), "utf8");
-    expect(dashboard).toContain("课程管理");
-    expect(dashboard).toContain("课程与知识");
-    expect(dashboard).toContain("评分与批改");
-    expect(dashboard).toContain("<svg");
-    expect(dashboard).not.toContain("metric-grid");
-    expect(dashboard).not.toContain("最近工作");
-  });
-
-  it("includes red/yellow/green field guidance borders on RubricPage creation form", () => {
-    const rubric = readTeacherSource("Rubric");
+  it("includes red/yellow/green guided field styles for RubricPage creation form", () => {
     const polishCss = readPolishStyles();
-    expect(rubric).toContain("is-missing");
-    expect(rubric).toContain("is-optional");
-    expect(rubric).toContain("is-ready");
     expect(polishCss).toContain(".rubric-guided-field.is-missing");
     expect(polishCss).toContain(".rubric-guided-field.is-optional");
     expect(polishCss).toContain(".rubric-guided-field.is-ready");
@@ -170,16 +124,6 @@ describe("UX value-directness & friction fixes", () => {
       itemConfidence: false,
     });
     expect(exportPresetOptions("full").itemConfidence).toBe(true);
-
-    const grading = readTeacherSource("Grading");
-    expect(grading).toContain("buildSingleGradingExportHref");
-    expect(grading).toContain("导出成绩");
-    expect(grading).not.toContain("ExportPreviewDialog");
-
-    const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
-    expect(exportPage).toContain("确认下载 CSV");
-    expect(exportPage).toContain("filterExportPreviewRows");
-    expect(exportPage).not.toContain("computeExportSummaryStats");
 
     const filteredByQuery = filterCsvPreviewRows(parsed, { query: "张三" });
     expect(filteredByQuery.rows).toHaveLength(1);
@@ -207,20 +151,6 @@ describe("UX value-directness & friction fixes", () => {
     expect(filterBatchDetailJobs(jobs, "confirmed", "").map((j) => j.id)).toEqual(["4"]);
     expect(filterBatchDetailJobs(jobs, "all", "202402").map((j) => j.id)).toEqual(["2"]);
 
-    const review = readFileSync(path.resolve("web/src/pages/GradingBatchReviewPage.tsx"), "utf8");
-    expect(review).toContain("attentionCount === 0");
-    expect(review).toContain("withCourseQuery(batchReviewHref");
-
-    const grading = readTeacherSource("Grading");
-    expect(grading).toContain("sessionSearch");
-    expect(grading).toContain("搜索评分标准");
-    expect(grading).toContain("filterGradingSessions");
-
-    const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
-    expect(exportPage).toContain("关键词筛选");
-    expect(exportPage).toContain("最低分");
-    expect(exportPage).toContain("最高分");
-
     const sampleSessions = [
       { id: "s1", studentName: "张三", studentNumber: "202401", title: "栈作业", conversionStatus: "ready", gradingStatus: "draft_ready", owningBatchId: null },
       { id: "s2", studentName: "李四", studentNumber: "202402", title: "队列作业", conversionStatus: "ready", gradingStatus: "confirmed", owningBatchId: "batch-1" },
@@ -233,17 +163,7 @@ describe("UX value-directness & friction fixes", () => {
     expect(filterGradingSessions(sampleSessions, "all", "", { hideBatchSessions: true }).map((s) => s.id)).toEqual(["s1", "s3"]);
   });
 
-  it("renders the independent CSV export workspace as a two-column layout with visible scrollable preview table", () => {
-    const grading = readTeacherSource("Grading");
-    expect(grading).not.toContain("exportModalOpen");
-    expect(grading).not.toContain("ExportPreviewDialog");
-
-    const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
-    expect(exportPage).toContain("export-layout");
-    expect(exportPage).toContain("export-config-pane");
-    expect(exportPage).toContain("export-preview-pane");
-    expect(exportPage).not.toContain("export-stats-bar");
-
+  it("retains the two-column CSV export workspace and fullscreen pane CSS layout rules", () => {
     const polishCss = readPolishStyles();
     const fullscreenPaneBlock = polishCss.match(/\.grading-preview\.fullscreen \.grading-fullscreen-pane\s*\{[^}]*\}/)?.[0] ?? "";
     expect(fullscreenPaneBlock).toContain("flex-direction: column");

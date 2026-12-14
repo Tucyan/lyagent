@@ -1,18 +1,7 @@
-import { readTeacherSource } from "../support/teacher-source.js";
 import { describe, expect, it } from "vitest";
 import { appendRubricProcess, appendRubricReply, assertRubricStreamSucceeded, assignmentIdFromSearch, clampPreviewPercent, loadRubricSession, resolveRubricPreviewPercent, rubricCompletionNotice, rubricDeleteWarning, rubricManualSaveValidationError, rubricPreviewSections, shouldFollowRubricStream } from "../../web/src/pages/rubric-page-model.js";
 
 describe("rubric page selection", () => {
-  it("binds rubric sessions to the active course and submits the selected course", async () => {
-    const source = readTeacherSource("Rubric");
-
-    expect(source).toContain('api<Course[]>("/api/courses")');
-    expect(source).toContain("resolveActiveCourseId");
-    expect(source).toContain("当前课程");
-    expect(source).toContain("courseId,");
-    expect(source).toContain("JSON.stringify(payload)");
-  });
-
   it("reads the selected assignment ID from the session link", () => {
     expect(assignmentIdFromSearch("?assignment=8f3d57c5-3e91-4a17-8a62-31a3dfa0ddf1")).toBe("8f3d57c5-3e91-4a17-8a62-31a3dfa0ddf1");
   });
@@ -133,10 +122,6 @@ describe("rubric page selection", () => {
     expect(resolveRubricPreviewPercent({ frozenWithoutDraft: true, messageCount: 0, customPreviewPercent: 32 })).toBe(32);
     expect(resolveRubricPreviewPercent({ frozenWithoutDraft: true, messageCount: 0, customPreviewPercent: 68 })).toBe(68);
     expect(resolveRubricPreviewPercent({ frozenWithoutDraft: true, messageCount: 0, customPreviewPercent: 10 })).toBe(28);
-
-    const source = readTeacherSource("Rubric");
-    expect(source).not.toContain("Math.max(previewPercent");
-    expect(source).toContain("resolveRubricPreviewPercent");
   });
 
   it("validates additive/hybrid total score before manual save", () => {

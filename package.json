@@ -29,7 +29,7 @@
     "docs:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/documentation.test.ts",
     "lint": "eslint src web/src web-student/src tests scripts evals/*.ts evals/fixtures/*.ts e2e playwright.config.ts && npm run architecture:check",
     "architecture:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/architecture.test.ts",
-    "format:check": "prettier --check eslint.config.mjs playwright.config.ts scripts/node.mjs scripts/checks scripts/dev scripts/build scripts/acceptance e2e evals tests/engineering tests/grading/ui/grading-conversation.test.tsx",
+    "format:check": "prettier --check eslint.config.mjs playwright.config.ts scripts/node.mjs scripts/checks scripts/dev scripts/build scripts/acceptance e2e evals tests/engineering tests/grading/ui/grading-conversation.test.tsx tests/rubric/rubric-page-behavior.test.tsx tests/knowledge/knowledge-library-behavior.test.tsx tests/qa/course-qa-page-behavior.test.tsx tests/grading/ui/grading-page-behavior.test.tsx tests/grading/ui/grading-batch-page-behavior.test.tsx",
     "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e && npm run eval:offline",
     "build:info": "node scripts/node.mjs scripts/build/build-info.mjs",
     "benchmark": "node scripts/node.mjs --import tsx scripts/acceptance/benchmark.mjs",

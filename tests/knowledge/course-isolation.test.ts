@@ -1,6 +1,4 @@
-import { readTeacherSource } from "../support/teacher-source.js";
-import { readFileSync } from "node:fs";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -98,19 +96,6 @@ describe("Unified course switching & course isolation", () => {
     expect(dashboard).toContain("selectActiveCourse");
   });
 
-  it("removes scattered course creation/switching from KnowledgeLibraryPage and RubricPage and isolates Grading/Batch pages", () => {
-    const knowledge = readFileSync(path.resolve("web/src/pages/KnowledgeLibraryPage.tsx"), "utf8");
-    const rubric = readTeacherSource("Rubric");
-    const grading = readTeacherSource("Grading");
-    const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
-
-    expect(knowledge).not.toContain('className="course-create"');
-    expect(rubric).not.toContain('className="rubric-course-create"');
-    expect(rubric).toContain("courseId=");
-    expect(grading).toContain("courseId=");
-    expect(batch).toContain("courseId=");
-  });
-
   it("isolates rubric assignments and grading sessions by courseId at service layer", async () => {
     const root = makeTempDir("course-agent-service-isolation-");
     const rubrics = new RubricService(root);
@@ -169,40 +154,5 @@ describe("Unified course switching & course isolation", () => {
     const listB = await sessions.listSessions({ courseId: "course-b" });
     expect(listA.map((s) => s.id)).toEqual([s1.id]);
     expect(listB).toEqual([]);
-  });
-
-  it("scopes localStorage keys and cross-course detail/draft resets per course in frontend grading pages", () => {
-    const grading = readTeacherSource("Grading");
-    const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
-    const review = readFileSync(path.resolve("web/src/pages/GradingBatchReviewPage.tsx"), "utf8");
-    const exportPage = readFileSync(path.resolve("web/src/pages/GradingExportPage.tsx"), "utf8");
-
-    expect(grading).toContain("gradingRubricStorageKey");
-    expect(batch).toContain("batchRubricStorageKey");
-    expect(batch).toContain("batchDraftStorageKey");
-    expect(review).toContain("withCourseQuery");
-    expect(exportPage).toContain("exportRubricStorageKey");
-    expect(exportPage).toContain("courseId=");
-
-    const rubric = readTeacherSource("Rubric");
-    expect(rubric).toContain("clearSelectedSession");
-    expect(rubric).toContain("nextAssignment.courseId !== activeCourse");
-    expect(rubric).toContain("assignmentsGate");
-    expect(rubric).toContain("item.courseId === effectiveCourseId");
-    expect(rubric).toContain("搜索评分会话");
-  });
-
-  it("sends JSON Content-Type when creating a course and carries frozen rubric selection to single and batch grading", () => {
-    const dashboard = readFileSync(path.resolve("web/src/pages/DashboardPage.tsx"), "utf8");
-    expect(dashboard).not.toContain("...withJsonHeaders()");
-    expect(dashboard).toMatch(/withJsonHeaders\(\{\s*method:\s*"POST"/);
-    expect(dashboard).toContain("正在加载课程数据");
-
-    const rubric = readTeacherSource("Rubric");
-    expect(rubric).toContain('rubric=${encodeURIComponent(');
-
-    const batch = readFileSync(path.resolve("web/src/pages/GradingBatchPage.tsx"), "utf8");
-    expect(batch).toContain("!item.courseId || item.courseId === nextCourseId");
-    expect(batch).toMatch(/new URLSearchParams\(window\.location\.search\)[\s\S]*?params\.get\("rubric"\)/);
   });
 });

@@ -456,4 +456,61 @@ describe("GradingBatchReviewPage progressive disclosure", () => {
     });
     expect(resultPane2.querySelector<HTMLTextAreaElement>(".batch-review-edit-actions textarea")?.value).toBe("");
   });
+
+  it("supports keyboard split resizing, busy action labels, and discards stale session responses on switch", async () => {
+    let resolveSession1!: (response: Response) => void;
+    const session1Pending = new Promise<Response>((resolve) => {
+      resolveSession1 = resolve;
+    });
+    let resolveConfirm!: (response: Response) => void;
+    const confirmPending = new Promise<Response>((resolve) => {
+      resolveConfirm = resolve;
+    });
+
+    window.history.replaceState(null, "", "/grading/batches/review?batch=batch-1&session=session-1");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/grading/batches/batch-1") return Response.json(makeBatch());
+        if (url === "/api/grading/sessions/session-1") return session1Pending;
+        if (url === "/api/grading/sessions/session-2") return Response.json(makeSession2());
+        if (url === "/api/grading/batches/batch-1/jobs/job-2/confirm" && init?.method === "POST") {
+          return confirmPending;
+        }
+        throw new Error(`Unexpected batch review API: ${url}`);
+      }),
+    );
+
+    await act(async () => page.render(createElement(GradingBatchReviewPage)));
+
+    // Switch to session-2 while session-1 is still loading, then resolve session-1 late
+    const student2Btn = [...page.container.querySelectorAll<HTMLButtonElement>(".batch-review-sidebar nav button")].find(
+      (btn) => btn.textContent?.includes("李四"),
+    )!;
+    await act(async () => student2Btn.click());
+    await act(async () => resolveSession1(Response.json(makeSession1())));
+
+    expect(page.container.querySelector(".batch-review-student h2")?.textContent).toContain("李四");
+    expect(page.container.textContent).toContain("李四报告正文");
+    expect(page.container.textContent).not.toContain("张三报告正文");
+
+    // Enter fullscreen, resize split pane with keyboard on separator
+    await enterFullscreenReview();
+    const separator = page.container.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(separator).not.toBeNull();
+    const beforeNow = Number(separator.getAttribute("aria-valuenow"));
+    await act(async () => {
+      separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(Number(separator.getAttribute("aria-valuenow"))).toBeGreaterThan(beforeNow);
+
+    // Confirm shows busy label while request is pending
+    const confirmBtn = [...page.container.querySelectorAll<HTMLButtonElement>(".batch-review-result footer button")].find(
+      (btn) => btn.textContent?.trim() === "确认",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(confirmBtn.textContent?.trim()).toBe("确认中…");
+    await act(async () => resolveConfirm(Response.json({ ok: true })));
+  });
 });
