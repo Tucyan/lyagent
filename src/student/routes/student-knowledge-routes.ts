@@ -157,7 +157,7 @@ export function registerStudentKnowledgeRoutes(
 
       try {
         const bytes = await filesystem.readBytes(`knowledge/${courseId}/releases/${releaseId}/${normalized}`);
-        return reply.type(contentType).send(bytes);
+        return reply.header("x-content-type-options", "nosniff").type(contentType).send(bytes);
       } catch {
         return reply.code(404).send({ code: "ASSET_NOT_FOUND", message: "资源不存在" });
       }

@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -298,6 +298,21 @@ describe("Student QuotaService & QA Server API", () => {
       expect(legacyPreview.json()).toMatchObject({ code: "CITATION_RELEASE_UNVERIFIED" });
       expect(legacyPreview.json()).not.toHaveProperty("content");
       expect((await server.app.inject({ url: detailUrl, headers })).json().messages).toHaveLength(2);
+
+      const pngBytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const assetDir = path.join(dir, "knowledge", course.id, "releases", session.releaseId, "assets");
+      await mkdir(assetDir, { recursive: true });
+      await writeFile(path.join(assetDir, "chart.png"), pngBytes);
+      const assetRes = await server.app.inject({
+        url: `${base}/releases/${session.releaseId}/assets/assets/chart.png`,
+        headers,
+      });
+      expect(assetRes.statusCode).toBe(200);
+      expect(assetRes.headers["content-type"]).toContain("image/png");
+      expect(assetRes.headers["x-content-type-options"]).toBe("nosniff");
     } finally { await server.close(); }
   });
 });

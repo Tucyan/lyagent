@@ -440,7 +440,19 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     const { courseId, key } = z.object({ courseId: z.string().uuid(), key: z.string() }).parse(request.params);
     const image = await materials.readSlideImage(courseId, key);
     if (!image) return reply.code(404).send();
-    return reply.type(image.mime).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store").send(image.bytes);
+    const etag = `"${key}"`;
+    reply.header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-cache").header("ETag", etag);
+    const ifNoneMatch = request.headers["if-none-match"];
+    if (
+      typeof ifNoneMatch === "string"
+      && ifNoneMatch.split(",").some((tag) => {
+        const trimmed = tag.trim();
+        return trimmed === "*" || trimmed.replace(/^W\//, "") === etag;
+      })
+    ) {
+      return reply.code(304).send();
+    }
+    return reply.type(image.mime).send(image.bytes);
   });
 
   await app.register(async (scoped) => {

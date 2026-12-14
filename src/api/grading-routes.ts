@@ -487,6 +487,7 @@ export function registerGradingApi(
       const { id } = sessionParams.parse(request.params);
       const assetPath = `assets/${(request.params as { "*": string })["*"]}`;
       return reply
+        .header("x-content-type-options", "nosniff")
         .type(contentType(assetPath))
         .send(Buffer.from(await sessions.readSubmissionAsset(id, assetPath)));
     });

@@ -507,5 +507,38 @@ describe("grading API", () => {
     expect(inline.headers["x-content-type-options"]).toBe("nosniff");
     expect(inline.headers["content-security-policy"]).toBe("sandbox");
 
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const mdBoundary = "----asset-nosniff";
+    const mdSessionRes = await app.inject({
+      method: "POST",
+      url: "/api/grading/sessions",
+      headers: { "content-type": `multipart/form-data; boundary=${mdBoundary}` },
+      payload: multipartWithAssets(
+        mdBoundary,
+        {
+          assignmentId,
+          rubricVersion: "1",
+          studentName: "李四",
+          studentNumber: "20260002",
+          submissionTitle: "带图报告",
+          autoStartAfterConversion: "false",
+          assetManifest: JSON.stringify(["assets/diagram.png"]),
+        },
+        { filename: "report.md", bytes: Buffer.from("# 报告\n\n![图](assets/diagram.png)\n") },
+        [{ filename: "diagram.png", bytes: pngBytes }],
+      ),
+    });
+    expect(mdSessionRes.statusCode, mdSessionRes.body).toBe(201);
+    const mdSession = mdSessionRes.json() as { id: string };
+    const assetRes = await app.inject({
+      method: "GET",
+      url: `/api/grading/sessions/${mdSession.id}/assets/diagram.png`,
+    });
+    expect(assetRes.statusCode).toBe(200);
+    expect(assetRes.headers["x-content-type-options"]).toBe("nosniff");
+
   });
 });
