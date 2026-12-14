@@ -130,6 +130,78 @@ describe("local-document-parsers", () => {
     }
   });
 
+  it("preserves PDF tables with boundary cell whitespace, blank blocks, and backslash-pipe cells", () => {
+    const doc = new mupdf.PDFDocument();
+    try {
+      const font = doc.addSimpleFont(new mupdf.Font("Helvetica"));
+      const resources = doc.addObject({ Font: { F1: font } });
+      const drawTable = (rows: Array<[string, string]>, startY = 200) =>
+        rows.flatMap((pair, row) =>
+          pair.map((cell, col) =>
+            `BT /F1 10 Tf ${col === 0 ? 20 : 145} ${startY - row * 16} Td (${cell.replace(/([\\()])/g, "\\$1")}) Tj ET`),
+        ).join("\n");
+
+      // Page 1: 4-row table at page top with leading space on header cell and trailing space on last cell
+      doc.insertPage(
+        -1,
+        doc.addPage(
+          [0, 0, 320, 260],
+          0,
+          resources,
+          drawTable([
+            [" Header1", "Header2"],
+            ["Row1A", "Row1B"],
+            ["Row2A", "Row2B"],
+            ["Row3A", "Row3B "],
+          ]),
+        ),
+      );
+
+      // Page 2: leading whitespace-only text block followed by a 3-row table containing \|x\|
+      doc.insertPage(
+        -1,
+        doc.addPage(
+          [0, 0, 320, 260],
+          0,
+          resources,
+          [
+            "BT /F1 10 Tf 20 230 Td (   ) Tj ET",
+            drawTable(
+              [
+                ["Expr", "Desc"],
+                ["\\|x\\|", "norm"],
+                ["C:\\dir", "path"],
+              ],
+              180,
+            ),
+          ].join("\n"),
+        ),
+      );
+
+      const result = parsePdfDocument(doc.saveToBuffer("").asUint8Array());
+      const pages = result.markdown.split(/^## 第 \d+ 页$/m);
+      expect(pages[1]).toContain(
+        [
+          "| Header1 | Header2 |",
+          "| --- | --- |",
+          "| Row1A | Row1B |",
+          "| Row2A | Row2B |",
+          "| Row3A | Row3B |",
+        ].join("\n"),
+      );
+      expect(pages[2]).toContain(
+        [
+          "| Expr | Desc |",
+          "| --- | --- |",
+          "| \\\\\\|x\\\\\\| | norm |",
+          "| C:\\dir | path |",
+        ].join("\n"),
+      );
+    } finally {
+      doc.destroy();
+    }
+  });
+
   it("flags blank/scanned PDF pages in lowTextPages and emits render_document_page guidance", () => {
     const blankPdf = buildBlankPdfBytes();
     const result = parsePdfDocument(blankPdf);

@@ -6,6 +6,16 @@ import remarkMath from "remark-math";
 
 type PluggableList = NonNullable<Options["remarkPlugins"]>;
 
+const SLIDE_IMAGE_REF = /^#slide-[a-f0-9]{64}\.(?:png|jpe?g|gif|webp)$/;
+
+const fallbackSlideImg: NonNullable<Components["img"]> = ({ node: _node, ...props }) => {
+  if (typeof props.src === "string" && SLIDE_IMAGE_REF.test(props.src)) {
+    const label = props.alt?.trim();
+    return <span>{label ? `[附图：${label}]` : "[附图]"}</span>;
+  }
+  return <img {...props} />;
+};
+
 export interface RichMarkdownProps {
   children: string;
   remarkPlugins?: PluggableList;
@@ -29,7 +39,7 @@ export function RichMarkdown({
     <Markdown
       remarkPlugins={activeRemarkPlugins}
       rehypePlugins={[[rehypeKatex, { strict: false }]]}
-      components={components}
+      components={{ img: fallbackSlideImg, ...components }}
       urlTransform={urlTransform}
     >
       {children}

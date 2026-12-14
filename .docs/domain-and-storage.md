@@ -21,7 +21,7 @@
 workspace/
 ├─ config/                         # app.json，发布启动器另写 runtime.json
 ├─ inbox/materials/{importId}/       # 导入元数据与受控原件
-├─ knowledge/{courseId}/            # course.json、active.json、staging/、releases/
+├─ knowledge/{courseId}/            # course.json、active.json、staging/、releases/、slide-images/
 ├─ assignments/{assignmentId}/       # 作业元数据、资料、评分表、提交和评分结果
 ├─ sessions/web/{courseId}/          # 教师答疑会话
 ├─ batch-uploads/{uploadId}/         # 批量上传草稿文件

@@ -201,7 +201,34 @@ it("keeps PPTX in mixed selections and checks its converted name", async () => {
 it("shows PPTX images in the draft preview using the current course", async () => {
   await mountDraftWorkspace();
   const key = "a".repeat(64) + ".png";
-  await enter(page.container.querySelector('textarea[aria-label="Markdown 源文"]')!, `![幻灯片附图](#slide-${key})`);
+  await enter(
+    page.container.querySelector('textarea[aria-label="Markdown 源文"]')!,
+    `![幻灯片附图](#slide-${key})\n\n[查看说明](#slide-${key})`,
+  );
+  expect(page.container.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
+  expect(page.container.querySelector('a[href^="#slide-"]')?.getAttribute("href")).toBe(`#slide-${key}`);
+});
+
+it("shows PPTX images in the published release preview using the current course", async () => {
+  window.history.replaceState(null, "", "/knowledge?course=course-one");
+  const key = "b".repeat(64) + ".png";
+  const activeRelease = { id: "rel-1", createdAt: "2026-11-28T00:00:00.000Z", manifestHash: "h1" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/courses") return Response.json([{ id: "course-one", name: "课件课程" }]);
+    if (url === "/api/system/student-sync") return Response.json({ configured: false });
+    if (url === "/api/system/runtime") return Response.json({ converter: { status: "ready" } });
+    if (url === `${courseUrl}/releases`) return Response.json([activeRelease]);
+    if (url === `${courseUrl}/active`) return Response.json(activeRelease);
+    if (url === `${courseUrl}/drafts`) return Response.json([]);
+    if (url === `${courseUrl}/releases/rel-1/tree`) return Response.json([tree[0]]);
+    if (url === `${courseUrl}/releases/rel-1/content?path=first.md`) {
+      return Response.json({ content: `## 第 1 页\n\n![幻灯片附图](#slide-${key})` });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  }));
+
+  await act(async () => page.render(createElement(KnowledgeLibraryPage)));
   expect(page.container.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
 });
 

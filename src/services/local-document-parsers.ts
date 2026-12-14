@@ -321,7 +321,8 @@ interface PdfCell {
 // MuPDF groups the cells of a simple row into one text block with a line per cell.
 // Keep the original text whenever that layout or the mapping to plain text is ambiguous.
 function pdfTableMarkdown(page: mupdf.StructuredText, text: string): string {
-  const paragraphs = text.split("\n\n");
+  const body = text.endsWith("\n\n") ? text.slice(0, -2) : text.replace(/\n+$/, "");
+  const paragraphs = body ? body.split("\n\n") : [];
   if (paragraphs.filter((part) => part.includes("\n")).length < 3) return text;
   const { blocks } = JSON.parse(page.asJSON()) as { blocks: Array<{ lines?: PdfCell[] }> };
   if (blocks.length !== paragraphs.length) return text;
@@ -329,7 +330,9 @@ function pdfTableMarkdown(page: mupdf.StructuredText, text: string): string {
   let rows: PdfCell[][] = [];
   const flush = () => {
     if (rows.length >= 3) {
-      const cells = rows.map((row) => row.map(({ text }) => text.trim().replaceAll("|", "\\|")));
+      const cells = rows.map((row) =>
+        row.map(({ text }) => text.trim().replace(/(\\*)\|/g, "$1$1\\|").replace(/\r?\n+/g, " ")),
+      );
       output.push(formatTableMarkdown(cells).join("\n"));
     } else {
       for (const row of rows) output.push(row.map((cell) => cell.text).join("\n"));
@@ -399,9 +402,9 @@ export function parsePdfDocument(bytes: Uint8Array): ImportedConversionResult {
       try {
         const structured = page.toStructuredText("preserve-whitespace");
         try {
-          const raw = structured.asText().trim();
+          const raw = structured.asText();
           nonWhitespaceCount = raw.replace(/\s+/g, "").length;
-          text = pdfTableMarkdown(structured, raw);
+          text = pdfTableMarkdown(structured, raw).trim();
         } finally {
           structured.destroy();
         }

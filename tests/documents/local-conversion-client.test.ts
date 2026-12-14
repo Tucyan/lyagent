@@ -98,6 +98,15 @@ describe("LocalDocumentConversionClient", () => {
       expect(image.rawPayload.equals(png)).toBe(true);
       expect((await app.inject({ method: "GET", url: `/api/courses/${other}/slide-images/${key}` })).statusCode).toBe(404);
       expect((await app.inject({ method: "GET", url: `${url}/slide-images/course.json` })).statusCode).toBe(404);
+
+      const storedImagePath = path.join(root, "knowledge", course, "slide-images", key);
+      await writeFile(storedImagePath, Buffer.concat([png, Buffer.from("tampered")]));
+      expect((await app.inject({ method: "GET", url: `${url}/slide-images/${key}` })).statusCode).toBe(404);
+      await writeFile(storedImagePath, png);
+      expect((await app.inject({ method: "GET", url: `${url}/slide-images/${key}` })).statusCode).toBe(200);
+
+      expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(204);
+      expect((await app.inject({ method: "GET", url: `${url}/slide-images/${key}` })).statusCode).toBe(404);
     } finally {
       await app.close();
     }

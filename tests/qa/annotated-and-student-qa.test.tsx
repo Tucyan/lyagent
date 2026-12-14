@@ -5,6 +5,8 @@ import { act, createElement } from "react";
 import { useTestPage } from "../support/react-page.js";
 import { describe, expect, it, vi } from "vitest";
 import { AnnotatedSubmissionViewer } from "../../web/src/components/grading/AnnotatedSubmissionViewer.js";
+import { RichMarkdown } from "../../web/src/components/RichMarkdown.js";
+import { StudentMaterialsPage } from "../../web-student/src/pages/StudentMaterialsPage.js";
 import { StudentQaPage } from "../../web-student/src/pages/StudentQaPage.js";
 
 const page = useTestPage();
@@ -288,5 +290,46 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
     await act(async () => page.container.querySelector<HTMLButtonElement>(".citation")!.click());
     expect(page.container.querySelector('.student-error-banner[role="status"]')?.textContent).toBe("旧引用的资料版本无法核实");
     expect(page.container.querySelector(".source-drawer")).toBeNull();
+  });
+
+  it("renders teacher slide-image placeholders as readable text in student materials and QA markdown", async () => {
+    const slideKey = "c".repeat(64) + ".png";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/student/courses/course-slide/tree") {
+          return Response.json({
+            course: { id: "course-slide", name: "课件课程" },
+            release: { id: "rel-1", createdAt: "2026-12-14T00:00:00.000Z" },
+            documents: [{ path: "slides.md", title: "第 1 讲" }],
+          });
+        }
+        if (url === "/api/student/courses/course-slide/document?path=slides.md&releaseId=rel-1") {
+          return Response.json({
+            content: [
+              "## 第 1 页",
+              "",
+              `![幻灯片附图](#slide-${slideKey})`,
+              "",
+              "![随文图表](assets/chart.png)",
+            ].join("\n"),
+          });
+        }
+        throw new Error(`Unexpected student materials API call: ${url}`);
+      }),
+    );
+
+    await act(async () => page.render(createElement(StudentMaterialsPage, { courseId: "course-slide" })));
+    const imgs = [...page.container.querySelectorAll("img")];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]?.getAttribute("src")).toBe("/api/student/courses/course-slide/releases/rel-1/assets/assets/chart.png");
+    expect(page.container.textContent).toContain("[附图：幻灯片附图]");
+
+    await act(async () =>
+      page.render(createElement(RichMarkdown, { cjkStrong: true, children: `正文引用 ![架构图](#slide-${slideKey})` })),
+    );
+    expect(page.container.querySelector("img")).toBeNull();
+    expect(page.container.textContent).toContain("[附图：架构图]");
   });
 });
