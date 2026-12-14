@@ -1,6 +1,6 @@
 # 知识发布与答疑
 
-[存储总览](../domain-and-storage.md) · [资料服务](../../src/services/material-service.ts) · [资料模型](../../src/services/material-model.ts) · [资料校验](../../src/services/material-validation.ts) · [知识读取](../../src/services/knowledge-service.ts) · [发布回归](../../tests/knowledge/knowledge-release.test.ts)
+[存储总览](../domain-and-storage.md) · [资料服务](../../src/services/material-service.ts) · [发布校验](../../src/services/material-release-verifier.ts) · [资料模型](../../src/services/material-model.ts) · [资料校验](../../src/services/material-validation.ts) · [知识读取](../../src/services/knowledge-service.ts) · [发布回归](../../tests/knowledge/knowledge-release.test.ts)
 
 ## 知识版本规则
 
@@ -21,7 +21,7 @@
 
 ### 读取校验与学生同步
 
-- 每次读取核对活动指针、release 元数据、manifest 哈希和完整树。新版本索引绑定逐文件 SHA-256，检索或返回目标正文前验证内容，无需为每次列表请求扫描全部正文。
+- 每次读取由[发布校验器](../../src/services/material-release-verifier.ts)核对活动指针、release 元数据、manifest 哈希和完整树。新版本索引绑定逐文件 SHA-256，检索或返回目标正文前验证内容，无需为每次列表请求扫描全部正文。
 - 旧版缺少逐文件索引时，持久的 `MaterialService` 首次扫描并验证全文，再缓存预期哈希。后续仍核对原始 draft 保护的树及所读文件。缺少原始 draft 或树不一致时拒绝读取，缓存不改写旧版本。
 - [教师同步客户端](../../src/services/student-sync-client.ts)只推送已验证的活动版本。[学生同步服务](../../src/student/services/knowledge-sync-service.ts)在暂存目录校验元数据、树、manifest 和全部正文，旧格式重算全文哈希。进程内同一 Workspace、同一课程串行提交，最后切换指针。
 - 重复同步重验已存版本，同 ID 内容冲突则拒绝。校验失败清理暂存，切换失败保留已验证目录供重试，两者均保留旧指针。令牌和包限制见[学生端安全边界](../operations-and-security.md#独立学生端安全边界)。

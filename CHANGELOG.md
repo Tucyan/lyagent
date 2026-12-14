@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 工程深化
+
+- 隔离 `dev:all` 四类子进程角色环境变量，补齐 Linux CI 静态/类型/格式化/离线评测门禁，将 Prettier `format:check` 扩展为按目录与改造模块渐进覆盖。
+- 全面移除 6 个静态源码字符串测试与 `teacher-source.ts`，替换为 `happy-dom` 真实渲染行为测试。
+- 二阶段拆分课程资料与评分表 Hooks、批量批改与复核页面，以及资料发布校验（`MaterialReleaseVerifier`）和批改转换持久化（`GradingConversionStore`）。
+- 将评分表工作区、预览与结构化编辑、侧栏标签及跨页面工具活动条迁出 `web/src/styles/legacy/`（零 `!important`），全库 `!important` 由 207 降至 99，并补充评分表全屏预览与细则展开收起浏览器回归测试。
+
 ### 第四阶段
 
 - 接入[离线 AI 评测](.docs/testing.md#ai-质量基线)，覆盖引用、评分表、重复批改和跨格式解析。新增双教师共识模板、独立真实评测入口与本地报告保护。

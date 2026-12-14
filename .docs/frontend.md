@@ -27,9 +27,10 @@
 
 ### 页面内部分工
 
-- 评分表由[设计状态](../web/src/components/rubric/useRubricDesigner.ts)协调[设计面板](../web/src/components/rubric/RubricDesignPanel.tsx)和[预览面板](../web/src/components/rubric/RubricPreviewPanel.tsx)。修改档位或计分时核对[编辑模型](../web/src/components/rubric/editor-model.ts)与[文档展示](../web/src/components/rubric/RubricDocument.tsx)。
+- 评分表由[设计状态](../web/src/components/rubric/useRubricDesigner.ts)协调[第一步表单](../web/src/components/rubric/useRubricStepOneForm.ts)、[预览状态](../web/src/components/rubric/useRubricPreviewState.ts)与[共享类型](../web/src/components/rubric/rubric-types.ts)，驱动[设计面板](../web/src/components/rubric/RubricDesignPanel.tsx)和[预览面板](../web/src/components/rubric/RubricPreviewPanel.tsx)。修改档位或计分时核对[编辑模型](../web/src/components/rubric/editor-model.ts)与[文档展示](../web/src/components/rubric/RubricDocument.tsx)。
 - 单份批改页管理会话切换和请求归属。[会话导航](../web/src/components/grading/GradingNavigation.tsx)、[上传面板](../web/src/components/grading/NewSessionPanel.tsx)和[复核预览](../web/src/components/grading/GradingPreview.tsx)分别管理对应交互。
-- 课程资料的加载、编辑保护和保存由[工作区状态](../web/src/components/knowledge/useKnowledgeWorkspace.ts)协调，请求封装见[资料请求](../web/src/components/knowledge/knowledge-requests.ts)。
+- 批量批改页由[创建表单](../web/src/components/grading/BatchGuidedCreateForm.tsx)、[上传草稿面板](../web/src/components/grading/BatchUploadDraftPanel.tsx)与[执行监控面板](../web/src/components/grading/BatchExecutionPanel.tsx)分担视图；批次复核页拆分为[学生侧栏](../web/src/components/grading/BatchReviewSidebar.tsx)与[复核工作区](../web/src/components/grading/BatchReviewWorkspacePane.tsx)，共用[批次类型](../web/src/components/grading/batch-types.ts)。
+- 课程资料由[工作区状态](../web/src/components/knowledge/useKnowledgeWorkspace.ts)协调[版本与同步状态](../web/src/components/knowledge/useKnowledgeReleases.ts)和[草稿树与编辑状态](../web/src/components/knowledge/useKnowledgeDraftEditor.ts)，请求封装见[资料请求](../web/src/components/knowledge/knowledge-requests.ts)。
 - 学生端的[教师管理页](../web-student/src/pages/TeacherAdminPage.tsx)通过[配额面板](../web-student/src/components/QuotaPanel.tsx)展示与调整配额。
 
 ## 跨页面交互
@@ -45,6 +46,6 @@
 - [基础样式入口](../web/src/styles.css)和[界面调整入口](../web/src/styles/ux-polish.css)只保留 `@import`。两者按历史层叠顺序加载 [legacy](../web/src/styles/legacy/) 的分区样式。同一功能可能有基础与覆盖规则，调整时先核对导入顺序。
 - 新页面和独立组件使用 `web/src/styles/<module>.css` 或 `*.module.css`。颜色、圆角和动效优先复用 [tokens.css](../web/src/styles/tokens.css) 的语义变量，避免硬编码。
 - 修改既有模块时定位原定义，或将整个模块迁到独立文件。禁止新增 `!important` 或在末尾重复选择器覆盖旧样式。
-- 按业务域分批迁出，核对并清理无引用的 class。每次拆分同步完成构建和对应页面的视觉验收。
+- 按业务域分批迁出，核对并清理无引用的 class。评分表工作区与预览、侧栏长文本裁剪及跨页面工具活动条已迁至[评分表样式](../web/src/styles/rubric.css)、[评分表预览样式](../web/src/styles/rubric-preview.css)、[侧栏标签样式](../web/src/styles/sidebar-labels.css)和[工具活动样式](../web/src/styles/tool-activity.css)（零 `!important`）。每次拆分同步完成构建和对应页面的视觉验收。
 
 `npm run architecture:check` 用 [PostCSS](../scripts/checks/architecture.ts)逐文件核对历史规则数、声明数及 `!important` 上限，确保每个历史分区恰好被引用一次，其他样式表禁止 `!important`。拆出模块后同步下调上限，评审时仍需核对选择器重复和覆盖顺序。

@@ -16,7 +16,7 @@ npm test -- --run tests/knowledge/knowledge-release.test.ts
 | `npm run test:integration` | 知识发布、答疑、批改、恢复、批量验收、学生鉴权、额度与同步 |
 | `npm run docs:check` | [文档检查](#文档检查) |
 | `npm run lint` | ESLint 和 [架构检查](architecture.md#依赖方向)，含两端 CSS |
-| `npm run format:check` | Prettier 检查本轮工具脚本、端到端测试与工程测试，文件范围见 [package.json](../package.json) |
+| `npm run format:check` | Prettier 渐进检查目录与已拆分模块（工具脚本、评测、端到端/工程/行为测试、新拆分服务、Hooks/页面及现代样式），范围见 [package.json](../package.json) |
 | `npm run eval:offline` | [AI 质量基线](#ai-质量基线)的确定性回放 |
 | `npm run verify` | 环境、完整检查、构建、浏览器回归和离线评测，任一失败即停止 |
 
@@ -53,9 +53,9 @@ npm run build
 
 运行 `npm run verify` 前先停止占用[开发端口](development.md#首次安装和双端联调)的服务，或临时改用空闲端口。首次使用可运行 `npx playwright install chromium`。本机 Windows 没有 Playwright Chromium 时会尝试已安装的 Chrome 或 Edge。单独复跑 `npm run test:e2e` 前先运行 `npm run build` 更新前端产物。
 
-[真实浏览器测试](../e2e/batch-grading.spec.ts)在临时工作区启动环回服务，只允许页面访问该来源。用合成作业和固定批改结果检查上传、刷新恢复、批改、复核改分、再次进入、确认和 CSV 下载，验证未确认成绩不会导出。[评分表布局回归](../e2e/rubric-layout.spec.ts)在 1024、1366 和 1440 像素宽度下检查导入长文件名前后页面是否出现横向滚动，并在窄屏预览时核对删除按钮与会话链接互不遮挡。失败跟踪文件留在本地 `test-results/`，勿加入仓库。
+[真实浏览器测试](../e2e/batch-grading.spec.ts)在临时工作区启动环回服务，只允许页面访问该来源。用合成作业和固定批改结果检查上传、刷新恢复、批改、复核改分、再次进入、确认和 CSV 下载，验证未确认成绩不会导出。[评分表布局回归](../e2e/rubric-layout.spec.ts)在 1024、1366 和 1440 像素宽度下检查导入长文件名前后页面是否出现横向滚动，在窄屏预览时核对删除按钮与会话链接互不遮挡，并验证全屏预览占满视口、细则展开收起且无横向溢出。失败跟踪文件留在本地 `test-results/`，勿加入仓库。
 
-[GitHub Actions](../.github/workflows/verify.yml)在 push 和 pull request 后使用锁定 Node 与 `npm ci`。Windows 安装 Chromium 后执行 `npm run verify`。Linux 执行环境、索引、快速、文档和集成检查。两条任务均关闭真实模型调用。远端结果以对应提交的运行记录为准，本地测试不代替 Windows 发布包实机验证或用户验收。
+[GitHub Actions](../.github/workflows/verify.yml)在 push 和 pull request 后使用锁定 Node 与 `npm ci`。Windows 安装 Chromium 后执行 `npm run verify`。Linux 执行环境、索引、配置示例、格式、静态与架构、类型、快速、文档、集成及离线 AI 评测检查。两条任务均关闭真实模型调用。远端结果以对应提交的运行记录为准，本地测试不代替 Windows 发布包实机验证或用户验收。
 
 ## 性能测量
 
@@ -125,7 +125,7 @@ Windows 链接样例无法创建时只跳过对应场景，记录错误码和原
 
 ### 前端与实机
 
-- [首页](../tests/ui/dashboard-api.test.ts)用临时工作区验证计数、待复核入口和异常课程隔离。[静态资源](../tests/ui/web-assets.test.ts)覆盖直接访问及嵌套资源。其他页面按[前端开发](frontend.md#教师页面与状态)核对。
+- [首页](../tests/ui/dashboard-api.test.ts)用临时工作区验证计数、待复核入口和异常课程隔离。[静态资源](../tests/ui/web-assets.test.ts)覆盖直接访问及嵌套资源。主要业务页使用 `happy-dom` 真实组件行为测试（[评分表](../tests/rubric/rubric-page-behavior.test.tsx)、[资料库](../tests/knowledge/knowledge-library-behavior.test.tsx)、[答疑](../tests/qa/course-qa-page-behavior.test.tsx)、[单份批改](../tests/grading/ui/grading-page-behavior.test.tsx)、[批量批改](../tests/grading/ui/grading-batch-page-behavior.test.tsx)），不依赖脆弱的源码字符串匹配。其他页面按[前端开发](frontend.md#教师页面与状态)核对。
 - [单份复核](../tests/grading/ui/grading-result-preview.test.tsx)和[批次复核](../tests/grading/ui/grading-batch-review-page.test.tsx)检查全屏、证据定位、保存中保护及切换学生。再测[导出页](../tests/grading/ui/grading-export-page.test.tsx)筛选、预览、勾选和返回。
 - [批次验收服务](../scripts/acceptance/run-batch-grading-acceptance-server.ts)使用确定性替身。浏览器上传至少 30 份合成报告，验证并发 4、暂停恢复、切换两名学生、狭窄窗口滚动及 CSV 下载。发布包另按[实机用例](../docs/acceptance/windows-release-frontend-state-sync.md)执行。
 

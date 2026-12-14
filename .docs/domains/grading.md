@@ -2,7 +2,7 @@
 
 [身份与存储](../domain-and-storage.md#领域对象) · [会话服务](../../src/services/grading-session-service.ts) · [批改路由](../../src/api/grading-routes.ts) · [M4 验收](../../docs/acceptance/M4-single-grading.md)
 
-批改接口共用[请求结构](../../src/api/grading-request-schemas.ts)，[批量批改与上传](../../src/api/grading-batch-routes.ts)和[成绩导出](../../src/api/grading-export-routes.ts)分别注册。创建会话前先做[提交预检](../../src/services/prepare-submission.ts)，文件签名与引用资源规则见[提交校验](../../src/services/submission-validation.ts)。会话服务负责状态变更和事务，[会话查询与插入](../../src/services/grading-session-store.ts)复用同一数据库连接，[会话模型](../../src/services/grading-session-model.ts)负责记录映射。
+批改接口共用[请求结构](../../src/api/grading-request-schemas.ts)，[批量批改与上传](../../src/api/grading-batch-routes.ts)和[成绩导出](../../src/api/grading-export-routes.ts)分别注册。创建会话前先做[提交预检](../../src/services/prepare-submission.ts)，文件签名与引用资源规则见[提交校验](../../src/services/submission-validation.ts)。会话服务负责状态变更和事务，[会话查询与插入](../../src/services/grading-session-store.ts)和[转换状态持久化](../../src/services/grading-conversion-store.ts)复用同一数据库连接，[会话模型](../../src/services/grading-session-model.ts)负责记录映射。
 
 ## 提交文件
 
