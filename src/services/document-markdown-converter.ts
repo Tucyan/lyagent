@@ -2,7 +2,7 @@ import {
   ConversionError,
   ConversionTaskFailedError,
   ConversionUnavailableError,
-  type ConversionDocumentMeta,
+  type ImportedConversionResult,
   type DocumentConversionClient,
 } from "./document-conversion-client.js";
 import { importConversionResult } from "./conversion-result.js";
@@ -18,7 +18,7 @@ export async function convertBinaryDocumentToMarkdownWithMeta(
   client: DocumentConversionClient,
   input: { filename: string; bytes: Uint8Array },
   options: ConvertDocumentOptions = {},
-): Promise<{ markdown: string; documentMeta?: ConversionDocumentMeta }> {
+): Promise<ImportedConversionResult> {
   const pollIntervalMs = options.pollIntervalMs ?? 500;
   const timeoutMs = options.timeoutMs ?? 120_000;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -45,11 +45,7 @@ export async function convertBinaryDocumentToMarkdownWithMeta(
     }
     if (status.status === "completed") {
       const result = await client.result(taskId);
-      const imported = importConversionResult(result);
-      return {
-        markdown: imported.markdown,
-        ...(imported.documentMeta ? { documentMeta: imported.documentMeta } : {}),
-      };
+      return importConversionResult(result);
     }
     if (status.status !== "queued" && status.status !== "running") {
       throw new ConversionError("文档转换服务返回了无效任务状态");
@@ -68,14 +64,15 @@ export async function convertBinaryDocumentToMarkdown(
 }
 
 /**
- * Strip local extracted asset image links into readable placeholders so
- * Markdown-only knowledge drafts pass relative-link validation cleanly.
+ * Use course-local preview references when available, otherwise keep a readable label.
  */
-export function sanitizeKnowledgeConvertedMarkdown(markdown: string): string {
+export function sanitizeKnowledgeConvertedMarkdown(markdown: string, slideImages?: ReadonlyMap<string, string>): string {
   return markdown.replace(
-    /!\[([^\]]*)\]\(\s*(?:<assets\/[^>\r\n]+>|assets\/[^\s)>]+)(?:\s+[^)]*)?\)/gi,
-    (_match, alt: string) => {
+    /!\[([^\]]*)\]\(\s*(?:<(assets\/[^>\r\n]+)>|(assets\/[^\s)>]+))(?:\s+[^)]*)?\)/gi,
+    (_match, alt: string, angled: string | undefined, bare: string) => {
       const label = alt.trim();
+      const key = slideImages?.get(angled ?? bare);
+      if (key) return `![${label || "附图"}](#slide-${key})`;
       return label ? `[附图：${label}]` : "[附图]";
     },
   );

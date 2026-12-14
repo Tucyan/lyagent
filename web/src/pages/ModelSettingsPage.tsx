@@ -90,7 +90,7 @@ export function ModelSettingsPage({ mode }: { mode: "setup" | "settings" }) {
     <header><div><p className="eyebrow">Course Agent</p><h1>{mode === "setup" ? "首次设置" : "模型设置"}</h1></div></header>
     <section className="model-settings-card">
       {converter && <div className="model-routing-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <span>Word / PDF 文档解析引擎：{converter.status === "ready" ? "已就绪" : converter.status === "starting" ? "正在启动" : "暂不可用"}（{converter.device === "in-process" ? "内置轻量模式" : converter.device === "cpu" ? "兼容模式" : "自动性能加速"}）</span>
+        <span>Word / PPTX / PDF 文档解析引擎：{converter.status === "ready" ? "已就绪" : converter.status === "starting" ? "正在启动" : "暂不可用"}（{converter.device === "in-process" ? "内置轻量模式" : converter.device === "cpu" ? "兼容模式" : "自动性能加速"}）</span>
         <button type="button" className="text-button" disabled={checkingConverter} onClick={() => void refreshRuntimeStatus()}>{checkingConverter ? "检查中…" : "刷新状态"}</button>
       </div>}
       <p className="model-routing-note">说明：文本对话由主模型处理；若启用视觉模型，批改包含图片的学生作业时将自动调用视觉模型识图。</p>

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
+import * as mupdf from "mupdf";
 import { describe, expect, it } from "vitest";
 import { ConversionResultError } from "../../src/services/document-conversion-client.js";
 import {
@@ -107,6 +108,26 @@ describe("local-document-parsers", () => {
 
     expect(() => renderPdfPageToPng(bytes, 0)).toThrow(ConversionResultError);
     expect(() => renderPdfPageToPng(bytes, 99)).toThrow(ConversionResultError);
+  });
+
+  it("escapes PDF cell pipes, keeps raw character counts and leaves inconsistent columns untouched", () => {
+    const doc = new mupdf.PDFDocument();
+    try {
+      const font = doc.addSimpleFont(new mupdf.Font("Helvetica"));
+      const resources = doc.addObject({ Font: { F1: font } });
+      for (const columns of [[145, 145, 145], [145, 100, 145]]) {
+        const content = columns.flatMap((x, row) => [20, x].map((left) =>
+          `BT /F1 10 Tf ${left} ${200 - row * 16} Td (A|B) Tj ET`)).join("\n");
+        doc.insertPage(-1, doc.addPage([0, 0, 320, 250], 0, resources, content));
+      }
+      const result = parsePdfDocument(doc.saveToBuffer("").asUint8Array());
+      expect(result.documentMeta?.perPageChars).toEqual([18, 18]);
+      expect(result.documentMeta?.lowTextPages).toEqual([1, 2]);
+      expect(result.markdown).toContain("| A\\|B | A\\|B |\n| --- | --- |");
+      expect(result.markdown.split("## 第 2 页")[1]).toContain("A|B\nA|B\n\nA|B\nA|B\n\nA|B\nA|B");
+    } finally {
+      doc.destroy();
+    }
   });
 
   it("flags blank/scanned PDF pages in lowTextPages and emits render_document_page guidance", () => {

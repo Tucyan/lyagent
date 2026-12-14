@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RichMarkdown } from "../RichMarkdown";
+import { KnowledgeMarkdown } from "./KnowledgeMarkdown.js";
 import { previewRepeatsTitle } from "../../pages/knowledge-library-model";
 import { KnowledgeDocumentTree } from "./KnowledgeDocumentTree";
 import type {
@@ -11,6 +11,7 @@ import type {
 } from "./types";
 
 interface KnowledgeDraftWorkspaceProps {
+  courseId: string;
   draft: Draft;
   currentImport: ImportSummary;
   drafts: ImportSummary[];
@@ -42,6 +43,7 @@ interface KnowledgeDraftWorkspaceProps {
 }
 
 export function KnowledgeDraftWorkspace({
+  courseId,
   draft,
   currentImport,
   drafts,
@@ -295,7 +297,7 @@ export function KnowledgeDraftWorkspace({
                       {!previewRepeatsTitle(draftContent, draftTitle) && <h2>{draftTitle}</h2>}
                     </div>
                   </div>
-                  <RichMarkdown>{draftContent}</RichMarkdown>
+                  <KnowledgeMarkdown courseId={courseId}>{draftContent}</KnowledgeMarkdown>
                 </article>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { freezeDeductiveRubric } from "../support/rubric.js";
 import { useTempDirs } from "../support/workspace.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -52,6 +53,56 @@ function buildBlankPdfBytes(): Buffer {
 }
 
 describe("LocalDocumentConversionClient", () => {
+  it("converts PPTX with course-scoped slide images that survive draft creation", async () => {
+    const root = await tempDir("knowledge-slide-");
+    const app = await createServer({ workspaceRoot: root, conversionClient: new LocalDocumentConversionClient() });
+    try {
+      const createCourse = async (name: string) =>
+        (await app.inject({ method: "POST", url: "/api/courses", payload: { name } })).json().id as string;
+      const course = await createCourse("课件");
+      const other = await createCourse("其他");
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+      const key = createHash("sha256").update(png).digest("hex") + ".png";
+      const pptx = zipSync({
+        "[Content_Types].xml": strToU8("<Types/>"),
+        "ppt/presentation.xml": strToU8("<p:presentation/>"),
+        "ppt/slides/slide1.xml": strToU8('<p:sld><a:p><a:r><a:t>课程导论</a:t></a:r></a:p><a:blip r:embed="rId1"/></p:sld>'),
+        "ppt/slides/_rels/slide1.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="../media/a.png"/></Relationships>'),
+        "ppt/media/a.png": png,
+      });
+      const url = `/api/courses/${course}`;
+      const response = await app.inject({
+        method: "POST", url: `${url}/convert-documents`,
+        headers: { "content-type": "multipart/form-data; boundary=slides" },
+        payload: Buffer.concat([
+          Buffer.from('--slides\r\nContent-Disposition: form-data; name="file"; filename="lesson.PPTX"\r\nContent-Type: application/octet-stream\r\n\r\n'),
+          pptx, Buffer.from("\r\n--slides--\r\n"),
+        ]),
+      });
+      expect(response.statusCode).toBe(200);
+      const { files } = response.json();
+      expect(files[0].relativePath).toBe("lesson.md");
+      expect(files[0].content).toContain("课程导论");
+      expect(files[0].content).toContain(`![幻灯片附图](#slide-${key})`);
+      expect(files[0].content).not.toContain("base64");
+      const draft = await app.inject({ method: "POST", url: `${url}/imports`, payload: { files } });
+      expect(draft.statusCode).toBe(201);
+      const { id, draftVersion, manifestHash } = draft.json();
+      const published = await app.inject({
+        method: "POST", url: `${url}/imports/${id}/publish`,
+        payload: { expectedVersion: draftVersion, expectedManifestHash: manifestHash },
+      });
+      expect(published.statusCode).toBe(201);
+      const image = await app.inject({ method: "GET", url: `${url}/slide-images/${key}` });
+      expect(image.headers["content-type"]).toBe("image/png");
+      expect(image.rawPayload.equals(png)).toBe(true);
+      expect((await app.inject({ method: "GET", url: `/api/courses/${other}/slide-images/${key}` })).statusCode).toBe(404);
+      expect((await app.inject({ method: "GET", url: `${url}/slide-images/course.json` })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("converts PDF and DOCX grading sessions in-process, stores documentMeta, and renders PDF pages", async () => {
     const root = await tempDir("local-conv-client-");
     const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
@@ -130,6 +181,10 @@ describe("LocalDocumentConversionClient", () => {
       });
       expect(okRes.statusCode, okRes.body).toBe(200);
       expect((okRes.json() as { files: Array<{ content: string }> }).files[0]!.content).toContain("生活助手的设计与实现报告");
+      const pages = okRes.json().files[0].content.split(/^## 第 \d+ 页$/m) as string[];
+      expect(pages[2]).toContain("| 场景 | 主要输入 | 主要结果 | 风险控制 |\n| --- | --- | --- | --- |");
+      expect(pages[2]!.match(/^\|.*\|$/gm)).toHaveLength(5);
+      expect(pages[1]! + pages[3]!).not.toMatch(/^\|.*\|$/m);
 
       const boundary2 = "----vitest-scanned-pdf";
       const scannedRes = await app.inject({

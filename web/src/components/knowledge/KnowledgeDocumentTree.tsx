@@ -251,7 +251,7 @@ export function KnowledgeDocumentTree({
             className="kl-tree-add-btn"
             onClick={onAddFiles}
             disabled={busy}
-            title="向当前草稿追加 .md / .docx / .pdf / .txt 文件"
+            title="向当前草稿追加 .md / .markdown / .docx / .pptx / .pdf / .txt 文件"
           >
             ＋ 添加文件
           </button>

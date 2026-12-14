@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   expectedConvertedPath,
+  binaryMaterial,
+  materialAccept,
   findConflictingPaths,
   resolveDefaultImportStrategy,
   type ImportStrategyMode,
@@ -90,7 +92,7 @@ export function MaterialAddModal({
     return findConflictingPaths(existingPathsForAppend, incomingPaths);
   }, [strategy, existingPathsForAppend, incomingPaths]);
 
-  const hasConvertibleBinary = selectedFiles.some((file) => /\.(?:docx|pdf)$/i.test(file.name));
+  const hasConvertibleBinary = selectedFiles.some((file) => binaryMaterial.test(file.name));
   const showStrategyToggle = hasActiveRelease || hasDraft;
 
   if (!open) return null;
@@ -204,7 +206,7 @@ export function MaterialAddModal({
               }}
             >
               <p><strong>拖拽讲义文件到这里</strong>，或点击下方按钮选择</p>
-              <small>支持 .md、.markdown、.txt、.docx、.pdf，可一次选择多份</small>
+              <small>支持 .md、.markdown、.txt、.docx、.pptx、.pdf，可一次选择多份。复杂表格建议用 DOCX 或 Markdown。</small>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -217,7 +219,7 @@ export function MaterialAddModal({
                 className="visually-hidden"
                 type="file"
                 multiple
-                accept=".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                accept={materialAccept}
                 onChange={(event) => {
                   appendSelectedFiles(event.target.files);
                   event.target.value = "";
@@ -246,7 +248,7 @@ export function MaterialAddModal({
 
             {hasConvertibleBinary && converterStatus === "unavailable" && (
               <p className="kl-inline-alert is-warning" role="status">
-                检测到 Word/PDF 文件，但内置文档解析引擎当前不可用，请检查服务状态或改用 Markdown/TXT 文件。
+                检测到 Word、PPTX 或 PDF 文件，但内置文档解析引擎当前不可用，请检查服务状态或改用 Markdown/TXT 文件。
               </p>
             )}
           </div>

@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isImageContent } from "./conversion-result.js";
 import path from "node:path";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 import {
@@ -70,6 +71,32 @@ export class MaterialService {
     const course: Course = { id: randomUUID(), name: normalizedName, createdAt: new Date().toISOString() };
     await this.filesystem.writeText(this.courseFile(course.id), this.stringify(course));
     return course;
+  }
+
+  async saveSlideImages(courseId: string, assets: Array<{ path: string; bytes: Uint8Array }>): Promise<Map<string, string>> {
+    await this.getCourse(courseId);
+    const images = new Map<string, string>();
+    for (const asset of assets) {
+      const extension = path.posix.extname(asset.path).toLowerCase();
+      if (!isImageContent(extension, asset.bytes)) throw new KnowledgeReleaseError("课件图片格式无效");
+      const key = createHash("sha256").update(asset.bytes).digest("hex") + extension;
+      await this.filesystem.writeBytes(`knowledge/${courseId}/slide-images/${key}`, asset.bytes);
+      images.set(asset.path, key);
+    }
+    return images;
+  }
+
+  async readSlideImage(courseId: string, key: string) {
+    if (!isUuid(courseId) || !/^[a-f0-9]{64}\.(png|jpe?g|gif|webp)$/.test(key)) return undefined;
+    try {
+      const bytes = await this.filesystem.readBytes(`knowledge/${courseId}/slide-images/${key}`);
+      const ext = path.posix.extname(key);
+      if (createHash("sha256").update(bytes).digest("hex") + ext !== key || !isImageContent(ext, bytes)) return undefined;
+      return { bytes, mime: ext === ".jpg" ? "image/jpeg" : `image/${ext.slice(1)}` };
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
   }
 
   async listCourses(options: { includeArchived?: boolean } = {}): Promise<Course[]> {

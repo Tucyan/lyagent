@@ -312,6 +312,58 @@ export function parsePptxDocument(bytes: Uint8Array): ImportedConversionResult {
   };
 }
 
+interface PdfCell {
+  text: string;
+  wmode: number;
+  bbox: { x: number; y: number; w: number; h: number };
+}
+
+// MuPDF groups the cells of a simple row into one text block with a line per cell.
+// Keep the original text whenever that layout or the mapping to plain text is ambiguous.
+function pdfTableMarkdown(page: mupdf.StructuredText, text: string): string {
+  const paragraphs = text.split("\n\n");
+  if (paragraphs.filter((part) => part.includes("\n")).length < 3) return text;
+  const { blocks } = JSON.parse(page.asJSON()) as { blocks: Array<{ lines?: PdfCell[] }> };
+  if (blocks.length !== paragraphs.length) return text;
+  const output: string[] = [];
+  let rows: PdfCell[][] = [];
+  const flush = () => {
+    if (rows.length >= 3) {
+      const cells = rows.map((row) => row.map(({ text }) => text.trim().replaceAll("|", "\\|")));
+      output.push(formatTableMarkdown(cells).join("\n"));
+    } else {
+      for (const row of rows) output.push(row.map((cell) => cell.text).join("\n"));
+    }
+    rows = [];
+  };
+  for (const [index, block] of blocks.entries()) {
+    const row = block.lines;
+    const original = paragraphs[index]!;
+    const first = row?.[0]?.bbox;
+    if (!row || !first || row.length < 2 || row.length > 32 ||
+        row.map((cell) => cell.text).join("\n") !== original ||
+        row.some(({ bbox, wmode, text }, column) => {
+          const left = row[column - 1]?.bbox;
+          return wmode !== 0 || !text.trim() || Math.abs(bbox.y - first.y) > 2 ||
+            (left && bbox.x - (left.x + left.w) < 4);
+        })) {
+      flush();
+      output.push(original);
+      continue;
+    }
+    const header = rows[0];
+    const previous = rows.at(-1)?.[0]?.bbox;
+    if (header && previous && (
+      row.length !== header.length ||
+      row.some((cell, col) => Math.abs(cell.bbox.x - header[col]!.bbox.x) > 3) ||
+      first.y <= previous.y || first.y - previous.y > previous.h * 3
+    )) flush();
+    rows.push(row);
+  }
+  flush();
+  return output.join("\n\n");
+}
+
 /**
  * Parse a PDF document page-by-page using in-process MuPDF WASM.
  * Emits readable placeholders on low-text/scanned pages so vision grading can inspect them.
@@ -343,10 +395,13 @@ export function parsePdfDocument(bytes: Uint8Array): ImportedConversionResult {
       const pageNumber = index + 1;
       const page = doc.loadPage(index);
       let text = "";
+      let nonWhitespaceCount = 0;
       try {
         const structured = page.toStructuredText("preserve-whitespace");
         try {
-          text = structured.asText().trim();
+          const raw = structured.asText().trim();
+          nonWhitespaceCount = raw.replace(/\s+/g, "").length;
+          text = pdfTableMarkdown(structured, raw);
         } finally {
           structured.destroy();
         }
@@ -354,7 +409,6 @@ export function parsePdfDocument(bytes: Uint8Array): ImportedConversionResult {
         page.destroy();
       }
 
-      const nonWhitespaceCount = text.replace(/\s+/g, "").length;
       perPageChars.push(nonWhitespaceCount);
       if (nonWhitespaceCount < LOW_TEXT_PAGE_THRESHOLD) {
         lowTextPages.push(pageNumber);

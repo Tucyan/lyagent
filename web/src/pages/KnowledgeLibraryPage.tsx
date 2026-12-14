@@ -2,7 +2,7 @@ import { useKnowledgeWorkspace } from "../components/knowledge/useKnowledgeWorks
 import { knowledgeRequest as api } from "../components/knowledge/knowledge-requests.js";
 import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog, PromptDialog } from "../components/ConfirmDialog.js";
-import { RichMarkdown } from "../components/RichMarkdown.js";
+import { KnowledgeMarkdown } from "../components/knowledge/KnowledgeMarkdown.js";
 import { useToast } from "../components/ToastProvider.js";
 import { KnowledgeDocumentTree } from "../components/knowledge/KnowledgeDocumentTree.js";
 import { KnowledgeDraftWorkspace } from "../components/knowledge/KnowledgeDraftWorkspace.js";
@@ -14,7 +14,7 @@ import { VersionHistoryDrawer } from "../components/knowledge/VersionHistoryDraw
 import { formatKnowledgeDate, type ConverterStatus, type DraftViewMode, type TreeEntry } from "../components/knowledge/types.js";
 import { apiFetch } from "../lib/api.js";
 import { withCourseQuery } from "../lib/course-context.js";
-import { previewRepeatsTitle, type ImportStrategyMode } from "./knowledge-library-model.js";
+import { materialAccept, previewRepeatsTitle, type ImportStrategyMode } from "./knowledge-library-model.js";
 
 const DRAFT_VIEW_MODE_KEY = "knowledge-draft-view-mode";
 const TREE_COLLAPSED_KEY = "knowledge-tree-collapsed";
@@ -261,7 +261,7 @@ export function KnowledgeLibraryPage() {
         className="visually-hidden"
         type="file"
         multiple
-        accept=".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept={materialAccept}
         aria-hidden="true"
         tabIndex={-1}
         onChange={(event) => void upload(event.target.files, "auto")}
@@ -271,7 +271,7 @@ export function KnowledgeLibraryPage() {
         className="visually-hidden"
         type="file"
         multiple
-        accept=".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept={materialAccept}
         aria-hidden="true"
         tabIndex={-1}
         onChange={(event) => void upload(event.target.files, "append-draft")}
@@ -333,6 +333,7 @@ export function KnowledgeLibraryPage() {
         />
       ) : view === "draft" && draft && currentImport ? (
         <KnowledgeDraftWorkspace
+          courseId={courseId}
           draft={draft}
           currentImport={currentImport}
           drafts={drafts}
@@ -460,7 +461,7 @@ export function KnowledgeLibraryPage() {
                   <code title={releasePath}>{releasePath}</code>
                 </div>
                 {releaseContent ? (
-                  <RichMarkdown>{releaseContent}</RichMarkdown>
+                  <KnowledgeMarkdown courseId={courseId}>{releaseContent}</KnowledgeMarkdown>
                 ) : (
                   <div className="knowledge-empty">
                     <h3>选择左侧资料开始预览</h3>

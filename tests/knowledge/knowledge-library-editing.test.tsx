@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { useTestPage } from "../support/react-page.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { KnowledgeLibraryPage } from "../../web/src/pages/KnowledgeLibraryPage.js";
+import { prepareMaterials } from "../../web/src/components/knowledge/knowledge-requests.js";
+import { expectedConvertedPath } from "../../web/src/pages/knowledge-library-model.js";
 
 const page = useTestPage();
 const courseUrl = "/api/courses/course-one";
@@ -186,6 +188,23 @@ it("preserves edits typed while waiting for PDF conversion before completing app
   expect(patchedContent).toBe("# 转换等待期间继续编辑的内容");
 });
 
+it("keeps PPTX in mixed selections and checks its converted name", async () => {
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+    Response.json({ files: [{ relativePath: "slides.md", content: "课件" }] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const payload = await prepareMaterials([new File(["说明"], "intro.md"), new File(["PK"], "slides.PPTX")], "course-one", vi.fn());
+  expect(payload.files.map((file) => file.relativePath)).toEqual(["intro.md", "slides.md"]);
+  expect((fetchMock.mock.calls[0]![1]!.body as FormData).get("file")).toMatchObject({ name: "slides.PPTX" });
+  expect(expectedConvertedPath("docs/slides.PPTX")).toBe("docs/slides.md");
+});
+
+it("shows PPTX images in the draft preview using the current course", async () => {
+  await mountDraftWorkspace();
+  const key = "a".repeat(64) + ".png";
+  await enter(page.container.querySelector('textarea[aria-label="Markdown 源文"]')!, `![幻灯片附图](#slide-${key})`);
+  expect(page.container.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
+});
+
 it("shows 3-step onboarding for an empty course with converter status", async () => {
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -204,6 +223,10 @@ it("shows 3-step onboarding for an empty course with converter status", async ()
   expect(page.container.textContent).toContain("核对排版");
   expect(page.container.textContent).toContain("发布生效");
   expect(page.container.textContent).toContain("内置文档解析引擎");
+  expect(page.container.textContent).toContain(".pptx");
+  for (const input of page.container.querySelectorAll<HTMLInputElement>('input[type="file"]')) {
+    expect(input.accept).toContain(".pptx");
+  }
 });
 
 it("defaults to revise-and-append when adding a document to an active release so existing materials are preserved", async () => {

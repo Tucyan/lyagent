@@ -15,7 +15,7 @@ const errors: Record<string, string> = {
   KNOWLEDGE_DUPLICATE_PATH: "草稿中已存在同名文件，请换一个文件名或目标目录后重试。",
   KNOWLEDGE_LAST_DOCUMENT: "草稿至少需保留一份资料，无法删除最后一份文件；请先补充新资料或直接删除整个草稿。",
   KNOWLEDGE_SCANNED_PDF_UNSUPPORTED: "无法导入纯扫描版 PDF：未检测到可提取的文字层。请先转为带文字层的电子版 PDF 或 Markdown 后再导入。",
-  KNOWLEDGE_UNSUPPORTED_FORMAT: "文件格式不受支持。请上传 .md、.markdown、.txt、.docx 或带文字层的 .pdf 资料文件。",
+  KNOWLEDGE_UNSUPPORTED_FORMAT: "文件格式不受支持。请上传 .md、.markdown、.txt、.docx、.pptx 或带文字层的 .pdf 资料文件。",
   KNOWLEDGE_EMPTY_FILE: "文件内容为空，无法导入。请检查文件内容后重新选择。",
   KNOWLEDGE_INVALID_ENCODING: "文本文件不是有效的 UTF-8 编码。请将文件另存为 UTF-8 编码后重新导入。",
   CONVERSION_FAILED: "文档解析失败，文件可能已损坏、受密码保护或格式异常。请检查文件或另存为标准格式后重试。",

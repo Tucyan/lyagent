@@ -436,6 +436,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     return reply.code(201).send({ ...imported, draftVersion: draft.version, manifestHash: draft.manifestHash, status: "ready" });
   });
 
+  app.get("/api/courses/:courseId/slide-images/:key", async (request, reply) => {
+    const { courseId, key } = z.object({ courseId: z.string().uuid(), key: z.string() }).parse(request.params);
+    const image = await materials.readSlideImage(courseId, key);
+    if (!image) return reply.code(404).send();
+    return reply.type(image.mime).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store").send(image.bytes);
+  });
+
   await app.register(async (scoped) => {
     await scoped.register(multipart, {
       limits: { fileSize: 10 * 1024 * 1024, files: 50, fields: 100, parts: 150 },
@@ -462,13 +469,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         throw new KnowledgeReleaseError("请选择至少一个要导入的讲义文件");
       }
       const converted: Array<{ relativePath: string; content: string }> = [];
-      const supported = new Set([".md", ".markdown", ".txt", ".docx", ".pdf"]);
+      const supported = new Set([".md", ".markdown", ".txt", ".docx", ".pptx", ".pdf"]);
       for (const item of uploaded) {
         const normalizedRel = item.relativePath.replaceAll("\\", "/").replace(/^\/+/, "");
         const ext = path.posix.extname(normalizedRel).toLowerCase();
         if (!supported.has(ext)) {
           throw new KnowledgeReleaseError(
-            `不支持的课程资料格式：${item.relativePath}（仅支持 .md、.markdown、.txt、.docx、.pdf）`,
+            `不支持的课程资料格式：${item.relativePath}（仅支持 ${[...supported].join("、")}）`,
             "KNOWLEDGE_UNSUPPORTED_FORMAT",
           );
         }
@@ -494,7 +501,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
           throw new SubmissionConverterNotConfiguredError();
         }
         const basename = path.posix.basename(normalizedRel);
-        const { markdown: rawMarkdown, documentMeta } = await convertBinaryDocumentToMarkdownWithMeta(
+        const { markdown: rawMarkdown, documentMeta, assets } = await convertBinaryDocumentToMarkdownWithMeta(
           options.conversionClient,
           { filename: basename, bytes: item.bytes },
           {
@@ -515,7 +522,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
         }
         converted.push({
           relativePath: targetPath,
-          content: sanitizeKnowledgeConvertedMarkdown(rawMarkdown),
+          content: sanitizeKnowledgeConvertedMarkdown(rawMarkdown, ext === ".pptx" ? await materials.saveSlideImages(courseId, assets) : undefined),
         });
       }
       return { files: converted };

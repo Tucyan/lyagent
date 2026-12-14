@@ -81,18 +81,21 @@ export function KnowledgeOnboarding({
             Word (.docx)
           </span>
           <span className={`kl-format-chip ${converterStatus === "unavailable" ? "is-muted" : ""}`}>
+            PowerPoint (.pptx)
+          </span>
+          <span className={`kl-format-chip ${converterStatus === "unavailable" ? "is-muted" : ""}`}>
             PDF (.pdf)
           </span>
         </div>
 
         {converterStatus === "unavailable" && (
           <p className="kl-converter-hint is-warning">
-            内置文档解析引擎当前不可用：可直接导入 <code>.md</code> / <code>.txt</code>；自动解析 Word 或 PDF 需启用文档解析能力。
+            内置文档解析引擎当前不可用，可直接导入 Markdown 或 TXT。自动解析 Word、PPTX 或 PDF 需启用文档解析能力。
           </p>
         )}
         {converterStatus === "ready" && (
           <p className="kl-converter-hint is-ready">
-            内置文档解析引擎已就绪，上传 Word（.docx）与带文本层的 PDF（.pdf）时将自动转为可编辑 Markdown 草稿。
+            内置文档解析引擎已就绪。Word、PPTX 和带文字层的 PDF 会转为可编辑的 Markdown 草稿。复杂表格建议用 DOCX 或 Markdown。
           </p>
         )}
       </div>

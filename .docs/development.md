@@ -78,10 +78,12 @@ python -m pip install -r requirements.txt
 
 | 入口 | 支持的主文件 | 边界 |
 |---|---|---|
-| [课程资料导入](../src/api/server.ts) | `.md`、`.markdown`、`.txt`、`.docx`、`.pdf` | 纯扫描无文本层 PDF 需先转为带文本层的 PDF 或 Markdown |
+| [课程资料导入](../src/api/server.ts) | `.md`、`.markdown`、`.txt`、`.docx`、`.pptx`、`.pdf` | 纯扫描无文本层 PDF 需先转为带文本层的 PDF 或 Markdown。PPTX 按页提取正文，插图见[教师预览](domains/knowledge.md#草稿编辑) |
 | [作业报告](../src/services/grading-session-service.ts) | `.md`、`.txt`、`.docx`、`.pdf`、`.pptx`、`.png`、`.jpg`、`.jpeg` | 仅 `.md` 可附本地图片目录。图片保留原件，低文本密度 PDF 页可用视觉工具按页读取 |
 
 旧式二进制 `.doc` 需另存为 DOCX 或 PDF。[进程内解析客户端](../src/services/local-conversion-client.ts)使用 MuPDF WASM 和 fflate，不单独启动转换服务。`GET /api/system/runtime` 的 `converter` 在正常教师入口应显示 `provider=local`、`device=in-process`、`status=ready`。运行时就绪不能证明具体文件可解析，还需用样例核对正文和预览。
+
+[PDF 解析](../src/services/local-document-parsers.ts)仅将连续至少三行、每行一个文本块、列数及位置稳定的单行单元格转换为 Markdown 表格，首行作为表头。布局不明确时保留原文。低文本页判定仍按原始非空白字符计数。
 
 ## 独立学生端
 

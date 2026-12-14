@@ -99,13 +99,16 @@ export function normalizeKnowledgePath(rawPath: string): string {
   return rawPath.replaceAll("\\", "/").replace(/^\/+/, "");
 }
 
+export const materialAccept = ".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation";
+export const binaryMaterial = /\.(?:docx|pptx|pdf)$/i;
+
 export function expectedConvertedPath(rawPath: string): string {
   const normalized = normalizeKnowledgePath(rawPath);
   const extMatch = /\.[^./]+$/.exec(normalized);
   if (!extMatch) return normalized;
   const ext = extMatch[0].toLowerCase();
   if (ext === ".markdown" || ext === ".md") return normalized;
-  if (ext === ".txt" || ext === ".docx" || ext === ".pdf") {
+  if (ext === ".txt" || binaryMaterial.test(ext)) {
     return `${normalized.slice(0, -ext.length)}.md`;
   }
   return normalized;

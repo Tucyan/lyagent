@@ -1,4 +1,5 @@
 import { apiErrorFromResponse, apiFetch, withJsonHeaders } from "../../lib/api.js";
+import { binaryMaterial } from "../../pages/knowledge-library-model.js";
 
 export async function knowledgeRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(url, withJsonHeaders(init));
@@ -14,9 +15,9 @@ export async function prepareMaterials(
 ) {
   const selected = [...files];
   const directMdFiles = selected.filter((file) => /\.(?:md|markdown)$/i.test(file.name));
-  const convertibleFiles = selected.filter((file) => /\.(?:docx|pdf|txt)$/i.test(file.name));
+  const convertibleFiles = selected.filter((file) => binaryMaterial.test(file.name) || /\.txt$/i.test(file.name));
   if (!directMdFiles.length && !convertibleFiles.length) {
-    throw new Error("未选择有效的资料文件（支持 .md、.markdown、.txt、.docx、.pdf）");
+    throw new Error("未选择有效的资料文件（支持 .md、.markdown、.txt、.docx、.pptx、.pdf）");
   }
   showProgress(convertibleFiles.length ? "正在转换文档并整理资料…" : "正在读取并整理资料…");
   const preparedFiles = await Promise.all(
