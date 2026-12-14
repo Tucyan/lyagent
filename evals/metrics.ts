@@ -1,13 +1,19 @@
 import { matchesKnowledgeCitation, type CourseAnswer, type KnowledgeCitation } from "../src/schemas/qa-stream.js";
 import { rubric } from "./fixtures/course.js";
 
-export function assessAnswer(answer: CourseAnswer, expected: Omit<KnowledgeCitation, "type"> | null) {
-  if (!expected) return answer.insufficient && answer.citations.length === 0;
-  return (
+export function assessAnswer(
+  answer: CourseAnswer,
+  expected: Omit<KnowledgeCitation, "type"> | null,
+  expectedCode: string,
+) {
+  if (!expected) return answer.insufficient && answer.citations.length === 0 ? null : "insufficient";
+  const cited =
     !answer.insufficient &&
     answer.citations.length > 0 &&
-    answer.citations.every((c) => matchesKnowledgeCitation(c, expected))
-  );
+    answer.citations.every((c) => matchesKnowledgeCitation(c, expected));
+  const codes = answer.answer.match(/(?<![\w-])LAB-[\w-]+/g);
+  if (!codes || codes.some((code) => code !== expectedCode)) return cited ? "answer" : "answer-and-citation";
+  return cited ? null : "citation";
 }
 
 export function percentile(values: number[], p: number) {

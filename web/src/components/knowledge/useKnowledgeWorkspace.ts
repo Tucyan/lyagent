@@ -175,7 +175,7 @@ export function useKnowledgeWorkspace() {
     window.addEventListener(COURSE_CHANGED_EVENT, syncRoute);
     return () => {
       window.removeEventListener("popstate", syncRoute);
-      window.removeEventListener("COURSE_CHANGED_EVENT", syncRoute);
+      window.removeEventListener(COURSE_CHANGED_EVENT, syncRoute);
     };
   }, []);
 

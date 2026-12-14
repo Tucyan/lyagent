@@ -7,7 +7,7 @@ import { GradingPage } from "../../web/src/pages/GradingPage.js";
 import { GradingBatchPage } from "../../web/src/pages/GradingBatchPage.js";
 import { GradingBatchReviewPage } from "../../web/src/pages/GradingBatchReviewPage.js";
 import { GradingExportPage } from "../../web/src/pages/GradingExportPage.js";
-import { COURSE_CHANGED_EVENT } from "../../web/src/lib/course-context.js";
+import * as courseContext from "../../web/src/lib/course-context.js";
 import { useTestPage } from "../support/react-page.js";
 
 const page = useTestPage();
@@ -21,6 +21,21 @@ function deferred<T>() {
 }
 
 describe("KnowledgeLibraryPage behavioral contracts", () => {
+  it("stops reading the course route after the library is unmounted", async () => {
+    window.history.replaceState(null, "", "/knowledge");
+    vi.stubGlobal("fetch", async () => Response.json([]));
+    const readRoute = vi.spyOn(courseContext, "readCourseFromUrl");
+    try {
+      await act(async () => page.render(createElement(KnowledgeLibraryPage)));
+      await act(async () => page.render(null));
+      readRoute.mockClear();
+      window.dispatchEvent(new Event(courseContext.COURSE_CHANGED_EVENT));
+      expect(readRoute).not.toHaveBeenCalled();
+    } finally {
+      readRoute.mockRestore();
+    }
+  });
+
   it("ignores stale course responses after switching courses via route event", async () => {
     window.history.replaceState(null, "", "/knowledge?course=c1");
     const staleReleaseContent = deferred<Response>();
@@ -61,7 +76,7 @@ describe("KnowledgeLibraryPage behavioral contracts", () => {
 
     await act(async () => {
       window.history.replaceState(null, "", "/knowledge?course=c2");
-      window.dispatchEvent(new Event(COURSE_CHANGED_EVENT));
+      window.dispatchEvent(new Event(courseContext.COURSE_CHANGED_EVENT));
     });
 
     await act(async () => {

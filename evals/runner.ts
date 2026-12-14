@@ -88,10 +88,7 @@ export async function runSuite(real: boolean, refs?: Map<string, Reference>) {
         }),
       ]);
       const answer = await createPiCourseQaAgent({ ...model.agent, knowledge }).answer(question);
-      const cited = assessAnswer(answer, expected);
-      if (expected && !answer.answer.includes(doc.code)) return cited ? "answer" : "answer-and-citation";
-      if (!cited) return expected ? "citation" : "insufficient";
-      return null;
+      return assessAnswer(answer, expected, doc.code);
     });
   }
 

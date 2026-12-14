@@ -8,6 +8,8 @@ import { readConsensus } from "./review.js";
 import { profile } from "./provider.js";
 import { runSuite } from "./runner.js";
 
+const baselineVersion = "v2";
+
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -76,9 +78,9 @@ async function main() {
     console.log(JSON.stringify(pins, null, 2));
     return;
   }
-  const baseline = JSON.parse(readFileSync("evals/baselines/v1.json", "utf8"));
+  const baseline = JSON.parse(readFileSync(`evals/baselines/${baselineVersion}.json`, "utf8"));
   if (!isDeepStrictEqual(baseline.pins, pins)) {
-    console.error("评测输入与 v1 不一致。请运行 npm run eval:fingerprints 核对变更。");
+    console.error(`评测输入与 ${baselineVersion} 不一致。请运行 npm run eval:fingerprints 核对变更。`);
     process.exitCode = 2;
     return;
   }
@@ -115,7 +117,7 @@ async function main() {
     passed,
     mode,
     model: real ? profile.model : "course-replay",
-    baseline: "v1",
+    baseline: baselineVersion,
     matches,
     reference: raw ? "teacher-supplied" : "synthetic",
     reviewHash: raw ? digest(raw) : null,

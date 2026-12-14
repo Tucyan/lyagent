@@ -6,11 +6,27 @@ import { samples } from "../../evals/fixtures/course.js";
 it("requires exact citation ranges and no citations for unknown questions", () => {
   const expected = { path: "lesson.md", startLine: 2, endLine: 2 };
   const citation = { type: "knowledge" as const, ...expected };
-  const answer = { answer: "周二", insufficient: false, citations: [citation] };
-  expect(assessAnswer(answer, expected)).toBe(true);
-  expect(assessAnswer({ ...answer, citations: [] }, expected)).toBe(false);
-  expect(assessAnswer({ ...answer, citations: [citation, { ...citation, endLine: 3 }] }, expected)).toBe(false);
-  expect(assessAnswer({ ...answer, insufficient: true }, null)).toBe(false);
+  const code = "LAB-1-100";
+  const answer = { answer: code, insufficient: false, citations: [citation] };
+  expect(assessAnswer(answer, expected, code)).toBeNull();
+  expect(assessAnswer({ ...answer, citations: [] }, expected, code)).toBe("citation");
+  const extra = { ...answer, citations: [citation, { ...citation, endLine: 3 }] };
+  expect(assessAnswer(extra, expected, code)).toBe("citation");
+  expect(assessAnswer({ ...answer, insufficient: true }, null, code)).toBe("insufficient");
+});
+
+it("requires the complete archive code and rejects conflicting codes even with a valid citation", () => {
+  const expected = { path: "unit-1.md", startLine: 2, endLine: 2 };
+  const citations = [{ type: "knowledge" as const, ...expected }];
+  const check = (answer: string, refs = citations) =>
+    assessAnswer({ answer, insufficient: false, citations: refs }, expected, "LAB-1-100");
+  expect(check("LAB-1-1000")).toBe("answer");
+  expect(check("XLAB-1-100")).toBe("answer");
+  expect(check("LAB-1-100-A")).toBe("answer");
+  expect(check("LAB-1-100 或 LAB-1-101")).toBe("answer");
+  expect(check("LAB-1-1000", [])).toBe("answer-and-citation");
+  expect(check("归档编号为LAB-1-100。")).toBeNull();
+  expect(check("**LAB-1-100**")).toBeNull();
 });
 
 it("does not let good repeats hide a round that fails the 20-sample threshold", () => {
