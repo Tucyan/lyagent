@@ -3,6 +3,7 @@ import path from "node:path";
 import { strToU8, zipSync } from "fflate";
 import * as mupdf from "mupdf";
 import { describe, expect, it } from "vitest";
+import { importConversionResult } from "../../src/services/conversion-result.js";
 import { ConversionResultError } from "../../src/services/document-conversion-client.js";
 import {
   LOW_TEXT_PAGE_THRESHOLD,
@@ -89,6 +90,60 @@ describe("local-document-parsers", () => {
     expect(result.markdown.indexOf("第一页封面")).toBeLessThan(result.markdown.indexOf("第二页总结"));
     expect(result.markdown).toContain("![幻灯片附图](assets/cover.png)");
     expect(result.assets).toEqual([{ path: "assets/cover.png", bytes: PNG_BYTES }]);
+  });
+
+  it("handles encoded/case-mismatched rels targets, unsafe media names, AlternateContent dedup, and slide image labels", () => {
+    const pngTwo = new Uint8Array([...PNG_BYTES, 0x01]);
+    const pngThree = new Uint8Array([...PNG_BYTES, 0x02]);
+    const pptx = zipSync({
+      "[Content_Types].xml": strToU8("<Types/>"),
+      "ppt/presentation.xml": strToU8("<p:presentation/>"),
+      "ppt/slides/slide1.xml": strToU8(
+        [
+          "<p:sld>",
+          "<a:p><a:r><a:t>图文页</a:t></a:r></a:p>",
+          '<p:pic><p:nvPicPr><p:cNvPr id="2" name="Pic 1" descr="系统架构图 [v1]"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill></p:pic>',
+          '<mc:AlternateContent><mc:Choice><a:blip r:embed="rId1"/></mc:Choice><mc:Fallback><a:blip r:embed="rId1"/></mc:Fallback></mc:AlternateContent>',
+          '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Pic 2"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill></p:pic>',
+          '<a:blip r:embed="rId3"/>',
+          "</p:sld>",
+        ].join(""),
+      ),
+      "ppt/slides/_rels/slide1.xml.rels": strToU8(
+        [
+          "<Relationships>",
+          '<Relationship Id="rId1" Target="../media/fig%20(1)%25.png"/>',
+          '<Relationship Id="rId2" Target="../media/%E5%9B%BE#2.PNG"/>',
+          '<Relationship Id="rId3" Target="../media/Chart_3.PNG"/>',
+          "</Relationships>",
+        ].join(""),
+      ),
+      "ppt/media/fig (1)%.png": PNG_BYTES,
+      "ppt/media/图#2.PNG": pngTwo,
+      "ppt/media/chart_3.png": pngThree,
+    });
+
+    const parsed = parsePptxDocument(pptx);
+    const imported = importConversionResult({ kind: "document", ...parsed });
+    expect(imported.assets).toHaveLength(3);
+    expect(imported.markdown.match(/!\[[^\]]*\]\(assets\/[^)]+\)/g)).toHaveLength(3);
+    expect(imported.markdown).toContain("![系统架构图 v1](assets/");
+    expect(imported.markdown).toContain("![幻灯片附图 2](assets/");
+    expect(imported.markdown).toContain("![幻灯片附图 3](assets/");
+
+    const docx = zipSync({
+      "[Content_Types].xml": strToU8("<Types/>"),
+      "word/document.xml": strToU8(
+        '<w:document><w:body><w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p></w:body></w:document>',
+      ),
+      "word/_rels/document.xml.rels": strToU8(
+        '<Relationships><Relationship Id="rId1" Target="media/chart%20(1).png"/></Relationships>',
+      ),
+      "word/media/chart (1).png": PNG_BYTES,
+    });
+    const docxImported = importConversionResult({ kind: "document", ...parseDocxDocument(docx) });
+    expect(docxImported.assets).toHaveLength(1);
+    expect(docxImported.markdown).toMatch(/!\[附图\]\(assets\/[A-Za-z0-9._-]+\.png\)/);
   });
 
   it("parses the real PDF fixture page-by-page and renders valid PNG pages via MuPDF WASM", async () => {

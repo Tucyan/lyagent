@@ -27,22 +27,24 @@ class MediaCollector {
   private readonly items: ExtractedMedia[] = [];
 
   add(archivePath: string, bytes: Uint8Array): string | undefined {
-    const existing = this.byArchivePath.get(archivePath);
+    const cacheKey = archivePath.toLowerCase();
+    const existing = this.byArchivePath.get(cacheKey);
     if (existing) return existing;
     const extension = path.posix.extname(archivePath).toLowerCase();
     if (!imageExtensions.has(extension) || !isImageContent(extension, bytes)) {
       return undefined;
     }
     const rawName = path.posix.basename(archivePath);
-    const stem = path.posix.basename(rawName, path.posix.extname(rawName)) || "image";
-    let candidate = `assets/${rawName}`;
+    const rawStem = path.posix.basename(rawName, path.posix.extname(rawName));
+    const stem = rawStem.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "image";
+    let candidate = `assets/${stem}${extension}`;
     let suffix = 1;
     while (this.usedNames.has(candidate.toLowerCase())) {
       candidate = `assets/${stem}-${suffix}${extension}`;
       suffix += 1;
     }
     this.usedNames.add(candidate.toLowerCase());
-    this.byArchivePath.set(archivePath, candidate);
+    this.byArchivePath.set(cacheKey, candidate);
     this.items.push({ path: candidate, bytes });
     return candidate;
   }
@@ -77,28 +79,93 @@ function decodeUtf8(bytes: Uint8Array, label: string): string {
   }
 }
 
+function buildCaseInsensitiveIndex(
+  entries: ReadonlyMap<string, Uint8Array>,
+): Map<string, { path: string; bytes: Uint8Array }> {
+  const index = new Map<string, { path: string; bytes: Uint8Array }>();
+  for (const [entryPath, bytes] of entries) {
+    const key = entryPath.toLowerCase();
+    if (!index.has(key)) index.set(key, { path: entryPath, bytes });
+  }
+  return index;
+}
+
+function lookupArchiveEntry(
+  entries: ReadonlyMap<string, Uint8Array>,
+  index: ReadonlyMap<string, { path: string; bytes: Uint8Array }>,
+  targetPath: string,
+): { path: string; bytes: Uint8Array } | undefined {
+  const direct = entries.get(targetPath);
+  if (direct) return { path: targetPath, bytes: direct };
+  return index.get(targetPath.toLowerCase());
+}
+
+function resolveRelationshipTargets(baseDir: string, rawTarget: string): string[] {
+  let decoded = rawTarget;
+  try {
+    decoded = decodeURIComponent(rawTarget);
+  } catch {
+    decoded = rawTarget;
+  }
+  const candidates: string[] = [];
+  for (const candidate of decoded === rawTarget ? [rawTarget] : [decoded, rawTarget]) {
+    const normalized = candidate.replaceAll("\\", "/");
+    const resolved = normalized.startsWith("/")
+      ? path.posix.normalize(normalized.slice(1))
+      : path.posix.normalize(path.posix.join(baseDir, normalized));
+    if (resolved && !resolved.startsWith("..") && !resolved.split("/").includes("..")) {
+      candidates.push(resolved);
+    }
+  }
+  return candidates;
+}
+
 function parseRelationships(
-  entries: Map<string, Uint8Array>,
+  entries: ReadonlyMap<string, Uint8Array>,
+  entryIndex: ReadonlyMap<string, { path: string; bytes: Uint8Array }>,
   relsPath: string,
   baseDir: string,
 ): Map<string, string> {
-  const relsBytes = entries.get(relsPath);
+  const relsEntry = lookupArchiveEntry(entries, entryIndex, relsPath);
   const rels = new Map<string, string>();
-  if (!relsBytes) return rels;
-  const xml = decodeUtf8(relsBytes, relsPath);
+  if (!relsEntry) return rels;
+  const xml = decodeUtf8(relsEntry.bytes, relsEntry.path);
   for (const match of xml.matchAll(/<Relationship\b([^>]+?)\/?>/g)) {
     const attrs = match[1] ?? "";
-    const id = /\bId="([^"]+)"/.exec(attrs)?.[1];
-    const target = /\bTarget="([^"]+)"/.exec(attrs)?.[1];
-    const targetMode = /\bTargetMode="([^"]+)"/i.exec(attrs)?.[1];
+    const id = /\bId=(["'])([^"']+)\1/.exec(attrs)?.[2];
+    const target = /\bTarget=(["'])([^"']+)\1/.exec(attrs)?.[2];
+    const targetMode = /\bTargetMode=(["'])([^"']+)\1/i.exec(attrs)?.[2];
     if (!id || !target || targetMode?.toLowerCase() === "external") continue;
-    const normalizedTarget = target.replaceAll("\\", "/");
-    const resolved = normalizedTarget.startsWith("/")
-      ? normalizedTarget.slice(1)
-      : path.posix.normalize(path.posix.join(baseDir, normalizedTarget));
-    if (!resolved.startsWith("..")) rels.set(id, resolved);
+    for (const candidate of resolveRelationshipTargets(baseDir, decodeXmlEntities(target))) {
+      const hit = lookupArchiveEntry(entries, entryIndex, candidate);
+      if (hit) {
+        rels.set(id, hit.path);
+        break;
+      }
+    }
   }
   return rels;
+}
+
+function extractSlideImageLabels(xml: string): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const picMatch of xml.matchAll(/<p:pic\b[^>]*>([\s\S]*?)<\/p:pic>/g)) {
+    const picXml = picMatch[1] ?? "";
+    const rawDescr = /<p:cNvPr\b[^>]*\bdescr=(["'])([^"']*)\1/.exec(picXml)?.[2];
+    if (!rawDescr) continue;
+    const label = decodeXmlEntities(rawDescr)
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[[\]]/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim()
+      .slice(0, 80);
+    if (!label) continue;
+    for (const embedMatch of picXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+      const relId = embedMatch[2];
+      if (relId && !labels.has(relId)) labels.set(relId, label);
+    }
+  }
+  return labels;
 }
 
 function extractParagraphContent(
@@ -118,8 +185,8 @@ function extractParagraphContent(
   }
 
   const images: string[] = [];
-  for (const match of paragraphXml.matchAll(/r:embed="([^"]+)"/g)) {
-    const relId = match[1];
+  for (const match of paragraphXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+    const relId = match[2];
     const archivePath = relId ? rels.get(relId) : undefined;
     const assetBytes = archivePath ? entries.get(archivePath) : undefined;
     if (archivePath && assetBytes) {
@@ -162,12 +229,13 @@ function formatTableMarkdown(rows: string[][]): string[] {
  */
 export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
   const entries = unzipWithLimits(bytes);
+  const entryIndex = buildCaseInsensitiveIndex(entries);
   const documentBytes = entries.get("word/document.xml");
   if (!documentBytes) {
     throw new ConversionResultError("DOCX archive is missing word/document.xml");
   }
   const xml = decodeUtf8(documentBytes, "word/document.xml");
-  const rels = parseRelationships(entries, "word/_rels/document.xml.rels", "word");
+  const rels = parseRelationships(entries, entryIndex, "word/_rels/document.xml.rels", "word");
   const collector = new MediaCollector();
 
   const bodyMatch = /<w:body\b[^>]*>([\s\S]*?)<\/w:body>/.exec(xml);
@@ -251,6 +319,7 @@ export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
  */
 export function parsePptxDocument(bytes: Uint8Array): ImportedConversionResult {
   const entries = unzipWithLimits(bytes);
+  const entryIndex = buildCaseInsensitiveIndex(entries);
   const slideEntries = [...entries.entries()]
     .map(([archivePath, slideBytes]) => {
       const match = /^ppt\/slides\/slide(\d+)\.xml$/i.exec(archivePath);
@@ -270,7 +339,7 @@ export function parsePptxDocument(bytes: Uint8Array): ImportedConversionResult {
 
   for (const slide of slideEntries) {
     const slideName = path.posix.basename(slide.archivePath);
-    const rels = parseRelationships(entries, `ppt/slides/_rels/${slideName}.rels`, "ppt/slides");
+    const rels = parseRelationships(entries, entryIndex, `ppt/slides/_rels/${slideName}.rels`, "ppt/slides");
     const xml = decodeUtf8(slide.bytes, slide.archivePath);
     const slideLines: string[] = [`## 第 ${slide.index} 页`, ""];
     let hasSlideBody = false;
@@ -283,17 +352,26 @@ export function parsePptxDocument(bytes: Uint8Array): ImportedConversionResult {
       }
     }
 
-    for (const blipMatch of xml.matchAll(/r:embed="([^"]+)"/g)) {
-      const relId = blipMatch[1];
+    const slideLabels = extractSlideImageLabels(xml);
+    const seenSlideAssets = new Set<string>();
+    const slideImages: Array<{ path: string; label?: string }> = [];
+    for (const blipMatch of xml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+      const relId = blipMatch[2];
       const archivePath = relId ? rels.get(relId) : undefined;
       const assetBytes = archivePath ? entries.get(archivePath) : undefined;
       if (archivePath && assetBytes) {
         const assetPath = collector.add(archivePath, assetBytes);
-        if (assetPath) {
-          slideLines.push(`![幻灯片附图](${assetPath})`, "");
-          hasSlideBody = true;
+        if (assetPath && !seenSlideAssets.has(assetPath)) {
+          seenSlideAssets.add(assetPath);
+          const label = relId ? slideLabels.get(relId) : undefined;
+          slideImages.push(label ? { path: assetPath, label } : { path: assetPath });
         }
       }
+    }
+    for (const [imageIndex, image] of slideImages.entries()) {
+      const alt = image.label ?? (slideImages.length > 1 ? `幻灯片附图 ${imageIndex + 1}` : "幻灯片附图");
+      slideLines.push(`![${alt}](${image.path})`, "");
+      hasSlideBody = true;
     }
 
     if (!hasSlideBody) {
