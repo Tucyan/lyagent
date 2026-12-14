@@ -331,13 +331,15 @@ describe("AnnotatedSubmissionViewer and StudentQaPage regressions", () => {
       page.render(
         createElement(RichMarkdown, {
           cjkStrong: true,
-          children: `正文引用 ![架构图](#slide-${slideKey})\n\n![残缺引用](#slide-123.png)`,
+          children: `正文引用 ![架构图](#slide-${slideKey})\n\n![残缺引用](#slide-123.png)\n\n![空图]()\n\n![非法协议](javascript:alert(1))`,
         }),
       ),
     );
     expect(page.container.querySelector("img")).toBeNull();
     expect(page.container.textContent).toContain("[附图：架构图]");
     expect(page.container.textContent).toContain("[附图不可用：残缺引用]");
+    expect(page.container.textContent).toContain("[附图不可用：空图]");
+    expect(page.container.textContent).toContain("[附图不可用：非法协议]");
 
     const studentCss = readFileSync(path.resolve("web-student/src/student.css"), "utf8");
     expect(studentCss).toMatch(/\.st-reader-prose\s+img\s*\{[^}]*max-width:\s*100%/s);

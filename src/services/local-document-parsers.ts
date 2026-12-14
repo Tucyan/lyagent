@@ -153,12 +153,12 @@ function extractSlideImageLabels(xml: string): Map<string, string> {
     const picXml = picMatch[1] ?? "";
     const rawDescr = /<p:cNvPr\b[^>]*\bdescr=(["'])([^"']*)\1/.exec(picXml)?.[2];
     if (!rawDescr) continue;
-    const label = decodeXmlEntities(rawDescr)
+    const cleaned = decodeXmlEntities(rawDescr)
       .replace(/[\r\n\t]+/g, " ")
-      .replace(/[[\]]/g, "")
+      .replace(/[[\]\\]/g, "")
       .replace(/\s{2,}/g, " ")
-      .trim()
-      .slice(0, 80);
+      .trim();
+    const label = Array.from(cleaned).slice(0, 80).join("").trim();
     if (!label) continue;
     for (const embedMatch of picXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
       const relId = embedMatch[2];
@@ -166,6 +166,37 @@ function extractSlideImageLabels(xml: string): Map<string, string> {
     }
   }
   return labels;
+}
+
+function hasSupportedEmbeddedImage(
+  xmlFragment: string,
+  rels: Map<string, string>,
+  entries: Map<string, Uint8Array>,
+): boolean {
+  for (const match of xmlFragment.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+    const relId = match[2];
+    const archivePath = relId ? rels.get(relId) : undefined;
+    const assetBytes = archivePath ? entries.get(archivePath) : undefined;
+    if (!archivePath || !assetBytes) continue;
+    const extension = path.posix.extname(archivePath).toLowerCase();
+    if (imageExtensions.has(extension) && isImageContent(extension, assetBytes)) return true;
+  }
+  return false;
+}
+
+function stripRedundantFallbacks(
+  xml: string,
+  rels: Map<string, string>,
+  entries: Map<string, Uint8Array>,
+): string {
+  return xml.replace(
+    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
+    (whole, inner: string) => {
+      const choice = /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1];
+      if (choice && hasSupportedEmbeddedImage(choice, rels, entries)) return choice;
+      return whole;
+    },
+  );
 }
 
 function extractParagraphContent(
@@ -185,13 +216,18 @@ function extractParagraphContent(
   }
 
   const images: string[] = [];
-  for (const match of paragraphXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+  const seenImages = new Set<string>();
+  const imageXml = stripRedundantFallbacks(paragraphXml, rels, entries);
+  for (const match of imageXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
     const relId = match[2];
     const archivePath = relId ? rels.get(relId) : undefined;
     const assetBytes = archivePath ? entries.get(archivePath) : undefined;
     if (archivePath && assetBytes) {
       const assetPath = collector.add(archivePath, assetBytes);
-      if (assetPath) images.push(assetPath);
+      if (assetPath && !seenImages.has(assetPath)) {
+        seenImages.add(assetPath);
+        images.push(assetPath);
+      }
     }
   }
 
@@ -230,11 +266,11 @@ function formatTableMarkdown(rows: string[][]): string[] {
 export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
   const entries = unzipWithLimits(bytes);
   const entryIndex = buildCaseInsensitiveIndex(entries);
-  const documentBytes = entries.get("word/document.xml");
-  if (!documentBytes) {
+  const documentEntry = lookupArchiveEntry(entries, entryIndex, "word/document.xml");
+  if (!documentEntry) {
     throw new ConversionResultError("DOCX archive is missing word/document.xml");
   }
-  const xml = decodeUtf8(documentBytes, "word/document.xml");
+  const xml = decodeUtf8(documentEntry.bytes, documentEntry.path);
   const rels = parseRelationships(entries, entryIndex, "word/_rels/document.xml.rels", "word");
   const collector = new MediaCollector();
 
@@ -297,7 +333,7 @@ export function parseDocxDocument(bytes: Uint8Array): ImportedConversionResult {
   // Fallback: collect unreferenced word/media/* images if body produced nothing
   if (lines.length === 0) {
     for (const [archivePath, assetBytes] of entries) {
-      if (!archivePath.startsWith("word/media/")) continue;
+      if (!archivePath.toLowerCase().startsWith("word/media/")) continue;
       const assetPath = collector.add(archivePath, assetBytes);
       if (assetPath) lines.push(`![附图](${assetPath})`, "");
     }
@@ -355,7 +391,8 @@ export function parsePptxDocument(bytes: Uint8Array): ImportedConversionResult {
     const slideLabels = extractSlideImageLabels(xml);
     const seenSlideAssets = new Set<string>();
     const slideImages: Array<{ path: string; label?: string }> = [];
-    for (const blipMatch of xml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
+    const imageXml = stripRedundantFallbacks(xml, rels, entries);
+    for (const blipMatch of imageXml.matchAll(/r:embed=(["'])([^"']+)\1/g)) {
       const relId = blipMatch[2];
       const archivePath = relId ? rels.get(relId) : undefined;
       const assetBytes = archivePath ? entries.get(archivePath) : undefined;

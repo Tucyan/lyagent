@@ -132,4 +132,19 @@ it("summarizes slide images in draft markdown and flags image-only or low-text P
   );
   expect(richText.slideImageCount).toBe(1);
   expect(richText.lowText).toBe(false);
+
+  const titledAndAngled = summarizeSlideImageDraft(
+    `## 第 1 页\n\n![带标题](#slide-${key} "说明文字")\n\n![尖括号]( <#slide-${key}> )\n`,
+  );
+  expect(titledAndAngled.slideImageCount).toBe(2);
+  expect(titledAndAngled.textChars).toBe(0);
+  expect(titledAndAngled.lowText).toBe(true);
+
+  const twentySlideDeck = [
+    "## 第 1 页\n\n计算机操作系统导论课程讲义：主讲教师张教授，秋季学期第一周课堂展示材料，欢迎同学预习并参与课堂讨论。",
+    ...Array.from({ length: 19 }, (_, idx) => `## 第 ${idx + 2} 页\n\n![幻灯片附图](#slide-${key})`),
+  ].join("\n\n");
+  const deckSummary = summarizeSlideImageDraft(twentySlideDeck);
+  expect(deckSummary.slideImageCount).toBe(19);
+  expect(deckSummary.lowText).toBe(true);
 });

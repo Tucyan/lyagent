@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { KnowledgeMarkdown } from "./KnowledgeMarkdown.js";
 import { previewRepeatsTitle, summarizeSlideImageDraft } from "../../pages/knowledge-library-model.js";
 import { KnowledgeDocumentTree } from "./KnowledgeDocumentTree";
@@ -80,7 +80,10 @@ export function KnowledgeDraftWorkspace({
     ? releases.find((release) => release.id === currentImport.baseReleaseId)?.versionLabel ?? "历史版本"
     : undefined;
   const draftTitle = draft.tree.find((entry) => entry.path === draftPath)?.title;
-  const slideImageNotice = draftPath ? summarizeSlideImageDraft(draftContent) : undefined;
+  const slideImageNotice = useMemo(
+    () => (draftPath ? summarizeSlideImageDraft(draftContent) : undefined),
+    [draftPath, draftContent],
+  );
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -278,7 +281,7 @@ export function KnowledgeDraftWorkspace({
             >
               {slideImageNotice.lowText
                 ? `本篇含 ${slideImageNotice.slideImageCount} 张幻灯片附图且正文文字较少：课程答疑与学生端不读取图片内容，请将图中关键要点补写进正文后再发布。`
-                : `本篇含 ${slideImageNotice.slideImageCount} 张幻灯片附图（点击预览图可放大）：图片仅供教师核对，答疑与学生端不传输图片字节，如需用于答疑请将图中要点写入正文。`}
+                : `本篇含 ${slideImageNotice.slideImageCount} 张幻灯片附图${viewMode === "edit" ? "" : "（点击预览图可放大）"}：图片仅供教师核对，答疑与学生端不传输图片字节，如需用于答疑请将图中要点写入正文。`}
             </p>
           )}
 

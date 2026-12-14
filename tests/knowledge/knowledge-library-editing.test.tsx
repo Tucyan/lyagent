@@ -243,25 +243,44 @@ it("handles truncated slide refs, image 404 fallback, and click-to-zoom lightbox
 
   await enter(editor, `![系统架构图](#slide-${key})`);
   const img = page.container.querySelector<HTMLImageElement>("img")!;
+  const trigger = img.closest("button")!;
   expect(img.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
 
   await act(async () => {
-    img.closest("button")!.click();
+    trigger.focus();
+    trigger.click();
   });
   const dialog = document.body.querySelector('[role="dialog"][aria-label="图片放大预览"]');
   expect(dialog).not.toBeNull();
   expect(dialog?.querySelector("img")?.getAttribute("src")).toBe(`${courseUrl}/slide-images/${key}`);
+  expect(document.activeElement).toBe(dialog?.querySelector('button[aria-label="关闭大图预览"]'));
 
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   });
   expect(document.body.querySelector('[role="dialog"][aria-label="图片放大预览"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 
   await act(async () => {
     img.dispatchEvent(new Event("error"));
   });
   expect(page.container.querySelector("img")).toBeNull();
-  expect(page.container.textContent).toContain("图片未找到");
+  expect(page.container.textContent).toContain("PPTX 插图仅在原导入课程中可用");
+
+  // External image error should not mention PPTX slide image scope
+  await enter(editor, "![外链图](https://example.com/missing.png)");
+  const externalImg = page.container.querySelector<HTMLImageElement>("img")!;
+  await act(async () => {
+    externalImg.dispatchEvent(new Event("error"));
+  });
+  expect(page.container.textContent).toContain("图片加载失败（外链图）");
+  expect(page.container.textContent).not.toContain("PPTX 插图");
+
+  // Linked image should not wrap a <button> inside <a>
+  await enter(editor, `[![链接图](#slide-${key})](#details)`);
+  const linkImg = page.container.querySelector<HTMLImageElement>('a[href="#details"] img');
+  expect(linkImg).not.toBeNull();
+  expect(linkImg?.closest("button")).toBeNull();
 });
 
 it("warns teachers in draft workspace when a PPTX draft has slide images with little body text", async () => {
@@ -282,6 +301,11 @@ it("warns teachers in draft workspace when a PPTX draft has slide images with li
   expect(page.container.querySelector(".kl-slide-draft-hint.is-warning")).toBeNull();
   const info = page.container.querySelector(".kl-slide-draft-hint");
   expect(info?.textContent).toContain("点击预览图可放大");
+
+  // Source-only mode hides the click-to-zoom preview hint
+  const sourceOnlyBtn = [...page.container.querySelectorAll("button")].find((btn) => btn.textContent === "仅源码")!;
+  await act(async () => sourceOnlyBtn.click());
+  expect(page.container.querySelector(".kl-slide-draft-hint")?.textContent).not.toContain("点击预览图可放大");
 });
 
 it("shows 3-step onboarding for an empty course with converter status", async () => {

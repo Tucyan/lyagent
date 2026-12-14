@@ -146,6 +146,80 @@ describe("local-document-parsers", () => {
     expect(docxImported.markdown).toMatch(/!\[附图\]\(assets\/[A-Za-z0-9._-]+\.png\)/);
   });
 
+  it("strips backslashes and preserves surrogate pairs in PPTX descr, and deduplicates DOCX AlternateContent with case-insensitive paths", () => {
+    const pngTwo = new Uint8Array([...PNG_BYTES, 0x03]);
+    const pngThree = new Uint8Array([...PNG_BYTES, 0x04]);
+    const longEmoji = "😀".repeat(85);
+    const pptx = zipSync({
+      "[Content_Types].xml": strToU8("<Types/>"),
+      "ppt/presentation.xml": strToU8("<p:presentation/>"),
+      "ppt/slides/slide1.xml": strToU8(
+        [
+          "<p:sld>",
+          '<p:pic><p:nvPicPr><p:cNvPr id="2" name="P1" descr="目录\\"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill></p:pic>',
+          `<p:pic><p:nvPicPr><p:cNvPr id="3" name="P2" descr="${longEmoji}"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill></p:pic>`,
+          "</p:sld>",
+        ].join(""),
+      ),
+      "ppt/slides/_rels/slide1.xml.rels": strToU8(
+        [
+          "<Relationships>",
+          '<Relationship Id="rId1" Target="../media/a.png"/>',
+          '<Relationship Id="rId2" Target="../media/b.png"/>',
+          "</Relationships>",
+        ].join(""),
+      ),
+      "ppt/media/a.png": PNG_BYTES,
+      "ppt/media/b.png": pngTwo,
+    });
+
+    const pptxRes = parsePptxDocument(pptx);
+    expect(pptxRes.markdown).toContain("![目录](assets/a.png)");
+    expect(pptxRes.markdown).not.toContain("\\]");
+    const altMatch = /!\[([^\]]+)\]\(assets\/b\.png\)/.exec(pptxRes.markdown);
+    expect(altMatch).not.toBeNull();
+    expect(altMatch![1]).toBe("😀".repeat(80));
+
+    // DOCX: AlternateContent with Choice PNG + Fallback PNG (keep Choice only) and Choice SVG + Fallback PNG (keep Fallback)
+    const docx = zipSync({
+      "[Content_Types].xml": strToU8("<Types/>"),
+      "Word/Document.xml": strToU8(
+        [
+          "<w:document><w:body><w:p>",
+          '<mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed="rId1"/></w:drawing></mc:Choice><mc:Fallback><w:drawing><a:blip r:embed="rId2"/></w:drawing></mc:Fallback></mc:AlternateContent>',
+          '<mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed="rId3"/></w:drawing></mc:Choice><mc:Fallback><w:drawing><a:blip r:embed="rId4"/></w:drawing></mc:Fallback></mc:AlternateContent>',
+          "</w:p></w:body></w:document>",
+        ].join(""),
+      ),
+      "word/_rels/document.xml.rels": strToU8(
+        [
+          "<Relationships>",
+          '<Relationship Id="rId1" Target="media/choice.png"/>',
+          '<Relationship Id="rId2" Target="media/fallback-dup.png"/>',
+          '<Relationship Id="rId3" Target="media/vector.svg"/>',
+          '<Relationship Id="rId4" Target="media/fallback-needed.png"/>',
+          "</Relationships>",
+        ].join(""),
+      ),
+      "word/media/choice.png": PNG_BYTES,
+      "word/media/fallback-dup.png": pngTwo,
+      "word/media/vector.svg": strToU8("<svg/>"),
+      "word/media/fallback-needed.png": pngThree,
+    });
+
+    const docxRes = parseDocxDocument(docx);
+    expect(docxRes.assets.map((asset) => asset.path)).toEqual(["assets/choice.png", "assets/fallback-needed.png"]);
+    expect(docxRes.markdown.match(/!\[附图\]\(assets\/[^)]+\)/g)).toHaveLength(2);
+
+    // DOCX fallback media scan with uppercase Word/Media/
+    const docxMediaOnly = zipSync({
+      "[Content_Types].xml": strToU8("<Types/>"),
+      "Word/Document.xml": strToU8("<w:document><w:body/></w:document>"),
+      "Word/Media/Cover.PNG": PNG_BYTES,
+    });
+    expect(parseDocxDocument(docxMediaOnly).assets).toHaveLength(1);
+  });
+
   it("parses the real PDF fixture page-by-page and renders valid PNG pages via MuPDF WASM", async () => {
     const bytes = new Uint8Array(await readFile(path.join(FIXTURE_DIR, "20260001_张晓明_生成式AI生活助手报告.pdf")));
     const result = parsePdfDocument(bytes);

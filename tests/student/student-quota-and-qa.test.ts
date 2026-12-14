@@ -313,6 +313,13 @@ describe("Student QuotaService & QA Server API", () => {
       expect(assetRes.statusCode).toBe(200);
       expect(assetRes.headers["content-type"]).toContain("image/png");
       expect(assetRes.headers["x-content-type-options"]).toBe("nosniff");
+
+      const svgRes = await server.app.inject({
+        url: `${base}/releases/${session.releaseId}/assets/assets/icon.svg`,
+        headers,
+      });
+      expect(svgRes.statusCode).toBe(403);
+      expect(svgRes.json()).toMatchObject({ code: "UNSUPPORTED_ASSET" });
     } finally { await server.close(); }
   });
 });
