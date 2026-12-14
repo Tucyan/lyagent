@@ -7,6 +7,7 @@ import {
   previewRepeatsTitle,
   resolveDefaultImportStrategy,
   resolveInitialKnowledgeView,
+  summarizeSlideImageDraft,
   validateDraftRenameFilename,
 } from "../../web/src/pages/knowledge-library-model.js";
 
@@ -111,4 +112,24 @@ it("validates draft rename filenames for empty, path-like, and non-markdown name
   expect(validateDraftRenameFilename("lecture-01.txt")).toContain(".md");
   expect(validateDraftRenameFilename(".md")).toContain(".md");
   expect(validateDraftRenameFilename(".markdown")).toContain(".md");
+});
+
+it("summarizes slide images in draft markdown and flags image-only or low-text PPTX drafts", () => {
+  const key = "e".repeat(64) + ".png";
+  expect(summarizeSlideImageDraft("# 普通讲义\n\n纯文字正文内容")).toEqual({
+    slideImageCount: 0,
+    textChars: 11,
+    lowText: false,
+  });
+
+  const imageOnly = summarizeSlideImageDraft(`## 第 1 页\n\n![幻灯片附图](#slide-${key})\n\n## 第 2 页\n\n![幻灯片附图 2](#slide-${key})\n`);
+  expect(imageOnly.slideImageCount).toBe(2);
+  expect(imageOnly.textChars).toBe(0);
+  expect(imageOnly.lowText).toBe(true);
+
+  const richText = summarizeSlideImageDraft(
+    `## 第 1 页\n\n本节课系统介绍操作系统进程调度、内存分页、文件系统与死锁避免等核心知识点，并结合课后实验说明评分标准。\n\n![系统架构图](#slide-${key})\n`,
+  );
+  expect(richText.slideImageCount).toBe(1);
+  expect(richText.lowText).toBe(false);
 });

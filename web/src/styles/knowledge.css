@@ -1061,6 +1061,22 @@
   font-weight: 600;
 }
 
+.kl-slide-draft-hint {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.kl-slide-draft-hint.is-warning {
+  background: var(--color-warning-bg, #fff7ed);
+  border-bottom-color: var(--color-warning-border, #fed7aa);
+  color: var(--color-warning-text, #9a3412);
+}
+
 .kl-slide-image-trigger {
   display: inline-block;
   max-width: 100%;

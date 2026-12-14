@@ -264,6 +264,26 @@ it("handles truncated slide refs, image 404 fallback, and click-to-zoom lightbox
   expect(page.container.textContent).toContain("图片未找到");
 });
 
+it("warns teachers in draft workspace when a PPTX draft has slide images with little body text", async () => {
+  await mountDraftWorkspace();
+  const key = "f".repeat(64) + ".png";
+  const editor = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 源文"]')!;
+
+  await enter(editor, `## 第 1 页\n\n![幻灯片附图](#slide-${key})`);
+  const warning = page.container.querySelector(".kl-slide-draft-hint.is-warning");
+  expect(warning).not.toBeNull();
+  expect(warning?.textContent).toContain("正文文字较少");
+  expect(warning?.textContent).toContain("补写进正文");
+
+  await enter(
+    editor,
+    `## 第 1 页\n\n本节课重点讲解操作系统进程状态转换、时间片轮转调度、页表映射与虚拟内存机制，并通过课堂实例分析各策略权衡。\n\n![幻灯片附图](#slide-${key})`,
+  );
+  expect(page.container.querySelector(".kl-slide-draft-hint.is-warning")).toBeNull();
+  const info = page.container.querySelector(".kl-slide-draft-hint");
+  expect(info?.textContent).toContain("点击预览图可放大");
+});
+
 it("shows 3-step onboarding for an empty course with converter status", async () => {
   window.history.replaceState(null, "", "/knowledge?course=course-one");
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {

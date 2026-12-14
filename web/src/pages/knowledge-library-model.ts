@@ -102,6 +102,27 @@ export function normalizeKnowledgePath(rawPath: string): string {
 export const materialAccept = ".md,.markdown,.txt,.docx,.pdf,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation";
 export const binaryMaterial = /\.(?:docx|pptx|pdf)$/i;
 
+const SLIDE_IMAGE_MARKDOWN = /!\[[^\]]*\]\(#slide-[a-f0-9]{64}\.(?:png|jpe?g|gif|webp)\)/g;
+
+export function summarizeSlideImageDraft(markdown: string): {
+  slideImageCount: number;
+  textChars: number;
+  lowText: boolean;
+} {
+  const slideImageCount = markdown.match(SLIDE_IMAGE_MARKDOWN)?.length ?? 0;
+  const textOnly = markdown
+    .replace(SLIDE_IMAGE_MARKDOWN, "")
+    .replace(/^ {0,3}##\s+第\s+\d+\s+页\s*$/gm, "")
+    .replace(/（本页无文本内容）/g, "")
+    .replace(/^ {0,3}#{1,6}\s+/gm, "");
+  const textChars = textOnly.replace(/\s+/g, "").length;
+  return {
+    slideImageCount,
+    textChars,
+    lowText: slideImageCount > 0 && textChars < 40,
+  };
+}
+
 export function expectedConvertedPath(rawPath: string): string {
   const normalized = normalizeKnowledgePath(rawPath);
   const extMatch = /\.[^./]+$/.exec(normalized);
