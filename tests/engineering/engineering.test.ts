@@ -12,10 +12,13 @@ it("keeps local and CI verification on the same offline gates", () => {
     "test:e2e",
     "docs:check",
     "verify",
+    "eval:offline",
   ]) {
     expect(scripts[command], command).toBeTruthy();
   }
   expect(scripts.verify).toMatch(/npm run check && npm run build && npm run test:e2e/);
+  expect(scripts.verify).toContain("npm run eval:offline");
+  expect(scripts.verify).not.toContain("eval:real");
   expect(scripts.check).toContain("npm test -- --run");
   expect(scripts["test:integration"]).toContain("grading-recovery");
   expect(scripts["test:integration"]).toContain("student-quota");

@@ -17,7 +17,8 @@ npm test -- --run tests/knowledge/knowledge-release.test.ts
 | `npm run docs:check` | [文档检查](#文档检查) |
 | `npm run lint` | ESLint 和 [架构检查](architecture.md#依赖方向)，含两端 CSS |
 | `npm run format:check` | Prettier 检查本轮工具脚本、端到端测试与工程测试，文件范围见 [package.json](../package.json) |
-| `npm run verify` | 环境检查、完整检查、构建和浏览器回归，任一失败即停止 |
+| `npm run eval:offline` | [AI 质量基线](#ai-质量基线)的确定性回放 |
+| `npm run verify` | 环境、完整检查、构建、浏览器回归和离线评测，任一失败即停止 |
 
 每次交付至少运行以下两条命令，分别核对退出码。
 
@@ -127,6 +128,28 @@ Windows 链接样例无法创建时只跳过对应场景，记录错误码和原
 - [首页](../tests/ui/dashboard-api.test.ts)用临时工作区验证计数、待复核入口和异常课程隔离。[静态资源](../tests/ui/web-assets.test.ts)覆盖直接访问及嵌套资源。其他页面按[前端开发](frontend.md#教师页面与状态)核对。
 - [单份复核](../tests/grading/ui/grading-result-preview.test.tsx)和[批次复核](../tests/grading/ui/grading-batch-review-page.test.tsx)检查全屏、证据定位、保存中保护及切换学生。再测[导出页](../tests/grading/ui/grading-export-page.test.tsx)筛选、预览、勾选和返回。
 - [批次验收服务](../scripts/acceptance/run-batch-grading-acceptance-server.ts)使用确定性替身。浏览器上传至少 30 份合成报告，验证并发 4、暂停恢复、切换两名学生、狭窄窗口滚动及 CSV 下载。发布包另按[实机用例](../docs/acceptance/windows-release-frontend-state-sync.md)执行。
+
+## AI 质量基线
+
+在仓库根目录执行 `npm run eval:offline`。该命令始终使用 Pi 的本地回放模型，不需要密钥。Windows 的 `npm run verify` 包含这项检查。[执行器](../evals/runner.ts)在合成的只读知识快照上答疑，在临时工作区创建设计草稿、冻结独立的评分标准、锁定提交并批改。每次批改创建新会话，只评估自动确认资格，不生成正式成绩。
+
+| 项目 | 样本与判断 |
+|---|---|
+| 答疑 | [3 门课各 20 篇](../evals/fixtures/course.ts)，核对搜索顺序、30 道题的归档编号和全部引用的路径及起止行。另 10 道资料不足题必须标记不足且无引用。 |
+| 评分表 | 检查加分制 2.0 的设计草稿、两个指定评分项、各项上限、步长、证据要求和程序校验结果。 |
+| 批改 | 20 份合成观察报告各跑三次。[指标](../evals/metrics.ts)按百分制统计绝对误差、超过 10 分比例、逐项落在共识区间内的比例及同份最大分差。每轮独立应用[产品门槛](../plan.md#统一可量化验收门槛)，缺失结果不能通过。 |
+| 解析 | [DOCX、PPTX、PDF](../evals/fixtures/formats.ts)包含相同的两行标记，检查顺序、重复和遗漏。 |
+
+自动确认误判率的分母为具备自动确认资格的次数。标记必须复核、任一项超出允许区间或总分绝对误差超过 10 分时，具备资格即记一次误判。本版工程检查要求误判为零。没有符合资格的记录时，率为 `null`。单份耗时从会话创建到评分结果核验，P50/P95 使用最近秩。费用按 SDK 返回的美元估算累计，缺失时为 `null`。外部调用按模型流请求计数，回放次数另计。
+
+[v1 基线](../evals/baselines/v1.json)锁定合成资料、Agent 与工具源码、评测器、依赖锁文件和模型配置。SHA-256 计算前统一换行。变更后先用 `npm run eval:fingerprints` 核对差异，评审新版本并保留旧基线。离线结果必须匹配预期，耗时不参与精确比较。每次运行的本地 `evals/reports/` JSON 含环境、Git 与源码版本、逐题状态、用量、分数偏差和失败编号。退出码 1 表示未达标，2 表示无法启动或完成评测。报告不写入密钥、原始回答、作业正文或教师身份。
+
+### 教师共识与真实评测
+
+1. 首次执行 `npm run eval:review`，生成 `evals/private/packet.json` 和 `template.json`，同名文件不会覆盖。两位教师用独立副本盲评，之后汇总为同目录的 `consensus.json`，保留样本指纹。
+2. [共识校验](../evals/review.ts)要求两个不同的匿名编号（如 T01 和 T02）。每份按方法设计、结果讨论的顺序填写两名教师独立分 `a`、`b` 和最终共识分 `scores`，每项为 0 到 5 的整数。两项允许范围 `ranges` 均含端点且须包含共识分。`review` 表示必须人工复核。教师负责确认独立评分和共识过程。
+3. 真实评测会将合成材料发给外部模型并产生费用。只在授权后为单独进程设置 `RUN_REAL_AI=1` 和 `DEEPSEEK_API_KEY`，执行 `npm run eval:real -- --reviewed`。省略 `--reviewed` 时只比较合成参考值。教师记录不传给模型。每轮使用[固定配置](../evals/provider.ts)，完整运行含 101 个 Agent 任务，每个任务可能多次请求。不要在全局环境开启真实调用。
+4. 教师按报告的 `failures` 和 `grading.deviations` 对照样本复核。报告保留 `acceptance: pending`。回放只验证工程链路，真实模型质量、10 份预算校准和 120 份正式批量验收另行记录。
 
 ## 真实模型与用户验收
 

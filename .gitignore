@@ -17,6 +17,8 @@ progress.md
 !/workspace/**/.gitkeep
 /playwright-report/
 /test-results/
+/evals/private/
+/evals/reports/
 /blob-report/
 /workspace-m5-acceptance/
 backups/

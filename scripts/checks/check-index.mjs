@@ -26,6 +26,7 @@ function isPrivate(entry) {
     return !filename.endsWith("/.gitkeep") || mode !== "100644" || !placeholderBlobs.has(hash);
   }
   return (
+    /^evals\/(?:private|reports)\//.test(filename) ||
     /^(?:workspace-m5-acceptance|backups|release|playwright-report|test-results|blob-report)\//.test(filename) ||
     /(?:^|\/)\.env(?:\.(?!example$).*)?$/.test(filename) ||
     /\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?$|\.(?:pfx|p12|key)$/.test(filename)

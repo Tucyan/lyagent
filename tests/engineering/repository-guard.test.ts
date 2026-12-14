@@ -14,6 +14,8 @@ it("ignores runtime files even in new Workspace directories, keeping only placeh
     "workspace/logs/rotated.log.1",
     "playwright-report/index.html",
     "test-results/run/trace.zip",
+    "evals/reports/offline.json",
+    "evals/private/consensus.json",
     "release/candidate.zip",
     "tests/fixtures/batch-grading/generated/report.md",
     "tmp/batch-10/example.md",

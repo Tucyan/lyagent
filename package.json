@@ -27,12 +27,16 @@
     "test:integration": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/knowledge/knowledge-release.test.ts tests/qa/course-qa-api.test.ts tests/grading/api/ tests/grading/services/grading-recovery.test.ts tests/grading/services/grading-batch-acceptance.test.ts tests/student/student-auth-and-accounts.test.ts tests/student/student-quota-and-qa.test.ts tests/student/student-knowledge-sync.test.ts",
     "test:e2e": "node scripts/node.mjs node_modules/@playwright/test/cli.js test",
     "docs:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/documentation.test.ts",
-    "lint": "eslint src web/src web-student/src tests scripts e2e playwright.config.ts && npm run architecture:check",
+    "lint": "eslint src web/src web-student/src tests scripts evals/*.ts evals/fixtures/*.ts e2e playwright.config.ts && npm run architecture:check",
     "architecture:check": "node scripts/node.mjs node_modules/vitest/vitest.mjs --run tests/engineering/architecture.test.ts",
-    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/checks/check-index.mjs scripts/checks/architecture.ts scripts/dev/dev-*.ts scripts/dev/env-check.ts scripts/dev/generate-config-example.ts scripts/acceptance/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/engineering/architecture.test.ts tests/engineering/engineering.test.ts tests/engineering/repository-guard.test.ts tests/engineering/dev-environment.test.ts scripts/build/build-info.mjs scripts/acceptance/benchmark.mjs tests/engineering/phase-three.test.ts tests/engineering/schema-migrations.test.ts tests/grading/ui/grading-conversation.test.tsx",
-    "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e",
+    "format:check": "prettier --check eslint.config.mjs scripts/node.mjs scripts/checks/check-index.mjs scripts/checks/architecture.ts scripts/dev/dev-*.ts scripts/dev/env-check.ts scripts/dev/generate-config-example.ts scripts/acceptance/run-batch-grading-acceptance-server.ts playwright.config.ts e2e tests/engineering/architecture.test.ts tests/engineering/engineering.test.ts tests/engineering/repository-guard.test.ts tests/engineering/dev-environment.test.ts scripts/build/build-info.mjs scripts/acceptance/benchmark.mjs tests/engineering/phase-three.test.ts tests/engineering/schema-migrations.test.ts tests/grading/ui/grading-conversation.test.tsx evals/*.ts evals/fixtures/*.ts evals/baselines/*.json tests/engineering/evaluation.test.ts",
+    "verify": "npm run env:check && npm run check && npm run build && npm run test:e2e && npm run eval:offline",
     "build:info": "node scripts/node.mjs scripts/build/build-info.mjs",
-    "benchmark": "node scripts/node.mjs --import tsx scripts/acceptance/benchmark.mjs"
+    "benchmark": "node scripts/node.mjs --import tsx scripts/acceptance/benchmark.mjs",
+    "eval:offline": "node scripts/node.mjs --import tsx evals/run.ts offline",
+    "eval:real": "node scripts/node.mjs --import tsx evals/run.ts real",
+    "eval:review": "node scripts/node.mjs --import tsx evals/run.ts review",
+    "eval:fingerprints": "node scripts/node.mjs --import tsx evals/run.ts fingerprints"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.83.0",
