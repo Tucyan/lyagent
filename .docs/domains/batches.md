@@ -29,7 +29,7 @@ needs_review → completed          正式确认
 needs_review | failed → pending   受限重试
 ```
 
-- 排队任务实际开始时才领取，领取递增尝试号。每项最多尝试三次，教师回答和重试共用上限。等待教师、待复核和失败均不占并发槽。
+- 排队任务实际开始时才领取，领取递增尝试号。每项初始有一次运行和两次失败重试机会。每次有效教师回答只追加一次续跑机会，重复回答不会重复追加。暂停期间回答后仍须恢复批次。等待教师、待复核和失败均不占并发槽。见[并发回归](../../tests/grading/services/grading-concurrency.test.ts)和[旧任务恢复](../../tests/grading/services/grading-state-machine.test.ts)。
 - 领取后续租。写快照、报告失败和提交终态都受租约拥有者及尝试号约束。旧执行不能覆盖后来尝试的文件或状态。
 - 暂停只阻止新领取。运行中或暂停的批次在没有 `pending` 和 `running` 后可进入 `completed`，此时仍可能有待教师回答、待复核或失败项。
 - 列表确认携带选中时的草稿版本，仅允许明确标记 `requiresReview: false` 的项。版本变化、已确认或需个别复核的项单独跳过。详情中的分数、置信度和复核原因读取当前会话结果。确认或修改后用 `syncSessionResult` 同步状态和计数。

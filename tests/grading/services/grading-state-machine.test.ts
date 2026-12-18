@@ -198,6 +198,31 @@ describe("GradingBatchService state machine", () => {
     service.close();
   });
 
+  it("resumes a legacy waiting job at 3/3 after reopening without granting another technical retry", async () => {
+    const { service, root } = await setup();
+    const batch = await service.createBatch({ title: "旧批次", assignmentId: "assignment-1", rubricVersion: 1, concurrency: 1, sessionIds: ["session-1"] });
+    const job = (await service.getBatch(batch.id)).jobs[0]!;
+    service.close();
+    const db = new Database(path.join(root, "grading.sqlite"));
+    db.prepare("UPDATE grading_batch_jobs SET status = 'waiting_for_teacher', attempt_count = 3, question = '继续？' WHERE id = ?").run(job.id);
+    db.prepare("UPDATE grading_batches SET status = 'completed' WHERE id = ?").run(batch.id);
+    db.close();
+    const reopened = new GradingBatchService(root, {
+      getSession: async () => sessions(1)[0]!,
+      execute: async () => ({ status: "failed", errorCode: "MODEL_UNAVAILABLE" }),
+      readResult: async () => undefined,
+    });
+    try {
+      await reopened.recover();
+      await reopened.answerQuestion(job.id, "继续");
+      await reopened.waitForIdle(batch.id);
+      expect(await reopened.getJob(job.id)).toMatchObject({ status: "failed", attemptCount: 4, maxAttempts: 4 });
+      await expect(reopened.retryJob(job.id)).rejects.toThrow(/retry limit/i);
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("allows only failed jobs below the three-attempt limit to retry", async () => {
     const { service } = await setup();
     const batch = await service.createBatch({

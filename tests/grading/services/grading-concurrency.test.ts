@@ -6,9 +6,9 @@ import { GradingBatchService, type BatchSessionSummary } from "../../../src/serv
 
 const tempDir = useTempDirs();
 
-async function fixture(execute: ConstructorParameters<typeof GradingBatchService>[1]["execute"]) {
+async function fixture(execute: ConstructorParameters<typeof GradingBatchService>[1]["execute"], count = 30) {
   const root = await tempDir("grading-batch-concurrency-");
-  const members: BatchSessionSummary[] = Array.from({ length: 30 }, (_, index) => ({
+  const members: BatchSessionSummary[] = Array.from({ length: count }, (_, index) => ({
     id: `session-${index + 1}`,
     assignmentId: "assignment-1",
     rubricVersion: 1,
@@ -44,6 +44,59 @@ async function fixture(execute: ConstructorParameters<typeof GradingBatchService
 }
 
 describe("GradingBatchService scheduling", () => {
+  it("schedules a teacher reply received while the previous attempt is still updating the summary", async () => {
+    let calls = 0;
+    const { service, batch } = await fixture(async () => {
+      if (++calls === 1) return { status: "waiting_for_teacher", question: "继续？" };
+      return { status: "completed" };
+    }, 1);
+    try {
+      const jobId = (await service.getBatch(batch.id)).jobs[0]!.id;
+      vi.spyOn(service, "rebuildSummary").mockImplementationOnce(async () => {
+        await service.answerQuestion(jobId, "继续");
+        return "";
+      });
+      await service.startBatch(batch.id);
+      await service.waitForIdle(batch.id);
+      expect(await service.getJob(jobId)).toMatchObject({ status: "needs_review", attemptCount: 2 });
+      expect(calls).toBe(2);
+    } finally {
+      service.close();
+    }
+  });
+
+  it("lets teachers answer the third question without spending technical retries or accepting a duplicate", async () => {
+    const messages: string[] = [];
+    const { service, batch } = await fixture(async (_id, input) => {
+      messages.push(input.message);
+      if (messages.length <= 3) return { status: "waiting_for_teacher", question: "问题" + messages.length };
+      return { status: "failed", errorCode: "MODEL_UNAVAILABLE" };
+    }, 1);
+    try {
+      await service.startBatch(batch.id);
+      await service.waitForIdle(batch.id);
+      const jobId = (await service.getBatch(batch.id)).jobs[0]!.id;
+      for (let round = 1; round <= 3; round++) {
+        expect(await service.getJob(jobId)).toMatchObject({ status: "waiting_for_teacher", attemptCount: round });
+        const answers = await Promise.allSettled([
+          service.answerQuestion(jobId, "答复" + round), service.answerQuestion(jobId, "答复" + round),
+        ]);
+        await service.waitForIdle(batch.id);
+        expect(answers.filter((a) => a.status === "fulfilled")).toHaveLength(1);
+        expect(messages[round]).toContain("答复" + round);
+      }
+      expect(await service.getJob(jobId)).toMatchObject({ status: "failed", attemptCount: 4, maxAttempts: 6 });
+      for (let i = 0; i < 2; i++) {
+        await service.retryJob(jobId);
+        await service.waitForIdle(batch.id);
+      }
+      await expect(service.retryJob(jobId)).rejects.toThrow(/retry limit/i);
+      expect(messages).toHaveLength(6);
+    } finally {
+      service.close();
+    }
+  });
+
   it("runs at configured concurrency and pause lets running jobs finish without new claims", async () => {
     let active = 0;
     let maximum = 0;

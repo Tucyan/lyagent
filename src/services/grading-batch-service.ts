@@ -190,7 +190,7 @@ export class GradingBatchService {
   private readonly workerId: string;
   private readonly leaseMs: number;
   private readonly queues = new Map<string, PQueue>();
-  private readonly scheduledJobs = new Set<string>();
+  private readonly scheduledAttempts = new Set<string>();
   private readonly summaries: GradingSummaryService;
 
   constructor(
@@ -500,13 +500,19 @@ export class GradingBatchService {
     if (!message || message.length > 8_000) throw new GradingBatchError("A teacher answer must contain between 1 and 8000 characters");
     const job = await this.getJob(jobId);
     if (job.status !== "waiting_for_teacher") throw new GradingBatchConflictError("Only a waiting job can receive a teacher answer");
-    if (job.attemptCount >= job.maxAttempts) throw new GradingBatchConflictError("The grading job retry limit has been reached");
-    this.database.prepare(
-      `UPDATE grading_batch_jobs SET status = 'pending', question = NULL, next_kind = 'grade', next_message = ?,
-       lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'waiting_for_teacher'`,
-    ).run(`请根据教师对批改问题“${job.question ?? "未记录问题"}”的回答继续完成批改并提交完整草稿。教师回答：${message}`, this.now(), jobId);
-    const batch = await this.getBatchSummary(job.batchId);
-    if (batch.status === "completed") this.updateBatchStatus(job.batchId, "completed", "running");
+    // An explicit answer grants exactly one continuation. Keep attempt numbers
+    // monotonic for leases and snapshots, including legacy jobs waiting at 3/3.
+    const resume = this.database.transaction(() => {
+      const updated = this.database.prepare(
+        `UPDATE grading_batch_jobs SET status = 'pending', question = NULL, next_kind = 'grade', next_message = ?,
+         max_attempts = max_attempts + 1, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+         WHERE id = ? AND status = 'waiting_for_teacher' AND attempt_count = ?`,
+      ).run(`请根据教师对批改问题“${job.question ?? "未记录问题"}”的回答继续完成批改并提交完整草稿。教师回答：${message}`, this.now(), jobId, job.attemptCount);
+      if (updated.changes !== 1) throw new GradingBatchConflictError("The teacher question has changed or was already answered");
+      this.database.prepare("UPDATE grading_batches SET status = 'running', updated_at = ? WHERE id = ? AND status = 'completed'")
+        .run(this.now(), job.batchId);
+    });
+    resume.immediate();
     this.schedule(job.batchId);
     return this.getJob(jobId);
   }
@@ -706,11 +712,13 @@ export class GradingBatchService {
     if (!this.queues.has(batchId)) this.queues.set(batchId, queue);
     if (row.status === "paused") queue.pause();
     for (const job of this.listJobs(batchId)) {
-      if (job.status !== "pending" || this.scheduledJobs.has(job.id)) continue;
-      this.scheduledJobs.add(job.id);
+      // A teacher can answer while the preceding attempt is still writing its summary.
+      const attemptKey = `${job.id}:${job.attemptCount + 1}`;
+      if (job.status !== "pending" || this.scheduledAttempts.has(attemptKey)) continue;
+      this.scheduledAttempts.add(attemptKey);
       void queue.add(async () => this.executeScheduledJob(batchId, job.id))
         .catch(() => undefined)
-        .finally(() => this.scheduledJobs.delete(job.id));
+        .finally(() => this.scheduledAttempts.delete(attemptKey));
     }
   }
 
