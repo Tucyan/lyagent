@@ -12,6 +12,17 @@ import {
 } from "../../../web/src/components/grading/grading-result-model.js";
 
 describe("grading result progressive presentation model", () => {
+  it("keeps sub-percent differences visible at the auto-confirm boundary", () => {
+    expect(summarizeGradingResult({
+      score: { earned: 9, possible: 10 },
+      confidence: { overall: 0.846, minimum: 0.7989 },
+      review: { requiresReview: false, reasons: [] },
+      decisions: {},
+    }, { mode: "single", confirmed: false })).toMatchObject({
+      overallConfidencePercent: 84.6, minimumConfidencePercent: 79.89,
+    });
+  });
+
   it("normalizes lowCount and lowConfidenceCount consistently", () => {
     expect(resolveLowConfidenceCount({ overall: 0.85, minimum: 0.65, lowCount: 2 })).toBe(2);
     expect(resolveLowConfidenceCount({ overall: 0.85, minimum: 0.65, lowConfidenceCount: 1 })).toBe(1);

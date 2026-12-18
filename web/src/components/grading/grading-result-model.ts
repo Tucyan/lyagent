@@ -2,6 +2,11 @@ import { gradingItemLabel } from "../../pages/grading-page-model.js";
 
 export const LOW_CONFIDENCE_DISPLAY_THRESHOLD = 0.7;
 
+export function displayConfidencePercent(value: number): number {
+  // Keep the displayed value below a threshold when the raw confidence is below it.
+  return Math.trunc(Number((value * 10_000).toPrecision(15))) / 100;
+}
+
 export const QUICK_REVIEW_NOTES = [
   "已核对低置信度项与原文，确认评分无误",
   "已逐项核对评分依据，同意当前评分结果",
@@ -153,8 +158,8 @@ export function summarizeGradingResult(
   const possible = result.score.possible;
   const earned = result.score.earned;
   const scorePercent = possible > 0 ? Math.round((earned / possible) * 100) : 0;
-  const overallConfidencePercent = Math.round(result.confidence.overall * 100);
-  const minimumConfidencePercent = Math.round(result.confidence.minimum * 100);
+  const overallConfidencePercent = displayConfidencePercent(result.confidence.overall);
+  const minimumConfidencePercent = displayConfidencePercent(result.confidence.minimum);
   const requiresReview = result.review.requiresReview;
 
   const statusTone: "confirmed" | "review" | "ready" = input.confirmed

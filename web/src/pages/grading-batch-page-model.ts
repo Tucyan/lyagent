@@ -1,3 +1,5 @@
+import { displayConfidencePercent } from "../components/grading/grading-result-model.js";
+
 export type BatchJobCounts = {
   pending: number;
   running: number;
@@ -88,7 +90,7 @@ export function formatBatchScore(job: Pick<BatchReviewJob, "score">): string {
 }
 
 export function formatBatchConfidence(job: Pick<BatchReviewJob, "confidence">): string {
-  return job.confidence ? `${Math.round(job.confidence.overall * 100)}%` : "—";
+  return job.confidence ? `${displayConfidencePercent(job.confidence.overall)}%` : "—";
 }
 
 export function canRetryBatchJob(job: Pick<BatchReviewJob, "status" | "attemptCount" | "maxAttempts">): boolean {

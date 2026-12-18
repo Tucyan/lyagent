@@ -90,7 +90,8 @@ describe("batch grading page model", () => {
     const needsReview = { status: "needs_review", attemptCount: 1, maxAttempts: 3, resultVersion: 2, reviewStatus: "needs_review" as const, requiresReview: true, reviewReasons: ["LOW_CONFIDENCE"] };
     expect(formatBatchScore({ score: { earned: 87, possible: 100 } })).toBe("87/100");
     expect(formatBatchScore({})).toBe("—");
-    expect(formatBatchConfidence({ confidence: { overall: 0.823 } })).toBe("82%");
+    expect(formatBatchConfidence({ confidence: { overall: 0.823 } })).toBe("82.3%");
+    expect(formatBatchConfidence({ confidence: { overall: 0.846 } })).toBe("84.6%");
     expect(formatBatchConfidence({})).toBe("—");
     expect(canRetryBatchJob(needsReview)).toBe(true);
     expect(canRetryBatchJob({ ...needsReview, attemptCount: 3 })).toBe(false);

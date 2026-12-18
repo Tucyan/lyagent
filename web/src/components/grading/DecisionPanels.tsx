@@ -14,6 +14,7 @@ import { gradingItemLabel } from "../../pages/grading-page-model";
 import { rubricLevelLabel } from "../../pages/rubric-page-model";
 import {
   decisionEntries,
+  displayConfidencePercent,
   isAttentionDecisionItem,
   LOW_CONFIDENCE_DISPLAY_THRESHOLD,
   partitionDecisionEvidence,
@@ -100,7 +101,7 @@ export function DecisionCards({
                     : `加 ${item.bonus} 分`
                   : "";
         const confidenceValue = Number(item.confidence ?? 0);
-        const confidencePercent = Math.round(confidenceValue * 100);
+        const confidencePercent = displayConfidencePercent(confidenceValue);
         const isLowConfidence = Number.isFinite(confidenceValue) && confidenceValue < LOW_CONFIDENCE_DISPLAY_THRESHOLD;
         const evidenceInsufficient = item.evidenceInsufficient === true;
         const detailHints = [
