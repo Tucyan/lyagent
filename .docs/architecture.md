@@ -37,9 +37,11 @@
 
 [执行预算](../src/core/agent-execution-budget.ts)限制每个任务的模型轮次、工具调用和总耗时，默认 64 轮、128 次、10 分钟。评分表续问和备用 Agent 共用预算。超限或取消中止模型，已经开始的工具执行结束前保留任务所有权，进入提交阶段的文件操作可能完成。
 
-教师端[模型适配](../src/models/openai-compatible.ts)与设置验证共用协议判定。`qwen-openai` 使用 Chat Completions，`openai` 的 API 根地址使用 Responses，完整的 `/chat/completions` 地址使用 Chat Completions。学生端单独读取[环境配置](../src/student/config.ts)。
+教师端[模型适配](../src/models/openai-compatible.ts)、设置验证和[学生身份识别](../src/services/student-identity-service.ts)共用[协议与地址规则](../src/config/model-base-url.ts)。`qwen-openai` 使用 Chat Completions，`openai` 的 API 根地址使用 Responses，完整的 `/chat/completions` 地址使用 Chat Completions。学生端单独读取[环境配置](../src/student/config.ts)。
 
-命名与批改每次从主模型开始。`read_submission_image` 或 `render_document_page` 成功返回图片后，下一轮切换至已配置的视觉模型并保持到本次运行结束。视觉调用失败不自动回退。无视觉配置的处理见[作业与模型数据](operations-and-security.md#作业与模型数据)。
+命名与批改每次从主模型开始。当前适配器将主模型输入声明为纯文本，即使服务商支持图片，也需要单独配置视觉模型才能读图。`read_submission_image` 或 `render_document_page` 成功返回图片后，下一轮切换至已配置的视觉模型并保持到本次运行结束。视觉调用失败不自动回退。无视觉配置的处理见[作业与模型数据](operations-and-security.md#作业与模型数据)。
+
+[模型运行时](../src/models/runtime.ts)在每次批改或追问开始时取得该课程当时的活动知识快照。批次冻结评分表，未统一锁定整批的参考资料版本。搜索服务可用时批改可获得[联网工具](../src/tools/grading/index.ts)，答疑页面的联网开关只控制该次答疑。
 
 ## 请求结束与任务结束
 
@@ -53,7 +55,7 @@
 
 默认由教师确认。开启高置信度自动确认后，批次成员使用所属批次的设置，含从已有会话创建的批次。仅在本次已完成草稿提交、没有等待教师回答且满足以下全部条件时自动确认。
 
-- 整体和最低单项置信度都达到所设阈值，默认分别为 0.85 和 0.70。
+- 整体和最低单项置信度均按未舍入的值与所设阈值比较，默认分别为 0.85 和 0.70。界面显示百分比时最多保留两位小数，截去多余部分。
 - 没有低置信度项、需复核事项或警告。
 
 精确判定见[评分契约](../src/schemas/grading.ts)和[自动确认回归](../tests/grading/services/grading-auto-confirm.test.ts)。写入中断时按[正式结果发布](domains/grading.md#正式结果发布)协调。批次处理完成与正式成绩确认分别判断，详见[批次状态和汇总](domains/batches.md)。

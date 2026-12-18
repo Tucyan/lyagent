@@ -2,9 +2,11 @@
 
 ## MVP 范围
 
-在个人 Windows 主机上提供课程资料库、带来源的课程答疑、评分标准设计、单份与批量作业批改、教师复核、成绩导出和本地备份恢复。教师工作台通过本地 Web 使用，发布包启动内置文档解析引擎的教师工作台。企业微信属于后续集成，在目标组织完成连接验证后再进入正式实施。
+教师在 Windows 本机通过 Web 工作台管理课程资料、带来源答疑、设计评分表、批改单份或批量作业、复核及导出成绩。当前版本使用内置文档解析引擎，支持加分、减分和混合评分。成绩默认由教师确认，也可按会话或批次选择[高置信度自动确认](.docs/architecture.md#批改发布)。
 
-[里程碑与用户验收](docs/superpowers/plans/2026-08-02-course-agent-milestones.md)维护 M1–M7 的范围、当前状态、验收门槛和推进顺序。独立学生端已在仓库中提供，拥有单独的部署和知识同步边界。查看[系统架构](.docs/architecture.md)及[学生端启动方法](.docs/development.md#独立学生端)。
+学生可在独立站点阅读已同步的课程资料并提问。Windows 教师发布包不含学生站点。目前备份依照[停机复制流程](.docs/operations-and-security.md#启动恢复与数据保留)。产品化备份恢复与诊断列入 M6。
+
+[里程碑与用户验收](docs/superpowers/plans/2026-08-02-course-agent-milestones.md)维护 M1–M6 的 MVP 范围与验收状态。MVP 完成后主线进入 M8。M7 企业微信是独立可选集成，不影响主线。独立学生端拥有单独的部署和知识同步边界。查看[系统架构](.docs/architecture.md)及[学生端启动方法](.docs/development.md#独立学生端)。
 
 MVP 范围外包括向量检索与 Embedding、旧式二进制 DOC 兼容、自动图片文字索引、作业查重、代码执行、分布式 Worker、Redis、教务系统集成、多租户教师工作台及 Agent 任意文件或 Shell 访问。
 
@@ -42,11 +44,21 @@ MVP 范围外包括向量检索与 Embedding、旧式二进制 DOC 兼容、自�
 - 批次完成计数、Review计数、终态job数和根据结果文件重算值完全一致。
 - 性能验收记录总耗时、P50/P95单份耗时、模型调用量和估算费用，具体预算在首次10份校准运行后冻结，再运行120份正式验收。
 
-### 企业微信
+## 企业微信
+
+以下指标仅用于[可选集成 M7](docs/superpowers/plans/2026-08-02-course-agent-milestones.md#m7企业微信课程答疑)的独立验收。
 
 - 私聊和群聊各至少完成10次端到端问答。
 - 同一消息重复投递3次只产生1次Agent调用。
 - 无效签名、过期时间戳、未知群和未知用户全部被拒绝。
 - 超时、限流和5xx重试均不超过配置上限，长消息拆分后引用不丢失。
 
-原始接口设想、参数和实施步骤可在[早期 MVP 方案](docs/archive/implementation-plans/original-mvp-plan.md)追溯。实际架构、数据边界和开发命令见[工程文档](.docs/README.md)。
+## 设计演进
+
+[早期 MVP 方案](docs/archive/implementation-plans/original-mvp-plan.md)用于追溯设计。涉及已落地的交互、技术选型和运行参数，优先核对当前源码、测试和[工程文档](.docs/README.md)。与现行验收要求有差异时，分别记录可复现行为和待决事项。详见[系统设计复审](docs/research/2026-12-18-system-review.md)。
+
+## MVP 后的发展方向
+
+下一版本聚焦教师批改。先验证作业中的不可信内容会不会改变成绩，再让主模型直接读取受控图文，逐步取消独立视觉模型配置和切换。教师应能核实每项关键扣分的依据，优先处理有争议的作业，并给出能帮助学生纠正具体错误的反馈。
+
+具体依据见[批改研究记录](docs/research/2026-12-18-grading.md)，推进顺序和拟议验收条件见[后续里程碑](docs/superpowers/plans/2026-12-18-grading-milestones.md)。这些方向不改变本页的 MVP 交付范围和量化门槛。

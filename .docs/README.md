@@ -26,6 +26,8 @@
 | 想确认什么 | 以哪里为准 |
 |---|---|
 | 产品目标、排除项、量化门槛 | [产品计划](../plan.md) |
+| 早期设计和当前实现不一致时如何处理 | [系统设计复审与复现实验](../docs/research/2026-12-18-system-review.md) |
+| 批改研究依据与后续验证 | [论文与项目假设](../docs/research/2026-12-18-grading.md) · [MVP 后的里程碑](../docs/superpowers/plans/2026-12-18-grading-milestones.md) |
 | 能否开始下一阶段、哪些结论待确认 | [里程碑总览](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md#里程碑总览)及其链接的用户结论 |
 | 某阶段怎么实施 | [实施计划目录](../docs/superpowers/plans/README.md) |
 | 某版本实际测过什么 | [验收用例与证据](../docs/acceptance/README.md)，结合报告中的版本和环境判断 |
