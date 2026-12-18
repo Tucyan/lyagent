@@ -8,6 +8,7 @@ interface DeductiveFixture {
   name?: string;
   condition?: string;
   deduction?: number;
+  evidenceRequired?: boolean;
 }
 
 export async function freezeDeductiveRubric(root: string, options: DeductiveFixture = {}) {
@@ -34,7 +35,7 @@ export async function freezeDeductiveRubric(root: string, options: DeductiveFixt
         deduction,
         maxDeduction: deduction,
         occurrence: "once",
-        evidenceRequired: true,
+        evidenceRequired: options.evidenceRequired ?? true,
       },
     ],
   });

@@ -19,12 +19,13 @@ import { GradingRunService } from "../../../src/services/grading-run-service.js"
 
 const tempDir = useTempDirs();
 
-async function setupEnv(options: { autoConfirmHighConfidence?: boolean; lockSubmission?: boolean } = {}) {
+async function setupEnv(options: { autoConfirmHighConfidence?: boolean; lockSubmission?: boolean; evidenceRequired?: boolean } = {}) {
   const root = await tempDir("grading-auto-confirm-");
   const { rubrics, assignment, frozen } = await freezeDeductiveRubric(root, {
     title: "实验报告",
     name: "缺失内容",
     condition: "内容缺失",
+    evidenceRequired: options.evidenceRequired ?? true,
   });
   const source = path.join(root, "report.md");
   await writeFile(source, "# 报告\n\n背景内容\n\n实现过程\n", "utf8");
@@ -110,6 +111,82 @@ async function setupApi(autoConfirmHighConfidence: boolean) {
 }
 
 describe("High-confidence auto-confirm", () => {
+  it("requires a teacher note for a deduction without optional evidence, including legacy drafts", async () => {
+    const { root, sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true, evidenceRequired: false });
+    try {
+      const draft = makeDraft(0.95);
+      Object.assign(draft.deductions[0]!, { triggered: true, deduction: 20, reason: "内容缺失", evidence: [] });
+      const saved = await results.submitDraft(session.id, 0, draft, { type: "agent", id: "optional" });
+      expect(saved.result.review.reasons).toEqual(["EVIDENCE_INSUFFICIENT"]);
+      expect(await results.tryAutoConfirm(session.id, saved.version)).toBeUndefined();
+      const filename = path.join(root, "assignments", session.assignmentId, "results", session.batchId, session.studentKey + ".draft.json");
+      const result = { ...saved.result, review: { requiresReview: false, reasons: [] } };
+      const old = JSON.stringify({ version: saved.version, updatedAt: saved.updatedAt, result });
+      await writeFile(filename, old);
+      expect(await results.tryAutoConfirm(session.id, saved.version)).toBeUndefined();
+      const confirmation = { expectedVersion: saved.version, acknowledgedReasons: saved.result.review.reasons };
+      await expect(results.confirm(session.id, { ...confirmation, reviewNote: "" })).rejects.toBeInstanceOf(GradingReviewRequiredError);
+      expect(await readFile(filename, "utf8")).toBe(old);
+      const confirmed = await results.confirm(session.id, { ...confirmation, reviewNote: "已核对缺失内容" });
+      expect(confirmed.result.score.earned).toBe(80);
+      expect(confirmed.confirmationMode).toBe("manual");
+    } finally {
+      sessions.close();
+    }
+  });
+
+  it("does not silently replace the submission, score or prior review reasons of an old draft", async () => {
+    const { root, sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true });
+    try {
+      const saved = await results.submitDraft(session.id, 0, makeDraft(0.95), { type: "agent", id: "old" });
+      const filename = path.join(root, "assignments", session.assignmentId, "results", session.batchId, session.studentKey + ".draft.json");
+      const writeLegacy = (result: GradingResult) => writeFile(filename, JSON.stringify({ version: saved.version, updatedAt: saved.updatedAt, result }));
+      await writeLegacy({ ...saved.result, submissionHash: "0".repeat(64) });
+      await expect(results.readDraft(session.id)).rejects.toThrow(/submission/i);
+      await writeLegacy({ ...saved.result, score: { earned: 80, possible: 100 } });
+      await expect(results.readDraft(session.id)).rejects.toThrow(/score/i);
+      await writeLegacy({ ...saved.result, review: { requiresReview: true, reasons: ["NEAR_PASSING_BOUNDARY"] } });
+      expect(await results.tryAutoConfirm(session.id, saved.version)).toBeUndefined();
+      expect((await results.readDraft(session.id))?.result.review.reasons).toContain("NEAR_PASSING_BOUNDARY");
+    } finally {
+      sessions.close();
+    }
+  });
+
+  it("rechecks the original decisions of an unconfirmed draft saved with rounded confidence", async () => {
+    const { root, sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true });
+    try {
+      const saved = await results.submitDraft(session.id, 0, makeDraft(0.846), { type: "agent", id: "old" });
+      const filename = path.join(root, "assignments", session.assignmentId, "results", session.batchId, session.studentKey + ".draft.json");
+      const result = { ...saved.result, confidence: { overall: 0.85, minimum: 0.85, lowCount: 0 } };
+      await writeFile(filename, JSON.stringify({ version: saved.version, updatedAt: saved.updatedAt, result }));
+      expect(await results.tryAutoConfirm(session.id, saved.version)).toBeUndefined();
+      await expect(results.confirm(session.id, {
+        expectedVersion: saved.version, reviewNote: "", acknowledgedReasons: [], confirmationMode: "auto",
+      })).rejects.toBeInstanceOf(GradingReviewRequiredError);
+      expect(await results.readConfirmedResult(session.id)).toBeUndefined();
+    } finally {
+      sessions.close();
+    }
+  });
+
+  it("compares raw confidence at the publishing boundary, including custom minimums", async () => {
+    const { sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true });
+    try {
+      const actor = { type: "agent" as const, id: "precision" };
+      const below = await results.submitDraft(session.id, 0, makeDraft(0.846), actor);
+      expect(await results.tryAutoConfirm(session.id, below.version)).toBeUndefined();
+      expect(await results.tryAutoConfirm(session.id, below.version, { overallThreshold: 0.8, minimumThreshold: 0.85 })).toBeUndefined();
+      await expect(results.confirm(session.id, {
+        expectedVersion: below.version, reviewNote: "", acknowledgedReasons: [], confirmationMode: "auto",
+      })).rejects.toBeInstanceOf(GradingReviewRequiredError);
+      const exact = await results.submitDraft(session.id, below.version, makeDraft(0.85), actor);
+      expect((await results.tryAutoConfirm(session.id, exact.version))?.confirmationMode).toBe("auto");
+    } finally {
+      sessions.close();
+    }
+  });
+
   it.each([true, false])("uses the batch opt-in (%s) for an existing session with the opposite setting", async (enabled) => {
     const { app, startBatch } = await setupApi(!enabled);
     try {

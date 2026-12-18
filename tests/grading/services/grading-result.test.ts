@@ -4,6 +4,7 @@ import {
   GradingResultValidationError,
   finalizeGradingDraft,
   gradingDraftSchema,
+  isHighConfidenceAutoConfirmEligible,
 } from "../../../src/schemas/grading.js";
 
 const evidence = (startLine: number, endLine = startLine) => ({
@@ -29,6 +30,34 @@ const deductiveRubric: Rubric = {
 };
 
 describe("grading result schemas and deterministic calculation", () => {
+  it("checks weighted confidence before display rounding and requires review for unsupported partial credit", () => {
+    const rubric: Rubric = {
+      schemaVersion: "2.0", mode: "additive", totalScore: 10,
+      criteria: [4, 6].map((maxScore, i) => ({
+        id: "c" + i, name: "项目" + i, description: "完整", maxScore, scoringType: "scored" as const, step: 1, evidenceRequired: false,
+      })),
+    };
+    const grade = (score: number, confidence: number, supported: boolean) => finalizeGradingDraft({
+      rubric,
+      submission: { path: "submission-v1.md", lineCount: 1, lines: ["合成报告中的短证据"], hash: "a".repeat(64) },
+      draft: {
+        schemaVersion: "1.0", mode: "additive", strengths: [], improvements: [], warnings: [],
+        criteria: [
+          { criterionId: "c0", score, reason: "有说明", evidence: supported ? [evidence(1)] : [], confidence },
+          { criterionId: "c1", score: 6, reason: "符合", evidence: [], confidence: 0.88 },
+        ],
+      },
+    });
+    const below = grade(3, 0.795, true);
+    expect(below.confidence.overall).toBeCloseTo(0.846, 10);
+    expect(isHighConfidenceAutoConfirmEligible(below)).toBe(false);
+    expect(isHighConfidenceAutoConfirmEligible(grade(4, 0.95, false))).toBe(true);
+    const unsupported = grade(3, 0.95, false);
+    expect(unsupported.review).toEqual({ requiresReview: true, reasons: ["EVIDENCE_INSUFFICIENT"] });
+    expect(isHighConfidenceAutoConfirmEligible(unsupported)).toBe(false);
+    expect(grade(4, 0.6, false).review.reasons).toContain("EVIDENCE_INSUFFICIENT");
+  });
+
   it("calculates a deductive result and applies overlap groups in program code", () => {
     const result = finalizeGradingDraft({
       rubric: deductiveRubric,
@@ -49,7 +78,7 @@ describe("grading result schemas and deterministic calculation", () => {
     });
 
     expect(result.score).toEqual({ earned: 75, possible: 100 });
-    expect(result.confidence.overall).toBe(0.79);
+    expect(result.confidence.overall).toBeCloseTo(0.791, 10);
     expect(result.confidence.minimum).toBe(0.55);
     expect(result.confidence.lowCount).toBe(1);
     expect(result.review.requiresReview).toBe(true);
@@ -135,6 +164,7 @@ describe("grading result schemas and deterministic calculation", () => {
       },
     });
     expect(hybridResult.score.earned).toBe(9);
+    expect(hybridResult.review.reasons).toContain("EVIDENCE_INSUFFICIENT");
   });
 
   it("auto-derives range selectedLevelId while enforcing exact-level and rule occurrence increments", () => {
@@ -270,6 +300,7 @@ describe("grading result schemas and deterministic calculation", () => {
       },
     });
     expect(capped.score).toEqual({ earned: 30, possible: 100 });
+    expect(isHighConfidenceAutoConfirmEligible(capped)).toBe(false);
     expect(capped.decisions.mode === "hybrid" && capped.decisions.criteria[0]?.selectedLevelId).toBe("high");
 
     // Step mismatch rejected (0.3 is not aligned to step 0.5)

@@ -19,6 +19,7 @@ export interface StoredGradingDraft {
   version: number;
   result: GradingResult;
   updatedAt: string;
+  reviewPolicyVersion?: 2;
 }
 
 export interface GradingActor {
@@ -99,12 +100,43 @@ export class GradingResultService {
 
   async readDraft(sessionId: string): Promise<StoredGradingDraft | undefined> {
     const session = await this.sessions.getSession(sessionId);
+    let draft: StoredGradingDraft;
     try {
-      return JSON.parse(await this.filesystem.readText(this.draftPath(session))) as StoredGradingDraft;
+      draft = JSON.parse(await this.filesystem.readText(this.draftPath(session))) as StoredGradingDraft;
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
+    if (draft.reviewPolicyVersion === 2 || session.gradingStatus === "confirmed") return draft;
+    // Older drafts stored a rounded confidence. Rebuild review metadata from
+    // the locked decisions in memory, without rewriting history or the version.
+    const original = draft.result;
+    const evaluated = await this.evaluateDraft(session, original.decisions);
+    if (original.submissionHash !== evaluated.submissionHash) {
+      throw new GradingResultServiceError("Draft does not match the locked submission");
+    }
+    if (original.score.earned !== evaluated.score.earned || original.score.possible !== evaluated.score.possible) {
+      throw new GradingResultServiceError("Draft score does not match the frozen rubric and decisions");
+    }
+    const review = {
+      requiresReview: original.review.requiresReview || evaluated.review.requiresReview,
+      reasons: [...new Set([...original.review.reasons, ...evaluated.review.reasons])],
+    };
+    return { ...draft, result: { ...original, confidence: evaluated.confidence, review } };
+  }
+
+  private async evaluateDraft(session: GradingSession, draft: unknown): Promise<GradingResult> {
+    const frozen = await this.rubrics.getVersion(session.assignmentId, session.rubricVersion);
+    if (frozen.hash !== session.rubricHash) throw new GradingResultServiceError("Frozen rubric hash does not match the grading session");
+    const autoConfig = this.effectiveAutoConfirmConfig(session);
+    return finalizeGradingDraft({
+      rubric: frozen.rubric,
+      submission: await this.sessions.getLockedSubmission(session.id),
+      draft,
+      lowConfidenceThreshold: autoConfig.enabled
+        ? Math.min(AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD, autoConfig.minimumThreshold)
+        : AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
+    });
   }
 
   async submitDraft(sessionId: string, expectedVersion: number, draft: unknown, actor: GradingActor): Promise<StoredGradingDraft> {
@@ -114,19 +146,8 @@ export class GradingResultService {
     if (!["queued", "running", "waiting_for_teacher", "draft_ready", "needs_review"].includes(session.gradingStatus)) throw new GradingResultServiceError("Grading draft cannot be changed in the current session state");
     const existing = await this.readDraft(sessionId);
     if ((existing?.version ?? 0) !== expectedVersion) throw new GradingDraftConflictError();
-    const frozen = await this.rubrics.getVersion(session.assignmentId, session.rubricVersion);
-    if (frozen.hash !== session.rubricHash) throw new GradingResultServiceError("Frozen rubric hash does not match the grading session");
-    const autoConfig = this.effectiveAutoConfirmConfig(session);
-    const lowConfidenceThreshold = autoConfig.enabled
-      ? Math.min(AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD, autoConfig.minimumThreshold)
-      : AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD;
-    const result = finalizeGradingDraft({
-      rubric: frozen.rubric,
-      submission: await this.sessions.getLockedSubmission(sessionId),
-      draft,
-      lowConfidenceThreshold,
-    });
-    const stored: StoredGradingDraft = { version: expectedVersion + 1, result, updatedAt: this.now() };
+    const result = await this.evaluateDraft(session, draft);
+    const stored: StoredGradingDraft = { version: expectedVersion + 1, result, updatedAt: this.now(), reviewPolicyVersion: 2 };
     await this.filesystem.writeText(this.draftPath(session), stringify(stored));
     if (actor.type === "teacher") {
       await this.appendAudit(session, {

@@ -54,6 +54,8 @@ assignments/{assignmentId}/
 
 [结果服务](../../src/services/grading-result-service.ts)按会话串行化写入。[计分与证据](rubric.md#计分边界)由程序校验。教师修改用预期版本并追加审计，复核时确认每个原因并填写备注。符合[自动确认条件](../architecture.md#批改发布)的结果也走同一发布逻辑。
 
+旧版未确认草稿读取时，依据冻结评分表、锁定作业与原始逐项判断在内存中重算置信度，并保留原有复核原因。若作业哈希或分数不一致则拒绝继续处理。读取不会改写草稿文件、版本或已确认成绩。见[旧草稿回归](../../tests/grading/services/grading-auto-confirm.test.ts)。
+
 1. 首次确认匹配草稿 `expectedVersion`。先写含版本与结果哈希的确认记录，再发布正式 JSON。自动确认在正式 JSON 落盘前失败，仍可人工确认草稿。
 2. 有效 JSON 发布后补齐 SQLite 确认状态、按结果哈希去重的审计和反馈 Markdown，最后清理确认记录。`confirmationMode` 区分 `manual` 与 `auto`，旧结果缺省为人工确认。
 3. 读取时核验结构与 `resultHash`。同版本重复确认可修复缺失的派生数据，版本不符则拒绝且不触发修复。损坏的 JSON 不参与恢复或导出。已确认分数变更通过创建修订完成。

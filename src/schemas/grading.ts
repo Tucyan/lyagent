@@ -308,7 +308,19 @@ export function finalizeGradingDraft(input: {
   const lowCount = confidences.filter((confidence) => confidence < threshold).length;
   const reasons = new Set<ReviewReason>();
   if (lowCount > 0) reasons.add("LOW_CONFIDENCE");
-  if (allDecisions(draft).some((decision) => decision.evidenceInsufficient === true)) reasons.add("EVIDENCE_INSUFFICIENT");
+  // Optional evidence permits saving the draft, but an unsupported loss of
+  // credit or low-confidence judgment must be acknowledged by a teacher.
+  const needsEvidenceReview = allDecisions(draft).some((decision) => {
+    if (decision.evidenceInsufficient) return true;
+    if (decision.evidence.length > 0) return false;
+    if (decision.confidence < threshold) return true;
+    if ("criterionId" in decision) {
+      const criterion = normalized.criteria.find((item) => item.id === decision.criterionId)!;
+      return decision.score < criterion.maxScore;
+    }
+    return decision.triggered && !("bonus" in decision);
+  });
+  if (needsEvidenceReview) reasons.add("EVIDENCE_INSUFFICIENT");
   if (draft.warnings.length > 0) reasons.add("CONVERSION_WARNING");
   if (input.passingScore !== undefined && Math.abs(earned - input.passingScore) <= (input.nearPassingMargin ?? 2)) reasons.add("NEAR_PASSING_BOUNDARY");
 
@@ -317,7 +329,7 @@ export function finalizeGradingDraft(input: {
     mode: draft.mode,
     submissionHash: submission.hash,
     score: { earned, possible: normalized.totalScore },
-    confidence: { overall: round(overall), minimum: round(Math.min(...confidences)), lowCount },
+    confidence: { overall, minimum: Math.min(...confidences), lowCount },
     review: { requiresReview: reasons.size > 0, reasons: [...reasons] },
     decisions: draft,
   };
@@ -428,13 +440,9 @@ function assertCompleteIds(expected: string[], actual: string[], label: string):
   }
 }
 
-function allDecisions(draft: GradingDraft): Array<{ evidenceInsufficient?: boolean | undefined }> {
+function allDecisions(draft: GradingDraft) {
   const caps = draft.scoreCaps ?? [];
   if (draft.mode === "additive") return [...draft.criteria, ...caps];
   if (draft.mode === "deductive") return [...draft.deductions, ...caps];
   return [...draft.criteria, ...draft.bonuses, ...draft.deductions, ...caps];
-}
-
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
 }
