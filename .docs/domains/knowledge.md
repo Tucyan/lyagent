@@ -24,6 +24,7 @@ PPTX 的 PNG、JPEG、GIF 和 WebP 插图由教师端按课程保存在 `knowled
 ### 读取校验与学生同步
 
 - 每次读取由[发布校验器](../../src/services/material-release-verifier.ts)核对活动指针、release 元数据、manifest 哈希和完整树。新版本索引绑定逐文件 SHA-256，检索或返回目标正文前验证内容，无需为每次列表请求扫描全部正文。
+- [知识检索](../../src/services/knowledge-service.ts)先返回实际命中的正文行，保留原始行号。仅标题或路径命中的文档各补一条首行预览，合并后再[分页](../../tests/knowledge/knowledge-search.test.ts)。
 - 旧版缺少逐文件索引时，持久的 `MaterialService` 首次扫描并验证全文，再缓存预期哈希。后续仍核对原始 draft 保护的树及所读文件。缺少原始 draft 或树不一致时拒绝读取，缓存不改写旧版本。
 - [教师同步客户端](../../src/services/student-sync-client.ts)只推送已验证的活动版本。[学生同步服务](../../src/student/services/knowledge-sync-service.ts)在暂存目录校验元数据、树、manifest 和全部正文，旧格式重算全文哈希。进程内同一 Workspace、同一课程串行提交，最后切换指针。
 - 重复同步重验已存版本，同 ID 内容冲突则拒绝。校验失败清理暂存，切换失败保留已验证目录供重试，两者均保留旧指针。令牌和包限制见[学生端安全边界](../operations-and-security.md#独立学生端安全边界)。

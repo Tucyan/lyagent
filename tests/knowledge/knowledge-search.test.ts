@@ -1,8 +1,9 @@
 import { useTempDirs } from "../support/workspace.js";
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { KnowledgeAccessError, KnowledgeService } from "../../src/services/knowledge-service.js";
+import { CourseKnowledgeService, KnowledgeAccessError, KnowledgeService } from "../../src/services/knowledge-service.js";
 import { MaterialService } from "../../src/services/material-service.js";
 import { SafeFilesystem } from "../../src/core/safe-filesystem.js";
 
@@ -45,6 +46,27 @@ async function convertToLegacyRelease(root: string, courseId: string, releaseId:
 }
 
 describe("KnowledgeService", () => {
+  it("ranks body lines before one fallback per metadata-only match, with stable pagination", async () => {
+    const { release } = await publishedCourse();
+    const docs = [
+      { path: "a.md", title: "Observation", text: "无关内容\n".repeat(12) },
+      { path: "b.md", title: "结论", text: "前言\nObservation 1\nObservation 2" },
+      { path: "c-observation.md", title: "记录", text: "说明\n附注" },
+      { path: "d.md", title: "Observation", text: "Observation 3\n附注" },
+    ];
+    const service = new CourseKnowledgeService(
+      release, docs.map(({ path, title }) => ({ path, title })),
+      new Map(docs.map(({ path, text }) => [path, createHash("sha256").update(text).digest("hex")])),
+      async (path) => docs.find((d) => d.path === path)!.text,
+    );
+    const hits = await service.search("observation");
+    expect(hits.map((h) => [h.path, h.startLine])).toEqual([
+      ["b.md", 2], ["b.md", 3], ["d.md", 1], ["a.md", 1], ["c-observation.md", 1],
+    ]);
+    expect(hits[0]?.excerpt).toBe("Observation 1");
+    expect(await service.search("Observation", 2, 2)).toEqual(hits.slice(2, 4));
+  });
+
   it("only exposes documents from the course active release", async () => {
     const { root, course, knowledge } = await publishedCourse();
     const other = new MaterialService(root);
