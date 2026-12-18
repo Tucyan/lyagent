@@ -1,6 +1,6 @@
 import type { CredentialStore } from "../config/credential-store.js";
 import { loadAppConfig, parseAppConfigValue, saveAppConfig, type AppConfig, type ModelEndpointConfig, type ModelSettings } from "../config/app-config.js";
-import { assertSafeModelBaseUrl, modelApiProtocol } from "../config/model-base-url.js";
+import { assertSafeModelBaseUrl, modelApiProtocol, modelRequestUrl } from "../config/model-base-url.js";
 import { withModelConfigLock } from "../config/model-config-lock.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -181,7 +181,7 @@ export class ModelConfigService {
       if (attempt === 1 && previousStatus === 400) delete body.tool_choice;
       let response: Response;
       try {
-        response = await this.fetchImpl(`${normalizeCompletionsUrl(endpoint.baseUrl)}`, {
+        response = await this.fetchImpl(modelRequestUrl(endpoint.baseUrl, endpoint.providerId), {
           method: "POST",
           headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -223,7 +223,7 @@ export class ModelConfigService {
       if (attempt === 1 && previousStatus === 400) delete body.tool_choice;
       let response: Response;
       try {
-      response = await this.fetchImpl(`${endpoint.baseUrl.replace(/\/$/, "")}/responses`, {
+        response = await this.fetchImpl(modelRequestUrl(endpoint.baseUrl, endpoint.providerId), {
           method: "POST",
           headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -329,13 +329,6 @@ export class ModelConfigService {
 }
 
 const TEST_IMAGE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAN0lEQVR4nO3RwQ0AMAjDwJT9d05HMB9+vgGCZF7bXJrT9XhgwR8gEyETIRMhEyETIRMhEyEThXzH8QM9OMM6fAAAAABJRU5ErkJggg==";
-
-function normalizeCompletionsUrl(value: string): string {
-  const url = new URL(value);
-  const pathname = url.pathname.replace(/\/+$/u, "");
-  url.pathname = /\/chat\/completions$/iu.test(pathname) ? pathname : `${pathname}/chat/completions`;
-  return url.toString();
-}
 
 function modelFailureReasonForStatus(status: number): ModelConfigurationFailureReason {
   if (status === 401 || status === 403) return "authentication_failed";

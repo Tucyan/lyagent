@@ -35,7 +35,7 @@ const app = await createServer({
   ...(runtime.qaSessionTitleGenerator ? { qaSessionTitleGenerator: runtime.qaSessionTitleGenerator } : {}),
   ...(runtime.rubricDesignerFactory ? { rubricDesignerFactory: runtime.rubricDesignerFactory } : {}),
   ...(webFactory ? { webEvidenceFactory: webFactory } : {}),
-  ...(primaryApiKey ? { studentIdentityClient: new OpenAICompatibleStudentIdentityClient({ apiKey: primaryApiKey, baseUrl: config.models.primary.baseUrl, model: config.models.primary.modelId }) } : {}),
+  ...(primaryApiKey ? { studentIdentityClient: new OpenAICompatibleStudentIdentityClient({ apiKey: primaryApiKey, providerId: config.models.primary.providerId, baseUrl: config.models.primary.baseUrl, model: config.models.primary.modelId }) } : {}),
   conversionClient,
   submissionConversionOptions: { pollIntervalMs: config.converter.pollIntervalMs, taskTimeoutSeconds: config.converter.taskTimeoutSeconds, maxAttempts: config.converter.maxAttempts },
   ...(runtime.gradingAgentFactory ? { gradingAgentFactory: runtime.gradingAgentFactory } : {}),

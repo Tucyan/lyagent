@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DeepSeekStudentIdentityClient,
+  OpenAICompatibleStudentIdentityClient,
   StudentIdentityError,
   parseBodyIdentity,
   resolveStudentIdentity,
@@ -8,6 +9,38 @@ import {
 } from "../../../src/services/student-identity-service.js";
 
 describe("student identity resolution", () => {
+  it.each([
+    ["openai", "/v1/chat/completions/", "/v1/chat/completions"],
+    ["qwen-openai", "/compatible/v1/", "/compatible/v1/chat/completions"],
+    ["openai", "/v1/", "/v1/responses"],
+  ])("uses the configured %s protocol for %s without duplicating paths", async (providerId, path, target) => {
+    const identity = { studentName: "张晓明", studentNumber: "20260001" };
+    const text = JSON.stringify(identity);
+    const responses = target.endsWith("/responses");
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(responses
+      ? { output: [{ type: "reasoning" }, { type: "message", role: "assistant", content: [{ type: "output_text", text }] }] }
+      : { choices: [{ message: { content: text } }] }));
+    const client = new OpenAICompatibleStudentIdentityClient({ apiKey: "secret", providerId, baseUrl: "https://example.invalid" + path, fetchImpl });
+    await expect(client.identify("demo.md", "摘要")).resolves.toEqual(identity);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://example.invalid" + target);
+    const body = JSON.parse(String(init!.body));
+    expect(body[responses ? "input" : "messages"].at(-1).content).toContain("摘要");
+    expect(body[responses ? "messages" : "input"]).toBeUndefined();
+    if (responses) expect(body.store).toBe(false);
+  });
+
+  it("rejects incomplete Responses output even if it contains parseable identity data", async () => {
+    const client = new OpenAICompatibleStudentIdentityClient({
+      apiKey: "secret", providerId: "openai", baseUrl: "https://example.invalid/v1",
+      fetchImpl: async () => Response.json({ status: "incomplete", output: [
+        { type: "message", role: "assistant", content: [{ type: "output_text", text: '{"studentName":"示例","studentNumber":"123"}' }] },
+      ] }),
+    });
+    await expect(client.identify("demo.md")).rejects.toMatchObject({ code: "STUDENT_IDENTITY_INVALID_JSON" });
+  });
+
   it("uses complete manual identity without calling AI", async () => {
     const client: StudentIdentityClient = { identify: vi.fn() };
     await expect(resolveStudentIdentity({ studentName: " 张晓明 ", studentNumber: " 20260001 ", filename: "ignored.docx", client })).resolves.toEqual({ studentName: "张晓明", studentNumber: "20260001" });

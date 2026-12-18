@@ -1,5 +1,6 @@
 import path from "node:path";
 import { z } from "zod";
+import { modelApiProtocol, modelRequestUrl } from "../config/model-base-url.js";
 
 const identitySchema = z.object({
   studentName: z.string().trim().min(1).max(120),
@@ -70,15 +71,19 @@ export async function resolveStudentIdentity(input: {
 
 export class OpenAICompatibleStudentIdentityClient implements StudentIdentityClient {
   private readonly apiKey: string;
-  private readonly baseUrl: string;
+  private readonly requestUrl: string;
+  private readonly useResponses: boolean;
   private readonly model: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
 
-  constructor(options: { apiKey: string; baseUrl?: string; model?: string; fetchImpl?: typeof fetch; timeoutMs?: number }) {
+  constructor(options: { apiKey: string; providerId?: string; baseUrl?: string; model?: string; fetchImpl?: typeof fetch; timeoutMs?: number }) {
     if (!options.apiKey.trim()) throw new StudentIdentityError("Student identity model is not configured");
     this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl ?? "https://api.deepseek.com").replace(/\/$/, "");
+    const baseUrl = options.baseUrl ?? "https://api.deepseek.com";
+    const providerId = options.providerId ?? "deepseek";
+    this.requestUrl = modelRequestUrl(baseUrl, providerId);
+    this.useResponses = modelApiProtocol(baseUrl, providerId) === "openai-responses";
     this.model = options.model ?? "deepseek-chat";
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 15_000;
@@ -104,15 +109,12 @@ export class OpenAICompatibleStudentIdentityClient implements StudentIdentityCli
         ];
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      response = await this.fetchImpl(this.requestUrl, {
         method: "POST",
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          model: this.model,
-          temperature: 0,
-          response_format: { type: "json_object" },
-          messages,
-        }),
+        body: JSON.stringify(this.useResponses
+          ? { model: this.model, input: messages, text: { format: { type: "json_object" } }, store: false }
+          : { model: this.model, temperature: 0, response_format: { type: "json_object" }, messages }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error: unknown) {
@@ -130,8 +132,10 @@ export class OpenAICompatibleStudentIdentityClient implements StudentIdentityCli
         "STUDENT_IDENTITY_REQUEST_FAILED",
       );
     try {
-      const payload = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
-      const content = payload.choices?.[0]?.message?.content;
+      const payload: unknown = await response.json();
+      const content = this.useResponses
+        ? responsesIdentityText(payload)
+        : (payload as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content;
       if (typeof content !== "string") throw new Error("missing content");
       const decoded = JSON.parse(content) as unknown;
       return parseIdentity(decoded);
@@ -147,6 +151,17 @@ export class OpenAICompatibleStudentIdentityClient implements StudentIdentityCli
 
 /** @deprecated Use OpenAICompatibleStudentIdentityClient. */
 export const DeepSeekStudentIdentityClient = OpenAICompatibleStudentIdentityClient;
+
+function responsesIdentityText(payload: unknown): string {
+  const response = z.object({
+    status: z.literal("completed").optional(),
+    output: z.array(z.object({ type: z.string(), content: z.unknown().optional() })),
+  }).parse(payload);
+  const messages = response.output.filter((item) => item.type === "message");
+  if (messages.length !== 1) throw new Error("Expected one identity message");
+  const parts = z.array(z.object({ type: z.literal("output_text"), text: z.string() })).min(1).parse(messages[0]!.content);
+  return parts.map((part) => part.text).join("");
+}
 
 function parseIdentity(value: unknown): StudentIdentity {
   const parsed = identitySchema.safeParse(value);

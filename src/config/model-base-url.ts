@@ -36,3 +36,8 @@ export function modelApiProtocol(value: string, providerId: string): "openai-com
   if (providerId !== "openai") return "openai-completions";
   return /\/chat\/completions\/?$/iu.test(new URL(value).pathname) ? "openai-completions" : "openai-responses";
 }
+
+export function modelRequestUrl(value: string, providerId: string): string {
+  const suffix = modelApiProtocol(value, providerId) === "openai-responses" ? "/responses" : "/chat/completions";
+  return normalizeModelBaseUrl(value) + suffix;
+}
