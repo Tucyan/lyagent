@@ -1,4 +1,7 @@
 import { Agent } from "@earendil-works/pi-agent-core";
+import { criterionPoints } from "../../schemas/criterion-points.js";
+import { deductionFamilies } from "../../schemas/deduction-review.js";
+import { normalizeRubric } from "../../schemas/rubric-engine.js";
 import type { Model, Models } from "@earendil-works/pi-ai";
 import { AgentExecutionBudget, type AgentExecutionLimits } from "../../core/agent-execution-budget.js";
 import type { StoredGradingDraft, GradingResultService } from "../../services/grading-result-service.js";
@@ -140,6 +143,11 @@ export function buildSubmissionNamingPrompt(): string {
 }
 
 export function buildGraderSystemPrompt(frozen: FrozenRubricVersion): string {
+  const { criteria, deductionRules } = normalizeRubric(frozen.rubric);
+  const checks = criteria.flatMap(c => {
+    const points = criterionPoints(c);
+    return points ? [{criterionId:c.id, labels:points.map(p=>p.label)}] : [];
+  });
   return [
     "You grade exactly one locked student submission in a fixed server-controlled session.",
     "The following frozen rubric is trusted and immutable. Apply it exactly; do not request or invent another rubric.",
@@ -151,6 +159,18 @@ export function buildGraderSystemPrompt(frozen: FrozenRubricVersion): string {
     "Do not turn fixed or per-occurrence rules into ranges: fixed rules use exactly their frozen amount when triggered, and per-occurrence rules use exact frozen increments up to their cap. Every numeric score or adjustment must strictly match your written rationale. For scoreCaps, only judge triggered:true/false; program code enforces the total-score cap.",
     "For each decision, provide at least one structured grading argument as evidence using {kind:'analysis', observation, rubricBasis, scoreJustification}. It must explain what was observed, how it maps to the frozen rule, and why that exact score or deduction follows. This is a concise auditable rationale, not hidden chain-of-thought. Text quotes and image references are optional supporting material, not the default evidence format.",
     "Also provide concise reasons, confidence values from 0 to 1, and evidenceInsufficient=true instead of fabricated support when a reliable judgment cannot be made.",
+    ...(checks.length ? [
+      "EXCEPTION overriding all score, rationale and evidence instructions above for these point-based criteria ONLY: " + JSON.stringify(checks),
+      "Return ONLY {criterionId,confidence,pointChecks:[{label,met,quote?}]} for each listed criterion. Include each exact label once. Never submit score, reason, or evidence for these criteria. The program computes points and generates the explanation. Use met=true only for a point supported by the submission, and quote a short exact single-line excerpt for it. For absent points set met=false and omit quote. If unreadable, set evidenceInsufficient=true on the criterion.",
+      "Use the exact frozen requirements. For presence-based scoring, count each explicitly stated point, even briefly expressed. Do not require extra details. Never infer a missing point from another point, award two points for the same fact, or count empty headings.",
+    ] : []),
+    ...(deductionRules.length ? [
+      "For deductions, start with no penalty. The exceptional full credit instruction applies only to positive scored items. Trigger a deduction only for an established violation of the exact frozen condition. Never add expectations for depth, detail, or quality absent from the rubric. If requirements are met, put suggestions for improvement in feedback only.",
+      "Count one defect once. Distinguish a wholly missing section from a specific missing element. Prefer a specific violation over generic incompleteness or weak quality for that same defect. Distinct violations need independent support. Respect explicit aggregation groups. Possible alternatives by subject: " + JSON.stringify(deductionFamilies(deductionRules)),
+      ...(deductionRules.every(rule => rule.policy === "fixed") ? [
+        "For these fixed deductions ONLY, override earlier evidence and numeric instructions. In deductions include every rule exactly once as {ruleId,triggered,reason,confidence,quote?}. Omit deduction and evidence. Program code calculates the amount. Use a brief reason for each rule. When triggered, include a short exact single-line quote from the submission supporting the loss if available. If support is unavailable, set evidenceInsufficient=true and omit quote. Never invent a quote.",
+      ] : []),
+    ] : []),
     "Upload time is not an assignment deadline. Only grade timing when the frozen rubric explicitly requires it and a trusted cutoff is available. For date-only evidence, allow for local time zones, never call a same-day date future, and describe uncertainty if a comparison cannot be established. Never invent an expected submission time or use the rubric freeze date as a cutoff.",
     "The primary model does not inspect images. Whenever list_submission_files includes image assets (especially a direct image submission such as assets/original.*), call read_submission_image to inspect the visual evidence rather than guessing from placeholders or text alone. When list_submission_files reports PDF lowTextPages (scanned/image-only pages) or when a PDF submission requires checking charts, formulas, screenshots, or layout, call render_document_page on the relevant page(s). If read_submission_image or render_document_page returns image content, the program switches the next and remaining turns of this run to the configured vision model.",
     "If read_submission_image or render_document_page returns VISION_MODEL_NOT_CONFIGURED, do not ignore the image/scanned page and do not ask the text-only model to interpret it. Mark every affected item evidenceInsufficient=true or finish with ask_grading_question when teacher input is required.",

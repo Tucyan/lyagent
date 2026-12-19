@@ -6,6 +6,7 @@ import type { GradingSessionService } from "../../services/grading-session-servi
 import type { WebEvidenceService } from "../../services/web-evidence-service.js";
 import type { Rubric } from "../../schemas/rubric.js";
 import { normalizeRubric } from "../../schemas/rubric-engine.js";
+import { criterionPoints } from "../../schemas/criterion-points.js";
 import { createCourseQaTools } from "../knowledge/index.js";
 
 export type GradingToolName =
@@ -305,20 +306,38 @@ function gradingDraftToolSchema(rubric?: Rubric): any {
     warnings: Type.Array(Type.String({ minLength: 1, maxLength: 1_000 }), { maxItems: 20 }),
   };
   const normalized = rubric ? normalizeRubric(rubric) : undefined;
-  const criterionIds = normalized ? normalized.criteria.map(({ id }) => id) : [];
-  const criterion = Type.Object({
+  const plans = normalized?.criteria.map(c => ({ id: c.id, points: criterionPoints(c) })) ?? [];
+  const criterionIds = plans.filter(c => !c.points).map(c => c.id);
+  const ordinary = Type.Object({
     criterionId: identifierToolSchema(criterionIds),
     selectedLevelId: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
     score: Type.Number({ minimum: 0 }),
     ...common,
   }, { additionalProperties: false });
+  const byPoints = plans.flatMap(({id,points}) => points ? [Type.Object({
+    criterionId: Type.Literal(id),
+    pointChecks: Type.Array(Type.Object({
+      label: identifierToolSchema(points.map(p => p.label)),
+      met: Type.Boolean(),
+      quote: Type.Optional(Type.String({maxLength:500,description:"Short exact single-line submission excerpt for a met point."})),
+    }, {additionalProperties:false}), {minItems:points.length,maxItems:points.length}),
+    confidence: common.confidence,
+    evidenceInsufficient: common.evidenceInsufficient,
+  }, {additionalProperties:false})] : []);
+  const alternatives = criterionIds.length ? [ordinary, ...byPoints] : byPoints;
+  const criterion = !byPoints.length ? ordinary : Type.Union(alternatives);
   const deductionIds = normalized ? normalized.deductionRules.map(({ id }) => id) : [];
+  const fixedOnly = !!normalized?.deductionRules.length && normalized.deductionRules.every(rule => rule.policy === "fixed");
   const deduction = Type.Object({
     ruleId: identifierToolSchema(deductionIds),
     triggered: Type.Boolean(),
-    deduction: Type.Number({ minimum: 0 }),
+    deduction: fixedOnly ? Type.Optional(Type.Number({ minimum: 0 })) : Type.Number({ minimum: 0 }),
     occurrences: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000 })),
     ...common,
+    ...(fixedOnly ? {
+      quote: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+      evidence: Type.Optional(common.evidence),
+    } : {}),
   }, { additionalProperties: false });
   const bonusIds = normalized ? normalized.bonusRules.map(({ id }) => id) : [];
   const bonus = Type.Object({

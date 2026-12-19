@@ -116,6 +116,10 @@ export function reviewReasonLabel(reason: string): string {
   return ({
     LOW_CONFIDENCE: "模型把握不足：请核对对应项目的评分分析和作业表现。",
     EVIDENCE_INSUFFICIENT: "评分依据不足：请补充或修正评分分析，确认分数有依据。",
+    SCORE_CONFLICT: "分数与评分理由不一致或缺少逐点判断，请对照评分标准核实后确认。",
+    LOW_SCORE: "总分或单项得分率不高于 20%，请核对是否遗漏内容或误判缺项。",
+    DEDUCTION_OVERLAP: "扣分依据可能重叠，请核对是否重复扣分，并检查暂不计入的项目。",
+    QUALITATIVE_DEDUCTION: "存在定性扣分，请对照原文核实评价尺度及扣分条件。",
     CONVERSION_WARNING: "评分注意事项需要核对：请查看具体说明；涉及转换完整性时，再对照原始报告检查正文、表格和图片。",
     NEAR_PASSING_BOUNDARY: "成绩接近及格线：请重点核对影响通过与否的评分项目。",
   } as Record<string, string>)[reason] ?? "需要教师复核：请核对报告与评分表，并在备注中记录判断。";

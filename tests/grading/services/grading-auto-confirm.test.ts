@@ -111,6 +111,102 @@ async function setupApi(autoConfirmHighConfidence: boolean) {
 }
 
 describe("High-confidence auto-confirm", () => {
+  it("enforces the opt-in in both publication entry points", async () => {
+    const { sessions, results, session } = await setupEnv();
+    try {
+      const draft = await results.submitDraft(session.id, 0, makeDraft(0.99), {
+        type: "agent",
+        id: "run",
+      });
+      await expect(
+        results.confirm(session.id, {
+          expectedVersion: draft.version,
+          confirmationMode: "auto",
+          acknowledgedReasons: [],
+          reviewNote: "",
+        }),
+      ).rejects.toThrow(GradingReviewRequiredError);
+      expect(
+        await results.tryAutoConfirm(session.id, draft.version),
+      ).toBeUndefined();
+    } finally {
+      sessions.close();
+    }
+  });
+  it("rechecks v3 unsupported deductions without changing stored grades and allows acknowledgement", async () => {
+    const { root, sessions, results, session } = await setupEnv({
+      autoConfirmHighConfidence: true,
+    });
+    try {
+      const draft = makeDraft(0.99);
+      Object.assign(draft.deductions[0]!, {
+        triggered: true,
+        deduction: 20,
+        reason: "内容缺失",
+        evidence: [
+          {
+            kind: "analysis",
+            observation: "缺少",
+            rubricBasis: "要求",
+            scoreJustification: "扣20分",
+          },
+        ],
+      });
+      const saved = await results.submitDraft(session.id, 0, draft, {
+        type: "agent",
+        id: "run",
+      });
+      const filename = path.join(
+        root,
+        "assignments",
+        session.assignmentId,
+        "results",
+        session.batchId,
+        session.studentKey + ".draft.json",
+      );
+      const original = JSON.stringify({
+        ...saved,
+        reviewPolicyVersion: 3,
+        result: {
+          ...saved.result,
+          review: { requiresReview: false, reasons: [] },
+        },
+      });
+      await writeFile(filename, original);
+      expect(await results.tryAutoConfirm(session.id, 1)).toBeUndefined();
+      expect(await readFile(filename, "utf8")).toBe(original);
+      expect(
+        (await results.readDraft(session.id))?.result.review.reasons,
+      ).toEqual(["EVIDENCE_INSUFFICIENT"]);
+      await results.confirm(session.id, {
+        expectedVersion: 1,
+        acknowledgedReasons: ["EVIDENCE_INSUFFICIENT"],
+        reviewNote: "确认扣分",
+      });
+      expect(
+        (await results.readConfirmedResult(session.id))?.result.score.earned,
+      ).toBe(80);
+    } finally {
+      sessions.close();
+    }
+  });
+  it("rechecks conflicting v2 drafts and requires explicit teacher acknowledgement", async () => {
+    const { root, sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true });
+    try {
+      const saved = await results.submitDraft(session.id, 0, makeDraft(0.97), { type: "agent", id: "old" });
+      const filename = path.join(root, "assignments", session.assignmentId, "results", session.batchId, session.studentKey + ".draft.json");
+      if (saved.result.decisions.mode !== "deductive") throw Error();
+      saved.result.decisions.deductions[0]!.reason = "本项应扣20分。";
+      await writeFile(filename, JSON.stringify({ ...saved, reviewPolicyVersion: 2 }));
+      expect(await results.tryAutoConfirm(session.id, 1)).toBeUndefined();
+      expect((await results.readDraft(session.id))?.result.review.reasons).toContain("SCORE_CONFLICT");
+      await expect(results.confirm(session.id,{expectedVersion:1,reviewNote:"",acknowledgedReasons:[]})).rejects.toThrow(GradingReviewRequiredError);
+      await results.confirm(session.id,{expectedVersion:1,reviewNote:"核对后不扣分",acknowledgedReasons:["SCORE_CONFLICT"]});
+      expect((await results.readConfirmedResult(session.id))?.confirmationMode).toBe("manual");
+    } finally {
+      sessions.close();
+    }
+  });
   it("requires a teacher note for a deduction without optional evidence, including legacy drafts", async () => {
     const { root, sessions, results, session } = await setupEnv({ autoConfirmHighConfidence: true, evidenceRequired: false });
     try {

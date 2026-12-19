@@ -41,13 +41,24 @@ function draft(confidence = 0.6, deduction = 20): Extract<GradingDraft, { mode: 
     schemaVersion: "1.0", mode: "deductive",
     deductions: [
       { ruleId: "missing", triggered: deduction > 0, deduction, reason: deduction > 0 ? "关键内容缺失" : "内容完整", evidence, confidence },
-      { ruleId: "weak", triggered: false, deduction: 0, reason: "质量可接受", evidence, confidence: 0.9 },
+      { ruleId: "weak", triggered: false, deduction: 0, reason: "质量可接受", evidence: [], confidence: 0.9 },
     ],
     strengths: ["结构清晰"], improvements: ["补充细节"], warnings: [],
   };
 }
 
 describe("GradingResultService", () => {
+  it("blocks auto-confirm when an untriggered rule copies another rule's deduction rationale", async () => {
+    const { sessions, results, session } = await setup();
+    try {
+      const copied = draft(0.99);
+      copied.deductions[1]!.evidence = copied.deductions[0]!.evidence;
+      const saved = await results.submitDraft(session.id, 0, copied, { type: "agent", id: "run-1" });
+      expect(saved.result.review.reasons).toEqual(["SCORE_CONFLICT"]);
+      expect(await results.tryAutoConfirm(session.id, saved.version)).toBeUndefined();
+    } finally { sessions.close(); }
+  });
+
   it("rejects mismatched versions even after confirmation while recovering same-version retries", async () => {
     const { root, sessions, results, session } = await setup();
     try {

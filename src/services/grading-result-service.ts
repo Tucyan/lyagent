@@ -7,6 +7,7 @@ import {
   formatAutoConfirmReviewNote,
   gradingDraftSchema,
   isHighConfidenceAutoConfirmEligible,
+  REVIEW_REASONS,
   type GradingDraft,
   type GradingResult,
   type ReviewReason,
@@ -19,7 +20,7 @@ export interface StoredGradingDraft {
   version: number;
   result: GradingResult;
   updatedAt: string;
-  reviewPolicyVersion?: 2;
+  reviewPolicyVersion?: 2 | 3 | 4;
 }
 
 export interface GradingActor {
@@ -107,11 +108,11 @@ export class GradingResultService {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
-    if (draft.reviewPolicyVersion === 2 || session.gradingStatus === "confirmed") return draft;
+    if (draft.reviewPolicyVersion === 4 || session.gradingStatus === "confirmed") return draft;
     // Older drafts stored a rounded confidence. Rebuild review metadata from
     // the locked decisions in memory, without rewriting history or the version.
     const original = draft.result;
-    const evaluated = await this.evaluateDraft(session, original.decisions);
+    const evaluated = await this.evaluateDraft(session, original.decisions, "legacy");
     if (original.submissionHash !== evaluated.submissionHash) {
       throw new GradingResultServiceError("Draft does not match the locked submission");
     }
@@ -125,7 +126,7 @@ export class GradingResultService {
     return { ...draft, result: { ...original, confidence: evaluated.confidence, review } };
   }
 
-  private async evaluateDraft(session: GradingSession, draft: unknown): Promise<GradingResult> {
+  private async evaluateDraft(session: GradingSession, draft: unknown, source: GradingActor["type"] | "legacy"): Promise<GradingResult> {
     const frozen = await this.rubrics.getVersion(session.assignmentId, session.rubricVersion);
     if (frozen.hash !== session.rubricHash) throw new GradingResultServiceError("Frozen rubric hash does not match the grading session");
     const autoConfig = this.effectiveAutoConfirmConfig(session);
@@ -133,6 +134,7 @@ export class GradingResultService {
       rubric: frozen.rubric,
       submission: await this.sessions.getLockedSubmission(session.id),
       draft,
+      source,
       lowConfidenceThreshold: autoConfig.enabled
         ? Math.min(AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD, autoConfig.minimumThreshold)
         : AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD,
@@ -146,8 +148,8 @@ export class GradingResultService {
     if (!["queued", "running", "waiting_for_teacher", "draft_ready", "needs_review"].includes(session.gradingStatus)) throw new GradingResultServiceError("Grading draft cannot be changed in the current session state");
     const existing = await this.readDraft(sessionId);
     if ((existing?.version ?? 0) !== expectedVersion) throw new GradingDraftConflictError();
-    const result = await this.evaluateDraft(session, draft);
-    const stored: StoredGradingDraft = { version: expectedVersion + 1, result, updatedAt: this.now(), reviewPolicyVersion: 2 };
+    const result = await this.evaluateDraft(session, draft, actor.type);
+    const stored: StoredGradingDraft = { version: expectedVersion + 1, result, updatedAt: this.now(), reviewPolicyVersion: 4 };
     await this.filesystem.writeText(this.draftPath(session), stringify(stored));
     if (actor.type === "teacher") {
       await this.appendAudit(session, {
@@ -184,11 +186,11 @@ export class GradingResultService {
       const autoConfig = this.effectiveAutoConfirmConfig(session);
       if (
         confirmationMode === "auto"
-        && !isHighConfidenceAutoConfirmEligible(draft.result, {
+        && (!autoConfig.enabled || !isHighConfidenceAutoConfirmEligible(draft.result, {
           gradingStatus: session.gradingStatus,
           threshold: autoConfig.overallThreshold,
           minimumThreshold: autoConfig.minimumThreshold,
-        })
+        }))
       ) {
         throw new GradingReviewRequiredError();
       }
@@ -215,6 +217,7 @@ export class GradingResultService {
       const draft = await this.readDraft(sessionId);
       if (!draft || draft.version !== expectedVersion) return undefined;
       const autoConfig = this.effectiveAutoConfirmConfig(session);
+      if (!autoConfig.enabled) return undefined;
       const overallThreshold = overrides.overallThreshold ?? autoConfig.overallThreshold;
       const minimumThreshold = overrides.minimumThreshold ?? autoConfig.minimumThreshold;
       if (
@@ -385,7 +388,7 @@ function isConfirmedGradingResult(value: unknown): value is ConfirmedGradingResu
     || typeof confirmed.confirmedAt !== "string" || !Number.isFinite(Date.parse(confirmed.confirmedAt))
     || typeof confirmed.resultHash !== "string" || !/^[a-f0-9]{64}$/u.test(confirmed.resultHash)
     || !Array.isArray(confirmed.acknowledgedReasons)) return false;
-  const validReasons = new Set<ReviewReason>(["LOW_CONFIDENCE", "EVIDENCE_INSUFFICIENT", "CONVERSION_WARNING", "NEAR_PASSING_BOUNDARY"]);
+  const validReasons = new Set<ReviewReason>(REVIEW_REASONS);
   if (!confirmed.acknowledgedReasons.every((reason) => validReasons.has(reason as ReviewReason))) return false;
   if (!confirmed.result || typeof confirmed.result !== "object" || Array.isArray(confirmed.result)) return false;
   const result = confirmed.result as Record<string, unknown>;

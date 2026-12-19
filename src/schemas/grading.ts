@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { Rubric } from "./rubric.js";
+import { criterionPoints, pointChecksSchema, scoreChecks, contradictsAmount } from "./criterion-points.js";
+import { expandFixedDeductions, reviewDeductions } from "./deduction-review.js";
 import {
   calculateNormalizedRubricScore,
   normalizeRubric,
@@ -50,6 +52,7 @@ const commonDecision = {
 
 export const criterionDecisionSchema = z.object({
   criterionId: identifierSchema,
+  pointChecks: pointChecksSchema.optional(),
   selectedLevelId: identifierSchema.optional(),
   score: scoreSchema,
   ...commonDecision,
@@ -135,7 +138,11 @@ export interface GradingResult {
   decisions: GradingDraft;
 }
 
-export type ReviewReason = "LOW_CONFIDENCE" | "EVIDENCE_INSUFFICIENT" | "CONVERSION_WARNING" | "NEAR_PASSING_BOUNDARY";
+export const REVIEW_REASONS = [
+  "LOW_CONFIDENCE", "EVIDENCE_INSUFFICIENT", "CONVERSION_WARNING", "NEAR_PASSING_BOUNDARY",
+  "SCORE_CONFLICT", "LOW_SCORE", "DEDUCTION_OVERLAP", "QUALITATIVE_DEDUCTION",
+] as const;
+export type ReviewReason = typeof REVIEW_REASONS[number];
 
 export const AUTO_CONFIRM_HIGH_CONFIDENCE_THRESHOLD = 0.85;
 export const AUTO_CONFIRM_MINIMUM_CONFIDENCE_THRESHOLD = 0.7;
@@ -199,11 +206,23 @@ export function finalizeGradingDraft(input: {
   lowConfidenceThreshold?: number;
   passingScore?: number;
   nearPassingMargin?: number;
+  source?: "agent" | "teacher" | "legacy";
 }): GradingResult {
-  const parsedDraft = gradingDraftSchema.parse(input.draft);
   const normalized = normalizeRubric(input.rubric);
-  if (parsedDraft.mode !== normalized.mode) throw new GradingResultValidationError("Grading draft mode does not match the frozen rubric");
   const submission = parseSubmission(input.submission);
+  const reasons = new Set<ReviewReason>();
+  const source = input.source ?? "agent";
+  const prepared = preparePointDecisions(input.draft, normalized.criteria, submission, source, reasons);
+  let expanded = prepared;
+  if (source === "agent") {
+    try {
+      expanded = expandFixedDeductions(prepared, normalized.deductionRules, submission);
+    } catch (error) {
+      throw new GradingResultValidationError(error instanceof Error ? error.message : "Invalid deductions");
+    }
+  }
+  const parsedDraft = gradingDraftSchema.parse(expanded);
+  if (parsedDraft.mode !== normalized.mode) throw new GradingResultValidationError("Grading draft mode does not match the frozen rubric");
   const threshold = input.lowConfidenceThreshold ?? 0.7;
 
   const scoreCapDecisions = parsedDraft.scoreCaps ?? [];
@@ -254,8 +273,10 @@ export function finalizeGradingDraft(input: {
       validateAdjustmentAmount(decision.triggered, decision.deduction, decision.occurrences, rule);
       validateDecisionEvidence(decision, rule.evidenceRequired && decision.triggered, submission);
     }
+    const resolved = reviewDeductions(normalized.deductionRules, parsedDraft.deductions, source === "agent", reasons);
+    draft = { ...parsedDraft, deductions: resolved };
     earned = calculateNormalizedRubricScore(normalized, {
-      deductions: Object.fromEntries(parsedDraft.deductions.map((decision) => [decision.ruleId, decision.triggered ? decision.deduction : 0])),
+      deductions: Object.fromEntries(resolved.map((decision) => [decision.ruleId, decision.triggered ? decision.deduction : 0])),
       scoreCaps: scoreCapsInput,
     });
     weightedConfidence = [
@@ -285,11 +306,12 @@ export function finalizeGradingDraft(input: {
       validateAdjustmentAmount(decision.triggered, decision.deduction, decision.occurrences, rule);
       validateDecisionEvidence(decision, rule.evidenceRequired && decision.triggered, submission);
     }
-    draft = { ...parsedDraft, criteria: resolvedCriteria };
+    const resolved = reviewDeductions(normalized.deductionRules, parsedDraft.deductions, source === "agent", reasons);
+    draft = { ...parsedDraft, criteria: resolvedCriteria, deductions: resolved };
     earned = calculateNormalizedRubricScore(normalized, {
       criteria: Object.fromEntries(resolvedCriteria.map((decision) => [decision.criterionId, decision.score])),
       bonuses: Object.fromEntries(parsedDraft.bonuses.map((decision) => [decision.ruleId, decision.triggered ? decision.bonus : 0])),
-      deductions: Object.fromEntries(parsedDraft.deductions.map((decision) => [decision.ruleId, decision.triggered ? decision.deduction : 0])),
+      deductions: Object.fromEntries(resolved.map((decision) => [decision.ruleId, decision.triggered ? decision.deduction : 0])),
       scoreCaps: scoreCapsInput,
     });
     weightedConfidence = [
@@ -306,12 +328,31 @@ export function finalizeGradingDraft(input: {
   const weightTotal = weightedConfidence.reduce((sum, item) => sum + item.weight, 0);
   const overall = weightTotal === 0 ? 0 : weightedConfidence.reduce((sum, item) => sum + item.confidence * item.weight, 0) / weightTotal;
   const lowCount = confidences.filter((confidence) => confidence < threshold).length;
-  const reasons = new Set<ReviewReason>();
+  // A suppressed deduction retains the original rationale, including the proposed amount.
+  if (allDecisions(parsedDraft).some(decision => {
+    const kind = "criterionId" in decision ? "score" : "deduction" in decision ? "deduction" : "bonus" in decision ? "bonus" : undefined;
+    const value = "criterionId" in decision ? decision.score : "deduction" in decision ? decision.deduction : "bonus" in decision ? decision.bonus : 0;
+    if (!kind || typeof value !== "number") return false;
+    const texts = [decision.reason];
+    if (input.source !== "teacher") {
+      for (const evidence of decision.evidence) if (evidence.kind === "analysis") texts.push(evidence.scoreJustification);
+    }
+    const maximum = "criterionId" in decision ? normalized.criteria.find(c => c.id === decision.criterionId)?.maxScore : undefined;
+    return texts.some(text => contradictsAmount(text, value, kind, maximum));
+  })) reasons.add("SCORE_CONFLICT");
   if (lowCount > 0) reasons.add("LOW_CONFIDENCE");
+  // A high total can mask a near-zero result on an individual criterion.
+  const lowItem = draft.mode !== "deductive" && draft.criteria.some(d => {
+    const item = normalized.criteria.find(c => c.id === d.criterionId)!;
+    return toUnits(d.score) * 5 <= toUnits(item.maxScore);
+  });
+  if (lowItem || toUnits(earned) * 5 <= toUnits(normalized.totalScore)) reasons.add("LOW_SCORE");
   // Optional evidence permits saving the draft, but an unsupported loss of
   // credit or low-confidence judgment must be acknowledged by a teacher.
   const needsEvidenceReview = allDecisions(draft).some((decision) => {
     if (decision.evidenceInsufficient) return true;
+    if ("triggered" in decision && decision.triggered && "deduction" in decision
+      && !decision.evidence.some(e => e.kind === "text" || e.kind === "image")) return true;
     if (decision.evidence.length > 0) return false;
     if (decision.confidence < threshold) return true;
     if ("criterionId" in decision) {
@@ -333,6 +374,48 @@ export function finalizeGradingDraft(input: {
     review: { requiresReview: reasons.size > 0, reasons: [...reasons] },
     decisions: draft,
   };
+}
+
+function preparePointDecisions(
+  raw: unknown, criteria: NormalizedCriterion[], submission: LockedSubmission,
+  source: "agent" | "teacher" | "legacy", reasons: Set<ReviewReason>,
+) {
+  if (!criteria.length) return raw;
+  const draft = z.looseObject({ criteria: z.array(z.looseObject({ criterionId: identifierSchema })).max(40) }).parse(raw);
+  const plans = new Map(criteria.map(c => [c.id, criterionPoints(c)]));
+  return { ...draft, criteria: draft.criteria.map(item => {
+    const points = plans.get(item.criterionId);
+    if (!points) {
+      if (item.pointChecks !== undefined) throw new GradingResultValidationError("Unexpected pointChecks for criterion");
+      return item;
+    }
+    if (item.pointChecks === undefined) {
+      if (source === "agent") throw new GradingResultValidationError("Missing pointChecks for " + item.criterionId);
+      reasons.add("SCORE_CONFLICT");
+      return item;
+    }
+    let computed;
+    try {
+      computed = scoreChecks(points, item.pointChecks, submission.lines, submission.path);
+    } catch (error) {
+      throw new GradingResultValidationError(error instanceof Error ? error.message : "Invalid pointChecks");
+    }
+    if (item.score !== undefined && item.score !== computed.score) {
+      reasons.add("SCORE_CONFLICT");
+      // A teacher can override the machine score. Retain the prior checks in the audit patch only.
+      if (source === "teacher") return { ...item, pointChecks: undefined };
+    }
+    if (source === "teacher") return item;
+    if (item.reason !== undefined && item.reason !== computed.reason) reasons.add("SCORE_CONFLICT");
+    if (item.evidence !== undefined) {
+      const supplied = z.array(gradingEvidenceSchema).max(20).parse(item.evidence);
+      if (supplied.some(e => e.kind === "analysis" && contradictsAmount(e.scoreJustification, computed.score, "score"))) reasons.add("SCORE_CONFLICT");
+    }
+    return {
+      ...item, pointChecks: computed.pointChecks, score: computed.score, reason: computed.reason,
+      evidence: computed.evidence, evidenceInsufficient: computed.insufficient || item.evidenceInsufficient === true,
+    };
+  }) };
 }
 
 function parseSubmission(submission: LockedSubmission): LockedSubmission & { assetPaths: string[] } {
