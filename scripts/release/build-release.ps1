@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [string]$CacheRoot = "",
-  [string]$OutputRoot = ""
+  [string]$OutputRoot = "",
+  [switch]$SkipInstall
 )
 
 Set-StrictMode -Version 2.0
@@ -13,7 +14,7 @@ if (-not $CacheRoot) { $CacheRoot = Join-Path $env:LOCALAPPDATA "CourseAgent\rel
 if (-not $OutputRoot) { $OutputRoot = Join-Path $repoRoot "release" }
 $CacheRoot = [IO.Path]::GetFullPath($CacheRoot)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
-$workRoot = Join-Path $CacheRoot "work"
+$workRoot = Join-Path $CacheRoot "work\compact"
 $lock = Get-Content -LiteralPath (Join-Path $repoRoot "release-lock.json") -Raw | ConvertFrom-Json
 $package = Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json
 $version = [string]$package.version
@@ -153,26 +154,17 @@ function Build-Package([string]$NodeRuntime) {
   if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
   New-Item -ItemType Directory -Path $stage -Force | Out-Null
   New-Item -ItemType Directory -Path (Join-Path $stage "app\dist") -Force | Out-Null
-  Copy-Directory (Join-Path $repoRoot "dist\src") (Join-Path $stage "app\dist\src")
   Copy-Directory (Join-Path $repoRoot "dist\web") (Join-Path $stage "app\dist\web")
-  Copy-Item -LiteralPath (Join-Path $repoRoot "package.json") -Destination (Join-Path $stage "app\package.json")
-  Copy-Item -LiteralPath (Join-Path $repoRoot "package-lock.json") -Destination (Join-Path $stage "app\package-lock.json")
   Copy-Item -LiteralPath (Join-Path $repoRoot "start-course-agent.bat") -Destination $stage
   Copy-Item -LiteralPath (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination $stage
   Copy-Item -LiteralPath (Join-Path $repoRoot "release-lock.json") -Destination $stage
-  Copy-Directory $NodeRuntime (Join-Path $stage "runtime\node")
-
-  $savedPath = $env:PATH
-  try {
-    $env:PATH = (Join-Path $stage "runtime\node") + ";" + $env:PATH
-    $appRoot = Join-Path $stage "app"
-    $bundledNode = Join-Path $stage "runtime\node\node.exe"
-    Invoke-External (Join-Path $stage "runtime\node\npm.cmd") @("ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund") $appRoot
-    $prebuildInstall = Join-Path $appRoot "node_modules\prebuild-install\bin.js"
-    $betterSqliteRoot = Join-Path $appRoot "node_modules\better-sqlite3"
-    Invoke-External $bundledNode @($prebuildInstall, "--force") $betterSqliteRoot
+  $runtimeDir = Join-Path $stage "runtime\node"
+  New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+  foreach ($file in @("node.exe", "LICENSE")) {
+    Copy-Item -LiteralPath (Join-Path $NodeRuntime $file) -Destination $runtimeDir
   }
-  finally { $env:PATH = $savedPath }
+  Invoke-External (Join-Path $runtimeDir "node.exe") @((Join-Path $PSScriptRoot "bundle-teacher.mjs"), (Join-Path $stage "app"))
+  Copy-Item -LiteralPath (Join-Path $repoRoot "dist\src\build-info.json") -Destination (Join-Path $stage "app\dist\src")
 
   $abi = Test-BetterSqliteAbi $stage
   Test-LocalDocumentEngine $stage
@@ -181,6 +173,7 @@ function Build-Package([string]$NodeRuntime) {
   if ($build.version -ne $version) { throw "Application and build versions differ" }
   $manifest = [ordered]@{
     build = $build
+    layout = "compact"
     schemaVersion = 1
     name = "course-agent"
     version = $version
@@ -200,7 +193,7 @@ New-Item -ItemType Directory -Path $CacheRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
-Invoke-External "npm.cmd" @("ci", "--no-audit", "--no-fund") $repoRoot
+if (-not $SkipInstall) { Invoke-External "npm.cmd" @("ci", "--no-audit", "--no-fund") $repoRoot }
 Invoke-External "npm.cmd" @("run", "build") $repoRoot
 $nodeRuntime = Initialize-NodeRuntime
 Build-Package $nodeRuntime | Write-Host

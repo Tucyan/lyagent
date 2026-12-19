@@ -81,6 +81,8 @@ git hook run pre-commit
 
 ## 启动恢复与数据保留
 
+Windows 教师端启动器依次尝试本机端口 3001 至 3010。若这些端口都被占用或被系统保留，启动器会请求系统分配空闲的环回端口。请使用启动窗口显示的实际地址，勿假设每次端口相同。
+
 启动时读取受保护的配置快照、打开 `grading.sqlite` 并迁移控制表。服务随后恢复单份排队任务、仍可自动重试的转换、批次上传草稿和批改租约。单份已领取 run 中断后标记为 `INTERRUPTED`，教师可以重试。批次优先复用有效快照或草稿。发布与复核的具体一致性规则见[领域与存储](domain-and-storage.md)。
 
 保留教师 Workspace 根目录可同时保留知识发布版本、评分标准、提交与结果、会话、批次树和 SQLite 状态。若要手工复制业务数据，先关闭所有写入该 Workspace 的教师端、学生端与后台进程，再备份整个 Workspace。保留原数据，恢复演练使用单独位置。Windows DPAPI 密钥独立于 Workspace，凭据目录绑定 Windows 用户和规范路径，迁移后可能需要重新配置模型与同步令牌。独立部署的学生端 Workspace 应另行备份，其中包含学生端数据库、会话和同步后的资料。产品化的备份、恢复和诊断属于 [M6](../docs/superpowers/plans/2026-08-02-course-agent-milestones.md#m6本地备份恢复与可重复运行)。
@@ -97,7 +99,9 @@ git hook run pre-commit
 
 ## 验证 Windows 发布包
 
-1. 从当前源码构建教师端发布包时运行 `npm run release:win`，输出单一纯 Node 轻量包 `release/course-agent-v<version>-win-x64.zip`（内置 Node 运行时、`better-sqlite3` 与 `mupdf` WASM，文档解析随应用运行）。运行时版本和下载校验见 [release-lock.json](../release-lock.json)。
+1. 在 Windows x64 上使用 [.node-version](../.node-version) 指定的 Node，运行 `npm run release:win`，输出教师端 `release/course-agent-v<version>-win-x64.zip`。默认先执行 `npm ci`。已按同一锁文件和 Node 版本安装依赖的工作区可用 `npm run release:win -- -SkipInstall`。运行时版本和下载校验见 [release-lock.json](../release-lock.json)。
+
+   [发布脚本](../scripts/release/bundle-teacher.mjs)用 esbuild 分别打包启动器和教师服务，保留教师静态资源、SQLite 原生模块及加载代码、MuPDF 的 JS 和 WASM。只携带 Node 可执行文件和许可，依赖许可汇入 `app/DEPENDENCY-NOTICES.txt`。清单以 `layout=compact` 标记精简包。首次运行不安装依赖。建议用仓库外的全新解压目录验证，避免开发依赖掩盖漏打包问题。
 2. 取得 ZIP 及与其对应的外部 `SHA256SUMS.txt`。在源码根目录运行以下命令核对。默认检查 `release/` 中匹配的压缩包，其他目录可传 `-ReleaseRoot`。缺少清单或哈希不一致时，重新取得正确的发布包与清单，保留原始期望值。该步骤只核对压缩包 SHA-256，不做包内逐文件哈希、清单或数量扫描。
 
    ```powershell

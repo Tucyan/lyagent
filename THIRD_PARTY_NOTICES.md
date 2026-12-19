@@ -2,7 +2,9 @@
 
 Course Agent bundles the following redistributable runtimes and open-source
 components. This notice is informational and does not replace the license files
-shipped inside each runtime or npm dependency directory.
+shipped with the application. The compact Windows build keeps the Node.js
+license in `runtime/node/LICENSE` and collects dependency licenses and
+notices in `app/DEPENDENCY-NOTICES.txt`.
 
 | Component | Version | License | Project |
 |---|---:|---|---|

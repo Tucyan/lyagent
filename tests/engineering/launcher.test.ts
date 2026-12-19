@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   APP_RESTART_EXIT_CODE,
+  launcherPortCandidates,
   PortReservation,
   descriptorFor,
   readHealthyDescriptor,
@@ -15,6 +16,17 @@ import {
 const tempDir = useTempDirs();
 
 describe("launcher ports and runtime descriptor", () => {
+  it("keeps the preferred ports ahead of a system-assigned fallback when Windows reserves the range", async () => {
+    const candidates = launcherPortCandidates();
+    expect(candidates).toEqual([3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 0]);
+    const reservation = await PortReservation.acquire(candidates);
+    try {
+      expect(reservation.port).toBeGreaterThan(0);
+    } finally {
+      await reservation.release();
+    }
+  });
+
   it("reserves the first actually bindable loopback port until released", async () => {
     const occupied = net.createServer();
     await new Promise<void>((resolve) => occupied.listen(0, "127.0.0.1", resolve));

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { resolveWorkspaceIdentity } from "./config/workspace-identity.js";
 import { acquireLauncherMutex } from "./launcher/windows-mutex.js";
 import { appLaunchSpec, defaultWorkspaceRoot, writeRuntimeDescriptor, type LaunchSpec } from "./launcher/runtime.js";
-import { descriptorFor, PortReservation, readHealthyDescriptor, runSupervisor, type LauncherChild } from "./launcher/supervisor.js";
+import { descriptorFor, launcherPortCandidates, PortReservation, readHealthyDescriptor, runSupervisor, type LauncherChild } from "./launcher/supervisor.js";
 
 class LauncherFailure extends Error { constructor(message: string, public readonly code: number) { super(message); } }
 class ShutdownRequested extends Error {}
@@ -26,7 +26,7 @@ if (!mutex.acquired) {
 
 await rm(descriptorFile, { force: true });
 
-const appCandidates = Array.from({ length: 10 }, (_, index) => 3001 + index);
+const appCandidates = launcherPortCandidates();
 let appReservation = await PortReservation.acquire(appCandidates);
 let appReleased = false;
 let opened = false;
@@ -68,7 +68,9 @@ try {
           return child;
         }
         await terminateTree(child.pid, child.startedAt);
-        remaining.splice(remaining.indexOf(appReservation.port), 1);
+        // A dynamic reservation returns the actual port instead of the requested zero.
+        const candidate = remaining.includes(appReservation.port) ? appReservation.port : 0;
+        remaining.splice(remaining.indexOf(candidate), 1);
         if (shuttingDown) throw new ShutdownRequested();
       }
       throw new LauncherFailure("应用网页服务未能启动。请关闭本次窗口后重新启动一次；仍失败时保留提示并提供发布包版本，已有业务数据请勿删除。", 1);

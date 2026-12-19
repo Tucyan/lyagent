@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -42,13 +42,39 @@ describe("Windows release builder", () => {
     expect(script).not.toContain("$Size.Value");
     expect(script).toContain("Move-Item");
     expect(script).toContain("$inner = @(Get-ChildItem -LiteralPath $temporary -Directory)");
-    expect(script).toContain('"ci", "--omit=dev"');
-    expect(script).toContain('"--ignore-scripts"');
-    expect(script).toContain("node_modules\\prebuild-install\\bin.js");
-    expect(script).toContain("Invoke-External $bundledNode @($prebuildInstall");
+    expect(script).toContain("bundle-teacher.mjs");
+    expect(script).not.toMatch(/--omit=dev|prebuild-install|Copy-Directory \$NodeRuntime/);
     expect(script).toContain("Test-LocalDocumentEngine");
     expect(script).not.toMatch(/docling|python\.exe|Initialize-PythonRuntime/i);
   });
+
+  it("stages a compact teacher runtime that can open SQLite and load MuPDF outside the checkout", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "teacher bundle-"));
+    try {
+      execFileSync(process.execPath, ["scripts/release/bundle-teacher.mjs", directory], { cwd: root });
+      const files = await readdir(directory, { recursive: true });
+      expect(files.length).toBeLessThan(65);
+      expect(files).toContain(path.join("dist", "src", "launcher.js"));
+      expect(files).toContain(path.join("dist", "src", "main.js"));
+      expect(files).toContain("DEPENDENCY-NOTICES.txt");
+      expect(files.some((file) => /\.map$|\.d\.ts$|\.br$/.test(file))).toBe(false);
+      const probe = `
+        import Database from 'better-sqlite3';
+        import * as mupdf from 'mupdf';
+        const db = new Database(':memory:');
+        console.log(db.prepare('select 42').pluck().get(), typeof mupdf.Document.openDocument);
+        db.close();
+      `;
+      expect(
+        execFileSync(process.execPath, ["--no-global-search-paths", "--input-type=module", "-e", probe], {
+          cwd: directory,
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("42 function");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("stages runtime inputs and emits manifests, archive hashes, and engine metadata", async () => {
     const script = await text("scripts/release/build-release.ps1");

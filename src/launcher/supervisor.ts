@@ -4,6 +4,11 @@ import { z } from "zod";
 
 export const APP_RESTART_EXIT_CODE = 42;
 
+export function launcherPortCandidates(): number[] {
+  // Windows may reserve the entire preferred range. Zero requests an available loopback port.
+  return [...Array.from({ length: 10 }, (_, index) => 3001 + index), 0];
+}
+
 export class PortReservation {
   private constructor(public readonly port: number, private readonly server: Server) {}
   static async acquire(candidates: number[]): Promise<PortReservation> {
