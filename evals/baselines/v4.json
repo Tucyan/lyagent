@@ -1,0 +1,31 @@
+{
+  "pins": {
+    "fixtures": "709ef1369778c3b0a82e0137cf63a2b4437c3639959a0b151bf3a89fca4bcf34",
+    "prompts": "4ec2230dff52e15e5c304ce111c62dd8bc3620699373ba2a940286e9e088c099",
+    "evaluator": "15eac64a8d524a3268f237675d9b0d76e34ca2fbe9a16e555fb9635fb37485d6",
+    "dependencies": "97f533a00607ac1c2d77a862a55dff9f918c7cbdb5c828a19de3c899e8df2de1",
+    "profile": {
+      "model": "deepseek-v4-flash",
+      "provider": "deepseek",
+      "executionLimits": {
+        "maxTurns": 12,
+        "maxToolCalls": 24,
+        "timeoutMs": 120000
+      }
+    }
+  },
+  "offline": {
+    "answerable": 30,
+    "citations": 1,
+    "insufficient": 10,
+    "samples": 20,
+    "attempts": 60,
+    "mae": 0,
+    "inRange": 1,
+    "auto": 36,
+    "falseAuto": 0,
+    "maxSpread": 0,
+    "externalCalls": 0,
+    "replayed": 242
+  }
+}

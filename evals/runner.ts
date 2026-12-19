@@ -10,6 +10,8 @@ import { RubricService } from "../src/services/rubric-service.js";
 import { GradingSessionService } from "../src/services/grading-session-service.js";
 import { GradingResultService } from "../src/services/grading-result-service.js";
 import { validateRubric, rubricSchema } from "../src/schemas/rubric.js";
+import { criterionPoints } from "../src/schemas/criterion-points.js";
+import { normalizeRubric } from "../src/schemas/rubric-engine.js";
 import { isHighConfidenceAutoConfirmEligible } from "../src/schemas/grading.js";
 import { courses, questions, rubric, request, samples } from "./fixtures/course.js";
 import { formats, matchesSource } from "./fixtures/formats.js";
@@ -34,7 +36,8 @@ function snapshot(course: (typeof courses)[number]) {
   );
 }
 
-function scriptedDraft(lines: string[], file: string) {
+function scriptedDraft(lines: string[]) {
+  const normalized = normalizeRubric(rubricSchema.parse(rubric));
   return {
     schemaVersion: "1.0",
     mode: "additive",
@@ -42,13 +45,16 @@ function scriptedDraft(lines: string[], file: string) {
     strengths: [],
     improvements: [],
     criteria: lines.map((quote, i) => {
-      const score = quote.split("；").length;
+      const points = criterionPoints(normalized.criteria[i]!);
+      if (!points) throw new Error("Expected a checklist rubric");
+      const excerpts = quote.split("；");
       return {
         criterionId: rubric.criteria[i]!.id,
-        score,
-        reason: "按已呈现要点逐项计分",
-        confidence: !i && score === 1 ? 0.55 : 0.96,
-        evidence: [{ kind: "text", path: file, heading: "观察报告", startLine: i + 1, endLine: i + 1, quote }],
+        confidence: !i && excerpts.length === 1 ? 0.55 : 0.96,
+        pointChecks: points.map(({ label }) => {
+          const excerpt = excerpts.find((s) => s.startsWith(label + "："));
+          return excerpt ? { label, met: true, quote: excerpt } : { label, met: false };
+        }),
       };
     }),
   };
@@ -163,7 +169,7 @@ export async function runSuite(real: boolean, refs?: Map<string, Reference>) {
             const file = (await sessions.getLockedSubmission(session.id)).path;
             model.prepare([
               tool("read_submission_lines", { path: file, startLine: 1, endLine: 2 }),
-              tool("submit_grading_draft", { expectedVersion: 0, draft: scriptedDraft(lines, file) }),
+              tool("submit_grading_draft", { expectedVersion: 0, draft: scriptedDraft(lines) }),
             ]);
             const grader = createPiAssignmentGrader({
               ...model.agent,

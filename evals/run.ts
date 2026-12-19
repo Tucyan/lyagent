@@ -8,7 +8,7 @@ import { readConsensus } from "./review.js";
 import { profile } from "./provider.js";
 import { runSuite } from "./runner.js";
 
-const baselineVersion = "v2";
+const baselineVersion = "v4";
 
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -69,6 +69,7 @@ async function main() {
     prompts: fingerprint([
       "src/agents/{assignment-grader,rubric-designer,course-qa}/agent.ts",
       "src/tools/{grading,knowledge,rubric}/**/*.ts",
+      "src/schemas/{criterion-points,deduction-review,grading,rubric-engine}.ts",
     ]),
     evaluator: fingerprint(["evals/*.ts"]),
     dependencies: fingerprint(["package-lock.json"]),
