@@ -8,7 +8,7 @@
 
 2026-12-20 补充。已实现[逐点计分与扣分校验](../../.docs/domains/rubric.md#计分边界)，可识别的明确得分点由程序汇总，核对引文和分值冲突。固定扣分可由程序计算，未分组的同主题规则按可识别的重叠关系暂缓叠扣，保留原判断。回归入口见[逐点用例](../../tests/grading/services/grading-points.test.ts)和[扣分用例](../../tests/grading/services/deduction-review.test.ts)。
 
-待用户核对。用[复杂报告](../../tests/fixtures/single-grading/ai-life-report/README.md)检查扣分能否定位到原文，再用重叠规则检查暂缓项、教师修改及确认导出。对照[真实模型结果和旧判断回放](2026-12-20-deduction-review.md)，区分程序去重与模型判断变化。原有验收场景仍需执行。
+用[复杂报告](../../tests/fixtures/single-grading/ai-life-report/README.md)检查扣分定位、教师修改及确认导出，见[教师端验收](2026-12-21-m4-m5-teacher.md)。重叠规则的暂缓项见[真实模型结果和旧判断回放](2026-12-20-deduction-review.md)。
 
 ## 启动准备
 
@@ -70,7 +70,7 @@
 
 ## 用户结论
 
-- 状态：pending
-- 测试人：
-- 测试日期：
-- 备注：
+- 状态：accepted
+- 测试人：Codex，按用户要求执行教师工作流
+- 测试日期：2026-12-21
+- 备注：按用户明确指示登记。见[验证范围与保留项](2026-12-21-m4-m5-teacher.md)。

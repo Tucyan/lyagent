@@ -52,11 +52,11 @@ changes_requested → in_progress
 | M1 | 课程资料导入、预览、发布和回滚。失败时保持旧 active release。 | accepted | [M1 验收](../../acceptance/M1-knowledge-library.md) |
 | M2 | Web 课程答疑、原文引用、跨课程隔离和资料不足提示。 | accepted | [M2 验收](../../acceptance/M2-web-course-qa.md) |
 | M3 | 加分、减分和混合评分标准的设计、校验、冻结和修订。 | accepted | [M3 验收](../../acceptance/M3-rubric-design.md) |
-| M4 | 单份报告转换、按冻结标准批改、复核、审计和成绩导出。 | ready_for_user_test | [M4 验收](../../acceptance/M4-single-grading.md) |
-| M5 | 可恢复上传、并发批改、暂停、重试、批次复核和班级汇总。 | ready_for_user_test | [M5 验收](../../acceptance/M5-batch-grading.md) |
+| M4 | 单份报告转换、按冻结标准批改、复核、审计和成绩导出。 | accepted | [M4 验收](../../acceptance/M4-single-grading.md) |
+| M5 | 可恢复上传、并发批改、暂停、重试、批次复核和班级汇总。 | accepted | [M5 验收](../../acceptance/M5-batch-grading.md) |
 | M6 | 本地备份、恢复和运行诊断。 | planned | [M6 计划](#m6本地备份恢复与可重复运行) |
 
-M4 和 M5 的交付记录仍待用户确认。源码实测、浏览器记录和自动化通过均作为验收证据。两项均经用户明确验收后进入 M6。
+2026-12-21 按用户明确指示将 M4、M5 记为已验收。[教师端实测与问题清单](../../acceptance/2026-12-21-m4-m5-teacher.md)记录三项问题的修复、复验及验证边界。M6 尚未启动。
 
 2026-12-20 补充了 [M4 计分与证据回归](../../acceptance/M4-single-grading.md#计分与证据回归)和 [M5 自动确认回归](../../acceptance/M5-batch-grading.md#自动确认回归)。[后续批改计划](2026-12-18-grading-milestones.md#可复用的批改基线)列出 M8、M10、M11 可沿用的实现与待验证项。这些记录不改变阶段状态或启动顺序。
 
