@@ -51,6 +51,8 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+type DraftOption = Pick<BatchUpload, "id" | "title" | "assignmentId" | "rubricVersion">;
+
 export function GradingBatchPage() {
   const toast = useToast();
   const [rubrics, setRubrics] = useState<BatchFrozenRubric[]>([]);
@@ -63,6 +65,8 @@ export function GradingBatchPage() {
   const [creatingBatch, setCreatingBatch] = useState(false);
   const [detail, setDetail] = useState<Batch>();
   const [uploadDraft, setUploadDraft] = useState<BatchUpload>();
+  const [draftOptions, setDraftOptions] = useState<DraftOption[]>([]);
+  const [draftListFailed, setDraftListFailed] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [assetFiles, setAssetFiles] = useState<File[]>([]);
   const [title, setTitle] = useState("班级批量批改");
@@ -162,6 +166,23 @@ export function GradingBatchPage() {
     setDetail(next);
     return next;
   };
+  useEffect(() => {
+    let current = true;
+    setDraftOptions([]);
+    setDraftListFailed(false);
+    if (!activeCourseId || uploadDraft?.id) return;
+    void api<DraftOption[]>(`/api/grading/batch-uploads?courseId=${encodeURIComponent(activeCourseId)}`)
+      .then((items) => {
+        if (current) setDraftOptions(items);
+      })
+      .catch(() => {
+        if (current) setDraftListFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [activeCourseId, uploadDraft?.id]);
+
   const refreshDraft = async (id = uploadDraft?.id) => {
     const lease = draftGate.current.begin();
     if (!id) return undefined;
@@ -174,6 +195,13 @@ export function GradingBatchPage() {
 
   useEffect(() => {
     const loadForCourse = async () => {
+      draftGate.current.invalidate();
+      uploadDraftIdRef.current.set(undefined);
+      setUploadDraft(undefined);
+      setFiles([]);
+      setAssetFiles([]);
+      setIdentities({});
+      setUploadErrors([]);
       try {
         const urlCourseId = readCourseFromUrl();
         const courses = urlCourseId
@@ -205,14 +233,13 @@ export function GradingBatchPage() {
         selectedIdRef.current = "";
         setSelectedId("");
         setDetail(undefined);
-        uploadDraftIdRef.current.set(undefined);
-        setUploadDraft(undefined);
         const nextBatches = await refreshList(
           nextRubrics.find((item) => `${item.assignmentId}:${item.version}` === key),
           requestedBatchId,
           { scope: initialHistoryScope, courseId: nextCourseId },
         );
-        if (nextBatches?.some((batch) => batch.id === requestedBatchId)) {
+        if (!nextBatches) return;
+        if (nextBatches.some((batch) => batch.id === requestedBatchId)) {
           setCreatingBatch(false);
           setNotice("已返回当前批次。");
           return;
@@ -233,7 +260,10 @@ export function GradingBatchPage() {
                   setSelectedId(id);
                 },
               });
-            if (!wasAlreadyCommitted) setNotice("已恢复上次未完成的批次上传草稿。");
+            if (restored && !wasAlreadyCommitted) {
+              setRubricKey(`${restored.assignmentId}:${restored.rubricVersion}`);
+              setNotice("已恢复上次未完成的批次上传草稿。");
+            }
           } catch {
             if (localStorage.getItem(draftStorageKey) === draftId && uploadDraftIdRef.current.matches(draftId)) {
               localStorage.removeItem(draftStorageKey);
@@ -286,6 +316,40 @@ export function GradingBatchPage() {
       { intervalMs: 800, onError: (error) => setNotice((error as Error).message) },
     );
   }, [uploadDraft?.id, uploadDraft?.status, uploadDraft?.items.map(({ status }) => status).join(",")]);
+
+  const openDraft = async (id: string) => {
+    const option = draftOptions.find((draft) => draft.id === id);
+    if (!option || busy) return;
+    setBusy(true);
+    const lease = draftGate.current.begin();
+    try {
+      const draft = await api<BatchUpload>(`/api/grading/batch-uploads/${id}`);
+      if (!lease.isCurrent()) return;
+      if (
+        draft.status !== "draft" ||
+        draft.assignmentId !== option.assignmentId ||
+        draft.rubricVersion !== option.rubricVersion
+      ) {
+        setDraftOptions((items) => items.filter((item) => item.id !== id));
+        setNotice("草稿已变更，请刷新批次列表。");
+        return;
+      }
+      uploadDraftIdRef.current.set(id);
+      localStorage.setItem(batchDraftStorageKey(activeCourseId), id);
+      const key = `${draft.assignmentId}:${draft.rubricVersion}`;
+      setRubricKey(key);
+      localStorage.setItem(batchRubricStorageKey(activeCourseId), key);
+      setCreatingBatch(false);
+      setUploadDraft(draft);
+      setUploadErrors([]);
+      setIdentities({});
+      setNotice("已恢复上传草稿，可继续补充、替换或取消。");
+    } catch (error) {
+      if (lease.isCurrent()) toast.fromError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const chooseRubric = async (key: string) => {
     setRubricKey(key);
@@ -529,6 +593,7 @@ export function GradingBatchPage() {
       uploadDraftIdRef.current.set(undefined);
       setUploadDraft(undefined);
       setUploadErrors([]);
+      setAssetFiles([]);
       selectedIdRef.current = batch.id;
       setSelectedId(batch.id);
       setCreatingBatch(false);
@@ -554,6 +619,7 @@ export function GradingBatchPage() {
       uploadDraftIdRef.current.set(undefined);
       setUploadDraft(undefined);
       setUploadErrors([]);
+      setAssetFiles([]);
       const msg = result.preservedSessionIds.length
         ? `草稿已取消；已创建的 ${result.preservedSessionIds.length} 个会话已安全保留。`
         : "上传草稿和未使用的暂存文件已清理。";
@@ -742,11 +808,52 @@ export function GradingBatchPage() {
           >
             ＋ 新建批改批次
           </button>
+          {!uploadDraft && draftListFailed && <span role="alert">草稿列表加载失败，请刷新重试。</span>}
+          {!uploadDraft && draftOptions.length > 0 && (
+            <label>
+              恢复上传草稿
+              <select
+                value=""
+                disabled={busy || files.length > 0 || assetFiles.length > 0}
+                onChange={(event) => void openDraft(event.target.value)}
+              >
+                <option value="">当前课程有 {draftOptions.length} 份未完成草稿</option>
+                {draftOptions.map((draft) => {
+                  const rubric = rubrics.find(
+                    (r) => r.assignmentId === draft.assignmentId && r.version === draft.rubricVersion,
+                  );
+                  return (
+                    <option key={draft.id} value={draft.id}>
+                      {draft.title} · {rubric?.title} v{draft.rubricVersion}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          )}
+          {uploadDraft && (
+            <button
+              type="button"
+              disabled={busy || busyItemIds.length > 0}
+              onClick={() => {
+                draftGate.current.invalidate();
+                uploadDraftIdRef.current.set(undefined);
+                localStorage.removeItem(batchDraftStorageKey(activeCourseId));
+                setUploadDraft(undefined);
+                setAssetFiles([]);
+                setCreatingBatch(false);
+                setNotice("已保留服务端草稿。可在同一工作区、同一课程下继续上传。");
+              }}
+            >
+              保留草稿并返回
+            </button>
+          )}
           {!showGuidedCreate && (
             <label>
               评分标准
               <select
                 aria-label="批量评分标准"
+                disabled={Boolean(uploadDraft) || busy}
                 value={rubricKey}
                 onChange={(event) => void chooseRubric(event.target.value)}
               >

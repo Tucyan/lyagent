@@ -225,6 +225,15 @@ export class GradingBatchUploadService {
     return this.getUpload(id);
   }
 
+  listDrafts(assignmentIds: string[]) {
+    return this.database.prepare(`
+      SELECT id, title, assignment_id AS assignmentId, rubric_version AS rubricVersion
+      FROM grading_batch_uploads
+      WHERE status = 'draft' AND assignment_id IN (SELECT value FROM json_each(?))
+      ORDER BY updated_at DESC, rowid DESC
+    `).all(JSON.stringify(assignmentIds)) as Pick<GradingBatchUpload, "id" | "title" | "assignmentId" | "rubricVersion">[];
+  }
+
   async getUpload(id: string): Promise<GradingBatchUpload> {
     const row = this.database.prepare("SELECT * FROM grading_batch_uploads WHERE id = ?").get(id) as UploadRow | undefined;
     if (!row) throw new GradingBatchUploadError("BATCH_UPLOAD_NOT_FOUND", "批次上传草稿不存在");

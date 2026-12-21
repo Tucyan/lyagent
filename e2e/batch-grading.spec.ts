@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { test } from "./fixtures.js";
 
-test("批量上传草稿与人工改分可恢复，正式成绩只导出已确认项", async ({ page, workbench }) => {
+test("批量上传草稿与人工改分可恢复，正式成绩只导出已确认项", async ({ page, browser, workbench }) => {
   const title = "合成实验班第一次作业";
   const first = page.getByRole("row").filter({ hasText: "990001" });
   const second = page.getByRole("row").filter({ hasText: "990002" });
@@ -33,6 +33,15 @@ test("批量上传草稿与人工改分可恢复，正式成绩只导出已确�
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect(first).toContainText("已就绪");
     await expect(second).toContainText("已就绪");
+    const fresh = await browser.newPage();
+    try {
+      await fresh.goto(`${workbench}/grading/batches`);
+      await fresh.getByLabel("恢复上传草稿").selectOption({ label: title + " · M5 合成报告评分表 v1" });
+      await expect(fresh.getByRole("heading", { name: title })).toBeVisible();
+      await expect(fresh.getByRole("button", { name: "创建正式批次" })).toBeEnabled();
+    } finally {
+      await fresh.close();
+    }
     await commit.click();
   });
 
@@ -81,5 +90,26 @@ test("批量上传草稿与人工改分可恢复，正式成绩只导出已确�
     expect(values[columns.indexOf("学生姓名")]).toBe("合成甲");
     expect(values[columns.indexOf("学号")]).toBe("990001");
     expect(values[columns.indexOf("总分")]).toBe("9");
+  });
+
+  await test.step("混合下载始终保留状态并跟随勾选更新提示", async () => {
+    await page.getByRole("radio", { name: "含待复核汇总" }).click();
+    const status = page.getByRole("checkbox", { name: "复核状态" });
+    await expect(status).toBeChecked();
+    await expect(status).toBeDisabled();
+    await expect(page.getByText(/含 1 条待复核成绩/)).toBeVisible();
+    const ready = page.waitForEvent("download");
+    await page.getByRole("button", { name: "确认下载 CSV（2 条）" }).click();
+    const file = await ready;
+    expect(file.suggestedFilename()).toContain("含未确认成绩");
+    const csv = await readFile(await file.path(), "utf8");
+    expect(csv).toContain("复核状态");
+    expect(csv).toContain("待复核");
+    expect(csv).toContain("已确认");
+    await second.getByRole("checkbox").uncheck();
+    await expect(page.getByText(/含 0 条待复核成绩/)).toBeVisible();
+    await page.getByRole("radio", { name: "仅已确认成绩" }).click();
+    await expect(status).toBeEnabled();
+    await expect(status).not.toBeChecked();
   });
 });

@@ -6,6 +6,8 @@
 
 ## 上传草稿
 
+同一工作区的浏览器可通过 `GET /api/grading/batch-uploads?courseId=…` 查找当前课程全部未提交草稿。服务按课程下的评分表过滤，仅返回草稿 ID、标题、评分表 ID 和版本。选择后读取详情。浏览器只记住上次打开的草稿 ID，「保留草稿并返回」清除此指针，提交或取消后草稿退出列表。尚未上传的文件和未保存的输入无法跨浏览器恢复。
+
 `grading_batch_uploads` 和 `grading_batch_upload_items` 记录可恢复状态，文件暂存于 `batch-uploads/`。每项从 `pending` 开始，按需补身份（`identity_required`）、转换（`converting`）和命名（`naming`），最后就绪（`ready`）或失败（`failed`）。共享附件按每份 Markdown 的实际引用筛选。
 
 | 操作 | 并发与中断处理 |

@@ -78,6 +78,24 @@ async function processOriginal(service: GradingBatchUploadService, draft: Awaite
 }
 
 describe("GradingBatchUploadService", () => {
+  it("lists only unfinished uploads for the selected course assignments without student details", async () => {
+    const service = new GradingBatchUploadService(await tempDir("draft-list-"), dependencies().value);
+    try {
+      const draft = await createDraft(service, "继续上传");
+      const cancelled = await createDraft(service, "已取消");
+      await service.cancelUpload(cancelled.id);
+      const committed = await createDraft(service, "已提交");
+      await processOriginal(service, committed);
+      await service.commitUpload(committed.id);
+      expect(service.listDrafts([])).toEqual([]);
+      expect(service.listDrafts([randomUUID()])).toEqual([]);
+      expect(service.listDrafts([draft.assignmentId])).toEqual([{
+        id: draft.id, title: draft.title, assignmentId: draft.assignmentId, rubricVersion: 1,
+      }]);
+    } finally {
+      service.close();
+    }
+  });
   it("applies the replacement cleanup migration to an existing upload database", async () => {
     const root = await tempDir("batch-upload-migration-");
     const deps = dependencies();

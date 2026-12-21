@@ -81,6 +81,11 @@ export function registerGradingBatchRoutes(
     gradingEnabled: boolean;
   },
 ) {
+  scoped.get("/api/grading/batch-uploads", async (request) => {
+    const { courseId } = z.object({ courseId: z.string().uuid() }).parse(request.query);
+    const assignments = await rubrics.listAssignments({ courseId });
+    return uploads.listDrafts(assignments.map(({ id }) => id));
+  });
   scoped.post("/api/grading/batch-uploads", async (request, reply) => {
     const input = createBatchUploadSchema.parse(request.body);
     await rubrics.getVersion(input.assignmentId, input.rubricVersion);
