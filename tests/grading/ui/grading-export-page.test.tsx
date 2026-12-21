@@ -216,8 +216,9 @@ describe("GradingExportPage", () => {
         batchId: "batch-review",
         includeUnconfirmed: true,
       });
-      // Inline needs_review badge appears on pending row even when reviewStatus column isn't selected
-      expect(page.container.querySelectorAll(".export-row-review-tag")).toHaveLength(1);
+      expect(previewPayloads.at(-1)?.columns.reviewStatus).toBe(true);
+      expect(page.container.textContent).toContain("含 1 条待复核成绩");
+      expect(page.container.querySelector(".export-column-chips input[disabled]:checked")).not.toBeNull();
       expect(page.container.querySelector("tr.is-needs-review")?.textContent).toContain("李华");
 
       const selectAllBox = page.container.querySelector<HTMLInputElement>("thead input[aria-label='全选或取消全选当前记录']");

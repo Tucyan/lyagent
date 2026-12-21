@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GradingCsvExportService } from "../../../src/services/grading-csv-export-service.js";
+import { csvConfidence } from "../../../src/services/grading-csv-confidence.js";
 
 const sessions = [
   { id: "s1", courseId: "c1", assignmentId: "a1", rubricVersion: 1, studentName: "=恶意姓名", studentNumber: "20260001", submissionTitle: "低碳,交通", gradingStatus: "confirmed" },
@@ -203,12 +204,37 @@ describe("GradingCsvExportService", () => {
     expect(withUnconfirmed.csvText).toContain("'=恶意姓名");
   });
 
+  it("does not round a confidence below the threshold up to it", () => {
+    expect(csvConfidence(0.84999)).toBe(0.8499);
+    expect(csvConfidence(0.9800000000000001)).toBe(0.98);
+  });
+
+  it("forces review status in mixed exports and cleans confidence cells without changing raw values", async () => {
+    const original = drafts.get("s3");
+    const noisy = 0.9800000000000001;
+    const copy = structuredClone(original);
+    copy.result.confidence.overall = noisy;
+    copy.result.decisions.deductions[0].confidence = noisy;
+    drafts.set("s3", copy);
+    try {
+      const preview = await service.preview({
+        scope: { kind: "batch", batchId: "b1", includeUnconfirmed: true },
+        columns: { itemDetails: true, itemConfidence: true, overallConfidence: true, reviewStatus: false },
+      });
+      expect(preview.headers.at(-1)).toBe("复核状态");
+      expect(preview.csvText).toContain("0.98,0.98,待复核");
+      expect(preview.rows.find(r => r.reviewStatus === "needs_review")?.overallConfidence).toBe(noisy);
+    } finally {
+      drafts.set("s3", original);
+    }
+  });
+
   it("exports optional reviewNote and feedbackSummary columns", async () => {
     const preview = await service.preview({
       scope: { kind: "batch", batchId: "b1", includeUnconfirmed: true },
       columns: { studentName: true, totalScore: true, reviewNote: true, feedbackSummary: true },
     });
-    expect(preview.headers).toEqual(["学生姓名", "总分", "教师复核备注", "AI 评语摘要"]);
+    expect(preview.headers).toEqual(["学生姓名", "总分", "复核状态", "教师复核备注", "AI 评语摘要"]);
     expect(preview.csvText).toContain("核对无误");
     expect(preview.csvText).toContain("优势：逻辑严密 | 改进：补充案例");
   });

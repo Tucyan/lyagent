@@ -281,7 +281,7 @@ describe("grading export page model", () => {
       scopeKind: "batch",
       batchTitle: "2026春/一班",
       includeUnconfirmed: true,
-    })).toBe("2026春-一班-处理汇总.csv");
+    })).toBe("2026春-一班-含未确认成绩.csv");
     expect(buildExportFilename({
       scopeKind: "rubric",
       rubricTitle: "实验一",

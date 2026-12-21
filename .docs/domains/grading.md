@@ -64,4 +64,4 @@ assignments/{assignmentId}/
 
 [导出服务](../../src/services/grading-csv-export-service.ts)以同课程学号、精确评分表版本或正式批次筛选。默认只读校验通过的正式结果。仅批次显式开启 `includeUnconfirmed` 才包含待复核草稿。与[批次处理汇总](batches.md#快照与汇总)分开核对。
 
-导出前预览所选行列，跨评分表同名项目需区分。CSV 使用 UTF-8 BOM，正确处理引号、换行与公式注入。字段与边界见[导出测试](../../tests/grading/services/grading-csv-export-service.test.ts)。
+导出前预览所选行列，跨评分表同名项目需区分。混合批次强制包含复核状态，下载名含「含未确认成绩」，提示数量只统计筛选后勾选的待复核记录。CSV 使用 UTF-8 BOM，正确处理引号、换行与公式注入。导出与批次汇总的置信度按 0–1 数值保留最多四位小数，消除浮点噪声后截断。原始 JSON 与自动确认判断仍使用原值。字段与边界见[导出测试](../../tests/grading/services/grading-csv-export-service.test.ts)。

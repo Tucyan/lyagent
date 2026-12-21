@@ -2,6 +2,7 @@ import type { GradingResultService } from "./grading-result-service.js";
 import type { GradingSession, GradingSessionService } from "./grading-session-service.js";
 import type { RubricService } from "./rubric-service.js";
 import { normalizeRubric } from "../schemas/rubric-engine.js";
+import { csvConfidence } from "./grading-csv-confidence.js";
 
 export interface GradingCsvColumns {
   studentName?: boolean;
@@ -117,6 +118,7 @@ export class GradingCsvExportService {
 
   private async buildExportDataset(request: GradingCsvExportRequest): Promise<GradingCsvPreviewResult> {
     const columns = normalizeColumns(request.columns);
+    if (request.scope.kind === "batch" && request.scope.includeUnconfirmed) columns.reviewStatus = true;
     if (!Object.values(columns).some(Boolean)) throw new Error("At least one CSV column must be selected");
 
     const rows: ExportRow[] = [];
@@ -229,7 +231,7 @@ export class GradingCsvExportService {
       for (const detail of details) {
         const decision = findDecision(row, detail);
         cells.push(decision?.value ?? "");
-        if (columns.itemConfidence) cells.push(decision?.confidence ?? "");
+        if (columns.itemConfidence) cells.push(decision ? csvConfidence(decision.confidence) : "");
       }
       if (columns.totalScore) cells.push(row.result.score.earned);
       if (columns.possibleScore) cells.push(row.result.score.possible);
@@ -240,7 +242,7 @@ export class GradingCsvExportService {
             : "—",
         );
       }
-      if (columns.overallConfidence) cells.push(row.result.confidence.overall);
+      if (columns.overallConfidence) cells.push(csvConfidence(row.result.confidence.overall));
       if (columns.reviewStatus) cells.push(row.reviewStatus === "confirmed" ? "已确认" : "待复核");
       if (columns.reviewNote) cells.push(row.reviewNote ?? "");
       if (columns.feedbackSummary) cells.push(formatFeedbackSummary(row.result));

@@ -309,6 +309,18 @@ describe("grading API", () => {
       },
     });
     expect(batchSummaryPreview.statusCode, batchSummaryPreview.body).toBe(200);
+    const mixed = await app.inject({
+      method: "POST",
+      url: "/api/grading/exports/csv",
+      payload: {
+        scope: { kind: "batch", batchId: batch.id, includeUnconfirmed: true },
+        columns: { studentNumber: true, reviewStatus: false },
+      },
+    });
+    expect(mixed.statusCode).toBe(200);
+    expect(mixed.headers["content-disposition"]).toContain(encodeURIComponent("含未确认成绩"));
+    expect(mixed.body).toContain("学号,复核状态");
+    expect(mixed.body).toContain(",待复核");
     expect(batchSummaryPreview.json().summary).toMatchObject({
       totalCount: 30,
       confirmedCount: 1,

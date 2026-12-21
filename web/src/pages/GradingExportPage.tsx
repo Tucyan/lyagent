@@ -297,12 +297,13 @@ export function GradingExportPage() {
     [scopeKind, selectedStudent?.rubricCount, previewData.rows],
   );
   const isStudentSummaryActive = isMultiRubricStudent && !studentExpandDetails;
+  const mixedBatch = scopeKind === "batch" && includeUnconfirmed;
   const activeExportOptions = useMemo(
     () =>
       isStudentSummaryActive
         ? exportPresetOptions("student-summary", { includeUnconfirmed: false })
-        : exportOptions,
-    [isStudentSummaryActive, exportOptions],
+        : mixedBatch ? { ...exportOptions, reviewStatus: true } : exportOptions,
+    [isStudentSummaryActive, exportOptions, mixedBatch],
   );
 
   const hasSelectedColumn = useMemo(
@@ -389,6 +390,7 @@ export function GradingExportPage() {
     () => filterExportSelectedRows(filteredRows, deselectedSessionIds),
     [filteredRows, deselectedSessionIds],
   );
+  const pendingCount = exportableRows.filter(row => row.reviewStatus === "needs_review").length;
   const visibleSelection = useMemo(
     () => getVisibleSelectionState(filteredRows, deselectedSessionIds),
     [filteredRows, deselectedSessionIds],
@@ -661,6 +663,7 @@ export function GradingExportPage() {
                   <input
                     type="checkbox"
                     checked={activeExportOptions[key]}
+                    disabled={mixedBatch && key === "reviewStatus"}
                     onChange={(event) => updateExportOption(key, event.target.checked)}
                   />
                   {label}
@@ -888,6 +891,9 @@ export function GradingExportPage() {
               )}
             </div>
             <div className="export-preview-footer-actions">
+              {mixedBatch && !previewLoading && (
+                <span role="status">已选记录含 {pendingCount} 条待复核成绩，导出保留复核状态。</span>
+              )}
               <button
                 type="button"
                 className="primary-button"

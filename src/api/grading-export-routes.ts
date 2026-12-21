@@ -98,7 +98,9 @@ export function registerGradingExportRoutes(
     const body = csvExportSchema.parse(request.body);
     const content = await csv.export(body);
     return reply
-      .header("content-disposition", 'attachment; filename="grading-results.csv"')
+      .header("content-disposition", body.scope.kind === "batch" && body.scope.includeUnconfirmed
+        ? `attachment; filename="grading-includes-unconfirmed.csv"; filename*=UTF-8''${encodeURIComponent("成绩-含未确认成绩.csv")}`
+        : 'attachment; filename="grading-results.csv"')
       .type("text/csv; charset=utf-8")
       .send(content);
   });

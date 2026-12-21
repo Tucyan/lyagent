@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { csvConfidence } from "./grading-csv-confidence.js";
 import { SafeFilesystem } from "../core/safe-filesystem.js";
 
 export interface BatchResultSnapshot {
@@ -121,7 +122,8 @@ export function renderBatchCsv(entries: BatchCsvRow[]): string {
       const result = entry.result as { score?: { earned?: unknown; possible?: unknown }; confidence?: { overall?: unknown } };
       return [
         entry.studentNumber, entry.studentName, entry.submissionTitle,
-        printable(result.score?.earned), printable(result.score?.possible), printable(result.confidence?.overall),
+        printable(result.score?.earned), printable(result.score?.possible),
+        typeof result.confidence?.overall === "number" ? String(csvConfidence(result.confidence.overall)) : "",
         entry.reviewStatus === "confirmed" ? "已确认" : "待复核",
       ];
     });

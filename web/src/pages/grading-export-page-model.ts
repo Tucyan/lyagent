@@ -556,7 +556,7 @@ export function buildExportFilename(input: {
 }): string {
   if (input.scopeKind === "batch") {
     const title = sanitizeFilenamePart(input.batchTitle || "批次成绩");
-    return `${title}-${input.includeUnconfirmed ? "处理汇总" : "已确认成绩"}.csv`;
+    return `${title}-${input.includeUnconfirmed ? "含未确认成绩" : "已确认成绩"}.csv`;
   }
   if (input.scopeKind === "rubric") {
     const title = sanitizeFilenamePart(input.rubricTitle || "评分标准");
